@@ -99,6 +99,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     /// <summary>司南词条表，开高阶司南礼盒时用来生成词条。</summary>
     public Func<LocalWeiyangData?>? WeiyangData {get;init;}
+    public ILocalTalismanCatalog? TalismanCatalog {get;init;}
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is LocalFateExchangeQueryCommand query)
@@ -170,8 +171,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             bool inventoryAction=tool||emergencyCube||emergencyRepair||LocalMagicSealRules.CanUnsealInDungeon(commerce,account,run,recovery)
                 ||(commerce is LocalInventoryDiscardCommand or LocalDisassembleCommand
                     ||commerce is LocalSellCommand&&!oculusScene)&&LocalAssetsRules.CanExchangeInDungeon(account,run,recovery);
+            // 副本内商城：角色存活、房间已加载时允许点券商城购买（与背包操作同一门禁）。
+            bool cashInDungeon=commerce is LocalCashBuyCommand&&LocalDungeonCommerceRules.CanManageBag(account,run,recovery);
             var dungeonRoom=town||oculusScene||deathCoin||inventoryAction?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && !deathCoin && !inventoryAction && ((!oculusScene&&dungeonRoom is null)
+            if(!town && !deathCoin && !inventoryAction && !cashInDungeon && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand or LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",
                     commerce switch {LocalCashBuyCommand=>20,LocalNpcBuyCommand=>0,_=>4});
@@ -466,8 +469,29 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     var soldArtifacts=ImmutableArray.CreateBuilder<Guid>();
+                    if(sale.Rows.Any(r=>r.List==46))
+                    {
+                        if(store is not ILocalTalismanStore storage||TalismanCatalog is null||sale.Shortcut!=Guid.Empty)
+                            throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");
+                        var (stored,_)=await storage.ReadTalismanRowsAsync(account,false,token);
+                        var sold=ImmutableArray.CreateBuilder<LocalTalismanRow>();
+                        foreach(var line in sale.Rows.Where(r=>r.List==46))
+                        {
+                            var stone=stored.SingleOrDefault(r=>r.List==46&&r.Slot==line.Slot)
+                                ??throw new InvalidDataException("Sale source is absent");
+                            if(line.Count!=1||!stone.Valid||stone.Locked||stone.Socketed
+                                ||TalismanCatalog.Rules.Find(stone.Template) is not {} entry
+                                ||entry.Rune!=(stone.Slot>=LocalTalismanRow.FirstRune))
+                                throw new InvalidDataException("Talisman sale source is locked or invalid");
+                            credit=checked(credit+catalog.SalePrice(stone.Template,character.Id));
+                            sold.Add(stone);
+                        }
+                        talismanChange=new(sold.ToImmutable(),[]);
+                        talismans=new(account.OwnerGuid,account.Epoch,character.Id,stored.RemoveRange(sold));
+                    }
                     foreach(var line in sale.Rows)
                     {
+                        if(line.List==46)continue;
                         if(line.List==LocalPetArtifactTrade.List&&sale.Shortcut!=Guid.Empty&&line.Count==1)
                         {
                             var artifact=LocalPetArtifactTrade.Require(character,line.Slot);
@@ -479,7 +503,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
                         credit=checked(credit+(long)catalog.SalePrice(row,character.Id)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
                     }
-                    next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));artifactSale=soldArtifacts.ToImmutable();
+                    next=debits.Count==0&&credit==0?before:LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));artifactSale=soldArtifacts.ToImmutable();
                     nextCharacter=LocalPetArtifactTrade.Remove(nextCharacter,artifactSale);status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
                     disassembly=LocalEquipmentDisassemblyRules.Plan(account,before,dis,catalog,templates,RandomNumberGenerator.GetInt32(int.MaxValue));
@@ -498,9 +522,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=delivered.Next}};status=LocalCommerceStatus.MailDelivered;break;
                 default:throw new InvalidDataException("Commerce operation is unsupported");
             }
-            if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
+            if(talismanChange is null&&LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
-            var write=talismanChange is not null||!compasses.IsEmpty&&!compassGift
+            // 单卖零价符文时，只有专栏实例变更，普通背包和金币的版本都不变。
+            var write=commerce is LocalSellCommand&&talismanChange is not null
+                ?await ((ILocalTalismanStore)store).PrepareTalismanChangeAsync(account,before,next,talismanChange,token)
+                :talismanChange is not null||!compasses.IsEmpty&&!compassGift
                 ?await store.PrepareGiftChangeAsync(account,before,nextCharacter,next,contractGrant,talismanChange,compasses,token)
                 :compassGift
                 ?await ((ILocalWeiyangStore)store).PrepareCompassGiftAsync(account,before,giftDebits[0],compasses,token)
@@ -584,8 +611,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
-            planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
-            ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
+            if(status==LocalCommerceStatus.Sold&&talismans is not null)
+                LocalPreparedGameplayProof.Validate(write,beforeAccount,before,plannedCharacter,planned);
+            else
+            {
+                planned=LocalBattlePassGameplayProgress.Normalize(write,beforeAccount,before,plannedCharacter,planned);
+                ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
+            }
             var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
             foreach(var debit in giftDebits)prior[debit.InstanceId]=checked(prior[debit.InstanceId]-debit.Count);
             var grants=LocalItemRules.All(assets).Where(r=>(r.Location==LocalItemRules.BagLocation(r.Template)

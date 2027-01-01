@@ -104,6 +104,8 @@ public sealed record SessionSnapshot(bool Active, long ProcessedCommands, string
     ImmutableDictionary<Type,IModuleState>? Modules = null)
 {
     public T? Get<T>() where T : class, IModuleState => Modules?.GetValueOrDefault(typeof(T)) as T;
+    /// <summary>只读命令也会换一个新快照对象（命令计数加一），判断有没有副作用要比较模块状态。</summary>
+    public bool SameState(SessionSnapshot other) => Active == other.Active && ReferenceEquals(Modules, other.Modules);
 }
 public readonly record struct CommandContext(Guid SessionId, SessionSnapshot Snapshot)
 {

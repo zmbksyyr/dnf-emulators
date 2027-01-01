@@ -378,7 +378,7 @@ internal static class LocalTownResourceTests
             Check.Equal(row.Town==76,routes.AllowsTransition(qualified,source,first));
         }
         Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(100),source,new(133,0,500,330,5),5),
-            "Event368 target133 has no current town resource and is not an ordinary menu grant");
+            "Event 368 target 133 requires a Blade character");
     }
     private static void AssertActualSeriaWarps(LocalTownRoutes routes)
     {
@@ -855,7 +855,7 @@ internal static class LocalTownResourceTests
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(468, routes.Prepare());AssertConnection(routes,sharedRoom:true,expectedHendonGate:102);
+        var routes = new LocalTownRoutes(provider); Check.Equal(473, routes.Prepare());AssertConnection(routes,sharedRoom:true,expectedHendonGate:102);
         TownRouteCatalogTests.ValidateActualResources(routes).GetAwaiter().GetResult();
         AssertActualSeriaWarps(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
@@ -881,7 +881,7 @@ internal static class LocalTownResourceTests
         var guest=ConnectionCharacter(100);var hall=LocalTownRules.GuildHall;
         Check.True(routes.AllowsPosition(guest,hall)&&routes.AllowsTransition(guest,hall,new(8,1,760,140,5))
             &&routes.AllowsTransition(guest,new(8,1,760,140,5),hall)&&routes.AllowsTransition(guest,new(8,1,800,350,5),new(38,0,433,311,5)));
-        Check.Equal(618, routes.ResourceProbes.Length);
+        Check.Equal(629, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

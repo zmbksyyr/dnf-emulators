@@ -12,9 +12,87 @@ internal static class DisassemblyMaterialTests
     {
         yield return("Disassembly element crystals accept pinned material subtype and reject mismatched permissions",Shapes);
         yield return("Disassembly resolves late GM mail equipment with the same PVF rules as startup",LateEquipment);
+        yield return("Disassembly independent recipe rejects unverified output weight",IndependentWeight);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Disassembly actual PVF sealed bracelet and katana prepare every reward template",ActualResources);}
+    {
+        yield return("Disassembly actual PVF sealed bracelet and katana prepare every reward template",ActualResources);
+        yield return("Disassembly actual PVF independent rewards for NPC and expert machines",IndependentRewards);
+    }
+    private static Task IndependentWeight()
+    {
+        const string invalid="[independent result]\n[particular item]\n[input index]\n20\n[/input index]\n"
+            +"[output index]\n10 999 60\n[/output index]\n[/particular item]\n[/independent result]\n";
+        Check.Throws<InvalidDataException>(()=>CommerceTests.FixtureCatalog(equipment:true,disassemblySuffix:invalid).DisassemblyRewards(20));
+        return Task.CompletedTask;
+    }
+
+    private static Task IndependentRewards()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),
+            Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var catalog=new LocalCommerceCatalog(provider);
+        // 商业目录还会预热契约商品，仅在预热期间沿用服务端的资源校验配置。
+        bool strict=ResourcePins.Strict;
+        try
+        {
+            ResourcePins.Strict=effective.Settings.GetValue("Resources:StrictContentPins",true);
+            catalog.Prepare();
+        }
+        finally{ResourcePins.Strict=strict;}
+        var templates=new LocalPvfItemTemplates(provider);
+        var experts=templates.ExpertJobs;
+        var text=provider.ReadText("etc/disjoint.etc",1024*1024);
+        var groups=LocalGameplayResourceText.Blocks(LocalGameplayResourceText.Section(text,"independent result"),"particular item");
+        var expected=new Dictionary<uint,(int Size,uint Count)>{{10093974,(54,10)},{10161538,(284,4)},{10313057,(155,60)}};
+        var seen=new HashSet<uint>();
+        var registered=catalog.TemplateIds;
+        Check.True(expected.Keys.All(id=>registered.Contains(id)));
+        templates.Prepare(expected.Keys);
+        foreach(var group in groups)
+        {
+            var output=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(group,"output index"));
+            var inputs=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(group,"input index"));
+            uint material=(uint)output[0];
+            Check.True(expected.Remove(material,out var row)&&inputs.Length==row.Size);
+            Check.True(output is [_,1000,_]&&output[2]==row.Count);
+            Check.True(templates.Get(material)?.Kind==LocalItemKind.Stackable);
+            foreach(uint id in inputs)
+            {
+                Check.True(seen.Add(id));
+                var rewards=catalog.DisassemblyRewards(id,new Random(1));
+                Check.True(rewards.GetValueOrDefault(3037u)>0&&rewards.GetValueOrDefault(material)==row.Count,$"NPC {id}");
+                Check.True(experts.Equipment(id).Independent==(material,row.Count),$"Expert {id}");
+            }
+        }
+        Check.True(expected.Count==0&&seen.Count==493);
+        foreach(uint id in new uint[]{400320338,400320339})
+        {
+            catalog.PreheatItem(id);
+            Check.Equal(60u,catalog.DisassemblyRewards(id)[10313057]);
+        }
+        foreach(uint id in new uint[]{400320402,400320478,400320481,400320500})
+        {
+            Check.Throws<InvalidDataException>(()=>catalog.DisassemblyRewards(id));
+            Check.Throws<InvalidDataException>(()=>experts.Equipment(id));
+        }
+
+        // 用分解师本人的分解机拆掉坑道戒指，普通产物与独立产物必须同时到账。
+        LocalItemTemplate Template(uint id){templates.PrepareGm(id);return templates.GetGm(id)!;}
+        var hero=TownRouteCatalogTests.Character(100);
+        hero=hero with {Gameplay=hero.Gameplay with {ExpertJob=new(3,0,1,300,[],0)}};
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[hero],hero);
+        var blank=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,hero.Id,hero.Revision,[]);
+        var bag=LocalAssetMutations.PlanGrant(account,blank,LocalGiftBoxRules.Grant(Template(400320338),1,DateTimeOffset.UtcNow,1000));
+        var ring=bag.Items.Single() with {InstanceId=Guid.NewGuid()};
+        var planner=new LocalExpertJobPlanner(experts,new LocalEquipmentCraftCatalog(provider),Template,(_,_)=>{},new Random(1));
+        var plan=planner.Plan(account,hero,bag with {Items=[ring]},new(LocalExpertAction.SelfDisassemble){Slots=[ring.Slot]});
+        Check.True(plan.Result.Rewards.Any(r=>r.Template==3037&&r.Granted>0));
+        Check.Equal(60u,plan.Result.Rewards.Single(r=>r.Template==10313057).Granted);
+        Check.Equal(60u,plan.Assets.Items.Single(r=>r.Template.TemplateId==10313057).Count);
+        return Task.CompletedTask;
+    }
     private static Task Shapes()
     {
         foreach(uint id in new uint[]{3166,3167})

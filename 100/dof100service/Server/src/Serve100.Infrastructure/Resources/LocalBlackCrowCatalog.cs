@@ -22,6 +22,24 @@ public static class LocalBlackCrowCatalog
             var maps=resources.ReadIndex("map",budget);
             var monsters=resources.ReadIndex("monster",budget);
             string rules=resources.ReadText(Rules,budget);
+            // 入场日/周次数取 dungeonincountinfo.etc 中四座黑鸦副本的组（当前 1/0/2 → 日1周2）。
+            int[] counts=Values(resources.ReadText("etc/dungeonetc/dungeonincountinfo.etc",budget),"dungeon incount info");
+            bool limitsSet=false;
+            for(int at=0;at<counts.Length;)
+            {
+                if(at+1>=counts.Length)throw new InvalidDataException("Truncated dungeon incount group");
+                int length=counts[at+1];
+                if(length<=0||at+length+5>counts.Length)throw new InvalidDataException("Invalid dungeon incount group");
+                if(counts[at]==0&&LocalBlackCrowCounts.Dungeons.All(id=>counts.AsSpan(at+2,length).Contains((int)id)))
+                {
+                    if(length!=LocalBlackCrowCounts.Dungeons.Length)
+                        throw new InvalidDataException("Black Purgatory entry group changed");
+                    LocalBlackCrowCounts.SetEntryLimits(counts[at+2+length],counts[at+4+length]);
+                    limitsSet=true;
+                }
+                at+=length+5;
+            }
+            if(!limitsSet)throw new InvalidDataException("Black Purgatory entry limits are absent");
             foreach(uint id in new[]{LocalBlackCrowCounts.EntryTicket,LocalBlackCrowCounts.BothTicket,LocalBlackCrowCounts.CardTicket})
             {
                 try{items?.Prepare([id]);}
@@ -126,7 +144,7 @@ public static class LocalBlackCrowCatalog
             at+=kind==1?9:8;
         }
         if(decks.Any(d=>d.Sum(c=>(long)c.Weight)!=10000))throw new InvalidDataException("Invalid Black Purgatory stage weight");
-        var result=decks.Select((d,i)=>new LocalExileRewards(1,LocalBlackCrowCounts.RewardLimit,0,d.ToImmutable(),[],[],
+        var result=decks.Select((d,i)=>new LocalExileRewards(1,(byte)values[2],0,d.ToImmutable(),[],[], 
             $"crow:card:{dungeon}:{i}")).ToImmutableArray();
         if(items is not null)
             foreach(var id in result.SelectMany(r=>r.Items).Distinct())items.PrepareGm(id);

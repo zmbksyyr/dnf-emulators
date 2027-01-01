@@ -204,7 +204,8 @@ internal static class RaidCardTests
         {
             Timer=new(1,2,0),Instance=Guid.NewGuid(),
             Guide=ozma?new(){Normal=!guide,LastRun=run,Cleared=[guide?LocalOzmaRun.Fork:100000601u,dungeon]}:new(),
-            Siroco=ozma?null:new(guide){LastRun=run,Cleared=[guide?100000401u:100000245u,dungeon]}
+            Siroco=ozma?null:new(guide){LastRun=run,Cleared=guide?[100000401,dungeon]:
+                [100000231,100000232,100000233,100000234,100000238,100000239,100000240,100000245,dungeon]}
         };
         var channel=new LocalChannelState(ozma?LocalChannelKind.Ozma:LocalChannelKind.Siroco,true,
             new(ozma?(ushort)98:(ushort)83,2,550,300,0));
@@ -212,7 +213,10 @@ internal static class RaidCardTests
         string delivery=ozma?LocalOzmaRun.Key(run):LocalSirocoRun.Key(run);
         var mail=LocalMailboxRules.Deliver(2,LocalMailboxState.Empty,delivery,new("攻坚战","阶段奖励","通关",0,
             [new(PotionTests.Template(7),1,new(0,0)),new(PotionTests.Template(15),22,new(0,0))]),1234);
-        var c=new LocalCharacter(2,0,"勇士",1,100,1,4,new(ImmutableDictionary<string,long>.Empty),1,0,0,0,0,0,PotionTests.Hash)
+        var stats=new[]{"hp_max","mp_max","strength","vitality","intelligence","spirit","fire_resistance","water_resistance",
+            "dark_resistance","light_resistance","inventory_limit","hp_regen_speed","mp_regen_speed","move_speed","attack_speed",
+            "cast_speed","hit_recovery","jump_power","weight"}.ToImmutableDictionary(key=>key,_=>100L);
+        var c=new LocalCharacter(2,0,"勇士",1,100,1,4,new(stats),1,0,0,0,0,0,PotionTests.Hash)
             {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Mailbox=mail.Next}};
         var account=new LocalAccountSnapshot("local",session.Id,3,LocalEntryPhase.TownReady,[c],c);
         var assets=new LocalAssetsSnapshot(session.Id,3,2,4,[]);
@@ -262,9 +266,9 @@ internal static class RaidCardTests
         await Report([2],651);Check.Bytes([0,19,0],frames[0].Body);
         await Report([0],651,586);Check.Bytes([1],frames[0].Body);Check.Bytes([],frames[1].Body);
         await Report([0],651);Check.Bytes([1],frames[0].Body);
-        // 成品服希洛克第一阶段：翻牌完成后 N584(1,300) 与 N574(5) 进入第二阶段准备。
-        bool sirocoWait=!ozma&&!final&&team.Siroco?.Phase==1;
-        if(sirocoWait)
+        // 第一阶段翻牌完成后进入准备，再次 C658 后恢复战况和场景。
+        bool phaseWait=!final&&team.BoardPhase==1;
+        if(phaseWait)
         {
             await Report([1,0,0],651,574,584,574);
             Check.Bytes(new PacketWriter(5).U8(1).I32(300).Bytes(),frames[2].Body);Check.Equal((byte)5,frames[3].Body[0]);
@@ -280,6 +284,16 @@ internal static class RaidCardTests
         Check.Equal(0,frames.Count);
         Check.True(ReferenceEquals(before,session.Snapshot));
         Check.Equal(auction?1:0,fixture.Draws);
+        if(phaseWait)
+        {
+            await LocalRaidModule.BoardAsync(context,0,default,changed:true);
+            Check.Equal(0,frames.Count);
+            Check.True(await LocalRaidModule.TryStartPhaseAsync(context,43,default));
+            Check.True(frames[0] is {Opcode:658,Class:1,Sequence:43}&&frames[1].Opcode==578);
+            Check.True(frames.Any(f=>f.Opcode==572)&&frames[^2].Opcode==23&&frames[^1].Opcode==24);
+            Check.True(!await LocalRaidModule.TryStartPhaseAsync(context,44,default));
+            Check.True(ReferenceEquals(before,session.Snapshot));
+        }
         if(auction)
         {
             await LocalRaidAuctionModule.PulseAsync(context,shown.AddSeconds(20),default);

@@ -432,7 +432,8 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                     foreach(ushort flag in parent.SceneFlags)flags=flags.SetItem(flag,1);
         if(channel is null or {Kind:LocalChannelKind.Town}&&LocalQuestConversationScene.HiddenFlag(character,quests) is {} hidden)
             flags=flags.Remove(hidden);
-        return LocalQuestsPackets.ClearedNative(flags);
+        // 保留满级进城位图的覆盖范围，未交付的入口任务显式发 0。
+        return LocalQuestsPackets.ClearedNative(flags,character.Level>=100?LocalRaid.OzmaFinalQuest+1:0);
     }
 
     private static (ushort Opcode,byte[] Body)[] ProjectWithNpcRefresh(LocalCharacter current,LocalAssetsSnapshot assets,

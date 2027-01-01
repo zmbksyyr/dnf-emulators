@@ -52,7 +52,7 @@ public static class LocalGmWebValues
     internal static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
         ILocalProgressionCatalog? progression,ILocalSkillCatalog? skills,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
         LocalGmWebValueCommand command,
-        CommandContext context,CancellationToken token)
+        CommandContext context,CancellationToken token,Func<uint,ImmutableArray<byte>?>? enchantLevels=null)
     {
         var live=context.Snapshot.Get<LocalAccountSnapshot>();
         CommandEffect Refuse(LocalGmStatus status,string reason)=>Wrap(new(status,
@@ -95,7 +95,7 @@ public static class LocalGmWebValues
                 LocalGmQuestBatchCommand batch=>await LocalGmQuestBatch.ExecuteAsync(scoped,account,assets,quests,batch,token),
                 LocalGmAuctionCommand auction=>await LocalGmAuction.ExecuteAsync(storage,target,account,assets,auction,token),
                 LocalGmDeleteMailCommand delete=>await LocalGmDeleteMailRules.ExecuteAsync(storage,target,account,assets,delete,token),
-                LocalGmMailGrantCommand mail=>await LocalGmMailExecution.ExecuteAsync(scoped,policy,items,mail,planContext,token),
+                LocalGmMailGrantCommand mail=>await LocalGmMailExecution.ExecuteAsync(scoped,policy,items,mail,planContext,token,enchantLevels),
                 LocalGiftMailCommand gift=>await LocalGiftMailExecution.ExecuteAsync(scoped,items,gift,planContext,token),
                 LocalPickupRewardCommand pickup=>await LocalPickupRewardExecution.ExecuteAsync(scoped,items,pickup,planContext,token),
                 LocalGmCeraGrantCommand cera=>await LocalGmCeraExecution.ExecuteAsync(scoped,policy,cera,planContext,token),

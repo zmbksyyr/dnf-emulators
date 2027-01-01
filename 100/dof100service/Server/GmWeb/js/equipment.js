@@ -1,6 +1,7 @@
 (() => {
 "use strict";
 let item = null, trigger = null, failure = "", detail = null, ticketField, ticketPicker, abilityField, abilityPicker;
+let levelField, levelPicker;
 const requests = new Map();
 const rarities = ["普通","高级","稀有","神器","史诗","勇者","传说","神话"];
 const readTemplate = path => window.GmSendSearch?.read(path) ?? api(path);
@@ -39,6 +40,7 @@ async function loadDetail(row, resolved) {
     detail = {loading:true, ...(isAvatar(row.type) ? {grant:"avatar",maximumCount:255} : {})};
     if (ticketField) ticketField.hidden = !row.skin;
     if (abilityField) abilityField.hidden = true;
+    if (levelField) levelField.hidden = true;
     if (row.skin) skinTicket();
     try {
         const template = resolved ?? readTemplate(row.skin ? "skin-cards" : "items/" + row.id);
@@ -63,6 +65,27 @@ async function loadDetail(row, resolved) {
         } else {
             if (response.kind && row.kind && response.kind !== row.kind) throw Error("物品类型已变更，请刷新目录。");
             detail = response;
+            if (Array.isArray(detail.enchantLevels) && detail.enchantLevels.length) {
+                if (!levelField) {
+                    levelField = document.createElement("label");
+                    levelField.className = "mail-field";
+                    levelField.textContent = "宝珠等级";
+                    levelPicker = document.createElement("select");
+                    levelPicker.id = "equipment-enchant-level";
+                    levelField.append(levelPicker);
+                    $("#mail-form .mail-dialog-body").append(levelField);
+                }
+                const levels = detail.enchantLevels.slice().sort((a,b) => a - b), top = levels[levels.length - 1];
+                levelPicker.replaceChildren(...levels.map(level => {
+                    const option = document.createElement("option");
+                    option.value = String(level);
+                    option.textContent = "等级 " + level + (level === top ? "（最高）" : "");
+                    return option;
+                }));
+                // 默认最高等级，仍可改选其它合法等级。
+                levelPicker.value = String(top);
+                levelField.hidden = levels.length < 2;
+            }
             if (detail.grant === "avatar" && detail.abilities?.length > 1) {
                 if (!abilityField) {
                     abilityField = document.createElement("label");
@@ -155,6 +178,7 @@ function updateUpgradeControls() {
         : refusal || ("0～" + limit + (active ? "，按所选异次元属性增幅。" : "，选择异次元属性后变为增幅。"));
     $("#equipment-upgrade").disabled = busy || !!detail?.reinforceRefusal;
     $("#equipment-forging").disabled = busy || item?.type !== "weapon" || !!detail?.forgeRefusal;
+    if (levelPicker) levelPicker.disabled = busy || !levelField || levelField.hidden;
     $("#equipment-count").disabled = busy;
 }
 function updateStackControls(multi) {
@@ -343,6 +367,7 @@ function changeItem(row, direct = false, resolved = null) {
     clearItem();
     failure = "";
     item = row;
+    if (levelField) levelField.hidden = true;
     $("#mail-state").textContent = "";
     $("#mail-dialog-title").textContent = !row ? "发送物品" : isStack() ? "发放道具" : row.skin ? "发放武器外观卡" : "发放装备";
     $("#mail-item-name").textContent = row?.name || "";
@@ -470,7 +495,8 @@ $("#mail-form").onsubmit = async event => {
         const token = detailVersion;
         const prior = $("#message").textContent;
         failure = "";
-        const sent = await window.GmSend.dispatch(item, count);
+        const enchantLevel = levelField && !levelField.hidden && levelPicker ? Number(levelPicker.value) : null;
+        const sent = await window.GmSend.dispatch(item, count, null, enchantLevel);
         if (token !== detailVersion) return;
         if (sent) closeEquipment(true);
         else if ($("#message").textContent !== prior)

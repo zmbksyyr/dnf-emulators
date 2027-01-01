@@ -297,7 +297,7 @@ public static class LocalCommerceModule
                     await Bag();break;
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)
-                        await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
+                        await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1)));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera,assets.EventCera));
                     // 成品服：0/53 之后紧跟 0/524 积分变动（点券实际扣除额的 1%）。
                     if(mileageBefore>=0&&assets.Mileage>mileageBefore)
@@ -353,7 +353,12 @@ public static class LocalCommerceModule
                     await Ack(LocalAccountCargoPackets.Accepted());await Bag();
                     await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
                 case LocalSellCommand sale:
-                    await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
+                    await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));
+                    await Bag();
+                    if(sale.Rows.Any(r=>r.List==LocalTalismanPackets.List)
+                        &&(outcome.Talismans??context.Session.Snapshot.Get<LocalTalismanState>()) is {} inventory)
+                        await Notice(13,LocalTalismanModule.Inventory(inventory));
+                    break;
                 case LocalDisassembleCommand dis:
                     await Ack(LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray()));await Bag();break;
                 case LocalMailReadCommand:
@@ -500,6 +505,7 @@ public static class LocalCommerceModule
                 "Asset destination category is full"=>"分解产物放不下，请检查材料栏空位和叠放上限。",
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
                 "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
+                "Talisman sale source is locked or invalid"=>"只能出售背包中未锁定的护石和符文。",
                 "NPC/shop has no supported binding in the declared dungeon room"=>"当前地下城的商店与资源不符，请重新打开商店。",
                 "Commerce requires a ready town or qualified dungeon merchant"=>"当前场景还不能交易，请在城镇或通关后打开商店。",
                 "Inventory discard source changed"=>"物品位置或数量已变化，请重新打开背包。",

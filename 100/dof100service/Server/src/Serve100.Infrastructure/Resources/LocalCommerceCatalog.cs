@@ -69,6 +69,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         .Concat(SeriaExchange is {} seria?new[]{seria.Product.TemplateId,seria.Material.TemplateId}:Array.Empty<uint>())
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
+        .Concat(_resources.IndependentDisassembly.Values.Select(r=>r.Item).Where(id=>id!=0))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
     private readonly Lazy<LocalEpicPieceCatalog>? _epicPieces;
     public LocalCommerceCatalog(PvfResourceProvider resources)
@@ -241,7 +242,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         }
         CharacterCashPurchaseLimits=characterLimits.ToImmutable();
         CharacterCashPurchasePolicies=characterPolicies.ToImmutable();
-        _resources.Text("etc/disjoint.etc");
+        _=_resources.IndependentDisassembly;
         foreach(uint id in supported)PreheatItem(id);
         // Gold coins can arrive in a GM mail after login without ever being stocked by a merchant.
         // Resolve their resale value at startup, with the same sale restrictions as other materials.
@@ -266,7 +267,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void PreheatItem(uint id)
     {
         if(_preheatedItems.Contains(id))return;
-        var item=_resources.Cached("commerce-item-sale-price-v3",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
+        var item=_resources.Cached("commerce-item-sale-price-v4",id.ToString(CultureInfo.InvariantCulture),()=>ParseItemPreheat(id));
         if(item.Sale is {} sale)_sale.Add(id,sale);
         if(item.Disassembly is {} recipe)_disassembly.Add(id,recipe);
         if(item.Repair is {} repair)_repairItems.Add(id,repair);
@@ -386,6 +387,6 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         Ready();
         var recipe=_disassembly.GetValueOrDefault(template)??LateItem(template)?.Disassembly
             ??throw new InvalidDataException("Equipment disassembly product is unavailable or has unsupported rules");
-        return recipe.Roll(random);
+        return recipe.Roll(random,_resources.IndependentReward(template));
     }
 }

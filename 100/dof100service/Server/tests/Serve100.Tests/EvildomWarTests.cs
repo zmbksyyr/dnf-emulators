@@ -26,6 +26,50 @@ internal static class EvildomWarTests
         yield return("Evildom party, start, node entry, clear and final movie follow one frozen route",Flow);
         yield return("Evildom final node stays sealed until key and seal nodes are cleared",FinalSealed);
         yield return("Evildom solo retreat reopens the throne on the same challenge",SoloRetreat);
+        yield return("PVF entry limits drive Hope, Evildom and Black Crow admission quotas",EntryLimits);
+    }
+
+    private static Task EntryLimits()
+    {
+        byte hopeDaily=LocalOperationHope.DailyLimit,hopeWeekly=LocalOperationHope.WeeklyLimit;
+        byte warDaily=LocalEvildomWarAdmission.DailyLimit,warWeekly=LocalEvildomWarAdmission.WeeklyLimit;
+        byte crowDaily=LocalBlackCrowCounts.DailyLimit,crowWeekly=LocalBlackCrowCounts.WeeklyLimit;
+        byte preyWeekly=LocalClassicRewards.PreyWeeklyLimit,fiendWeekly=LocalClassicRewards.FiendwarWeeklyLimit;
+        byte sirocoWeekly=LocalSirocoRun.WeeklyLimit,sirocoHard=LocalSirocoRun.HardWeeklyLimit,ozmaWeekly=LocalOzmaRun.WeeklyLimit;
+        try
+        {
+            var assets=new LocalAssetsSnapshot(Guid.Empty,0,0,0,[]);
+            var now=DateTimeOffset.FromUnixTimeSeconds(1_800_000_000);
+            LocalOperationHope.SetEntryLimits(7,31);
+            Check.Equal((byte)7,LocalOperationHope.DailyLimit);Check.Equal((byte)31,LocalOperationHope.WeeklyLimit);
+            Check.Equal(((byte)7,(byte)31),LocalHopeAdmission.Remaining(assets,now));
+            LocalEvildomWarAdmission.SetEntryLimits(2,3);
+            Check.Equal(new LocalEvildomWarCounts(2,3),LocalEvildomWarAdmission.Read(assets,now));
+            LocalBlackCrowCounts.SetEntryLimits(2,4);
+            Check.Equal(new LocalBlackCrowCounts(2,4,LocalBlackCrowCounts.RewardLimit),LocalBlackCrowCounts.Read(assets,now));
+            LocalClassicRewards.SetWeeklyLimit(true,1);
+            Check.Equal((byte)1,LocalClassicRewards.WeeklyLimit(new LocalClassicRaidRun(true,false)));
+            LocalSirocoRun.SetWeeklyLimits(3,2);
+            Check.Equal((byte)3,LocalSirocoRun.WeeklyLimit);Check.Equal((byte)2,LocalSirocoRun.HardWeeklyLimit);
+            Check.Equal(1,LocalSirocoRun.NextWeeklyOrdinal(assets,now));Check.Equal(1,LocalSirocoRun.NextHardWeeklyOrdinal(assets,now));
+            LocalOzmaRun.SetWeeklyLimit(1);
+            Check.Equal((byte)1,LocalOzmaRun.WeeklyLimit);Check.Equal(1,LocalOzmaRun.NextWeeklyOrdinal(assets,now));
+            Check.Throws<InvalidDataException>(()=>LocalOperationHope.SetEntryLimits(0,30));
+            Check.Throws<InvalidDataException>(()=>LocalEvildomWarAdmission.SetEntryLimits(1,256));
+            Check.Throws<InvalidDataException>(()=>LocalBlackCrowCounts.SetEntryLimits(1,-1));
+            Check.Throws<InvalidDataException>(()=>LocalClassicRewards.SetWeeklyLimit(true,0));
+            Check.Throws<InvalidDataException>(()=>LocalSirocoRun.SetWeeklyLimits(1,0));
+            Check.Throws<InvalidDataException>(()=>LocalOzmaRun.SetWeeklyLimit(256));
+        }
+        finally
+        {
+            LocalOperationHope.SetEntryLimits(hopeDaily,hopeWeekly);
+            LocalEvildomWarAdmission.SetEntryLimits(warDaily,warWeekly);
+            LocalBlackCrowCounts.SetEntryLimits(crowDaily,crowWeekly);
+            LocalClassicRewards.SetWeeklyLimit(true,preyWeekly);LocalClassicRewards.SetWeeklyLimit(false,fiendWeekly);
+            LocalSirocoRun.SetWeeklyLimits(sirocoWeekly,sirocoHard);LocalOzmaRun.SetWeeklyLimit(ozmaWeekly);
+        }
+        return Task.CompletedTask;
     }
 
     private static Task SnapshotVector()

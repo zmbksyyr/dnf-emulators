@@ -75,7 +75,14 @@ internal static class PlayerReportedDisconnectTests
     }
     private sealed class Unreadable:IFrameHandler
     {
-        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>throw new ProtocolException("not understood");
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            // 外层包装常先提交一条不改状态的命令，快照对象因此换新；仍算没有副作用。
+            var before=context.Session.Snapshot;
+            await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
+            Check.True(!ReferenceEquals(before,context.Session.Snapshot)&&before.SameState(context.Session.Snapshot));
+            throw new ProtocolException("not understood");
+        }
     }
     private sealed class SearchClock:TimeProvider
     {

@@ -240,6 +240,35 @@ public static class LocalDungeonSettlementModule
                     await Reply(72,LocalDungeonSettlementPackets.ExitRejected(leaving.Option,22));
                     return new("LocalStormLaneExitCardPending");
                 }
+                if(command is LocalDungeonSettlementExitCommand raidExit
+                    &&context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Ready} raidActive
+                    &&LocalRaid.IsGate(raidActive.Gate)
+                    &&(!raidActive.DungeonCleared||raidActive.Gate==LocalOzmaGuide.Gate))
+                {
+                    if(raidExit.Action==2)
+                    {
+                        await Reply(72,LocalDungeonSettlementPackets.Exit(2,raidExit.Option));
+                        return new("LocalRaidExitPreview");
+                    }
+                    if(raidExit.Action==1&&raidExit.Option is 2 or 3)
+                    {
+                        var backCmd=raidActive.DungeonCleared
+                            ?new LocalDungeonReturnCommand {OzmaRun=raidActive.RunId}
+                            :new LocalDungeonReturnCommand();
+                        var back=await context.Session.SubmitAsync(backCmd,token);
+                        if(back.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} returned)
+                        {
+                            if(context.ForwardPartyTransitionAsync is {} forwardRaid)await forwardRaid();
+                            await Reply(72,LocalDungeonSettlementPackets.Exit(1,raidExit.Option));
+                            await LocalRevivalModule.SendAsync(returned,context,packet.Sequence,72,token,quests);
+                            await LocalRaidModule.PositionsAsync(context);
+                            await LocalRaidModule.BoardAsync(context,packet.Sequence,token,changed:true);
+                            return new("LocalRaidRetreated");
+                        }
+                    }
+                    await Reply(72,LocalDungeonSettlementPackets.ExitRejected(raidExit.Option,4));
+                    return new("LocalRaidExitRejected","NoSettlement");
+                }
                 var response=await context.Session.SubmitAsync(command,token);
                 if(command is LocalOculusMovieCompletedCommand)
                 {

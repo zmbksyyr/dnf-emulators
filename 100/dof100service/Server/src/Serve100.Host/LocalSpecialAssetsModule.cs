@@ -49,7 +49,7 @@ public static partial class LocalSpecialAssetsModule
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
             AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
             AvatarLifetimeSeconds=AvatarRemainingSeconds(row,now.ToUnixTimeSeconds()),
-            LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
+            LinkedTemplateId=row.Template.WornSlot<=10&&row.Avatar is {Option:<uint.MaxValue} avatar?avatar.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
         =>CreatureView(row,DateTimeOffset.UtcNow,display,names);

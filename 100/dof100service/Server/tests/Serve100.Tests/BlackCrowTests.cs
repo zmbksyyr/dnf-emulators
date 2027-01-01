@@ -443,7 +443,7 @@ internal static class BlackCrowTests
         var again=await Send(new LocalBlackCrowRewardCommand());
         Check.True(again.Assets is null);
         var saved=await store.ReadAssetsAsync(Account(),default);
-        Check.Equal(new LocalBlackCrowCounts(0,1,1),LocalBlackCrowCounts.Read(saved,now));
+        Check.Equal(new LocalBlackCrowCounts(0,1,0),LocalBlackCrowCounts.Read(saved,now));
         Check.Equal(206u,saved.Items.Single(i=>i.Template.TemplateId==10319615).Count);
         Check.Equal("DailyLimit",(await Start()).Reason!);
         Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],Account(),saved,first.State!.Challenge,templates,()=>0,now.AddDays(7)) is null);
@@ -458,10 +458,11 @@ internal static class BlackCrowTests
         Check.Equal("Rewarded",(await Send(new LocalBlackCrowRewardCommand())).Status);
         saved=await store.ReadAssetsAsync(Account(),default);
         Check.Equal(new LocalBlackCrowCounts(0,0,0),LocalBlackCrowCounts.Read(saved,now));
-        Check.Equal(412u,saved.Items.Single(i=>i.Template.TemplateId==10319615).Count);
+        // PVF 黑鸦周翻牌奖励 1 次：次日第二场只算周入场，不再发第二份翻牌奖励。
+        Check.Equal(206u,saved.Items.Single(i=>i.Template.TemplateId==10319615).Count);
         now=now.AddDays(1);
         Check.Equal("WeeklyLimit",(await Start()).Reason!);
-        Check.Equal(new LocalBlackCrowCounts(1,2,2),LocalBlackCrowCounts.Read(await store.ReadAssetsAsync(Account(),default),now.AddDays(5)));
+        Check.Equal(new LocalBlackCrowCounts(1,2,1),LocalBlackCrowCounts.Read(await store.ReadAssetsAsync(Account(),default),now.AddDays(5)));
     }
 
     private sealed class Other:IFrameHandler
@@ -528,7 +529,7 @@ internal static class BlackCrowTests
             var saved=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,default);
             Check.Equal(quantity-1,saved.Items.SingleOrDefault(i=>i.Template.TemplateId==ticket)?.Count??0);
             var actual=LocalBlackCrowCounts.Read(saved,now);
-            Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,1),10319669=>new(1,2,2),_=>new(0,1,2)},actual);
+            Check.Equal(ticket switch {10319668=>new LocalBlackCrowCounts(1,2,0),10319669=>new(1,2,1),_=>new(0,1,1)},actual);
             Check.Bytes(LocalDungeonSpecialRewardPackets.Remaining(LocalBlackCrowCounts.Dungeons.Select(d=>(d,actual.RewardRemaining)).ToArray()),frames[^1].Body);
             Check.Equal("Replay",(await Use(action,slot)).Detail);
             Check.True(LocalBlackCrowCounts.PlanClear(rules.Cards[0],owner.Snapshot.Get<LocalAccountSnapshot>()!,saved,key,templates,()=>0,now) is null);
@@ -556,7 +557,7 @@ internal static class BlackCrowTests
         var mail=f.Account.Selected!.Gameplay.Mailbox.Mails.Single(m=>m.MailId==prize.MailId);
         Check.Equal(2,mail.Attachments.Length);
         Check.True(f.Assets.Items.All(i=>i.Template.TemplateId is not (10001 or 10002)));
-        Check.Equal(new LocalBlackCrowCounts(0,1,1),LocalBlackCrowCounts.Read(f.Assets,now));
+        Check.Equal(new LocalBlackCrowCounts(0,1,0),LocalBlackCrowCounts.Read(f.Assets,now));
         Check.True(LocalBlackCrowCounts.PlanClear(deck,f.Account,f.Assets,id,new NarrowBag(),()=>0,now) is null);
     }
 

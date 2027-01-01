@@ -165,9 +165,14 @@ internal static class TownCommerceTests
     private static Task Actual(EffectiveConfiguration config)
     {
         using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var towns=provider.ReadIndex("town",1048576).Entries;
+        int bladeTowns=towns.Keys.Count(id=>id is >=130 and <=133);
+        Check.True(bladeTowns is 0 or 4,"list/town.lst must include either all four Blade towns (130–133) or none");
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var templates=new LocalPvfItemTemplates(provider);templates.Prepare(catalog.TemplateIds);Check.True(templates.Get(2500000) is not null);
-        Check.Equal(92,catalog.TownCount);Check.Equal(462,catalog.AreaCount);Check.True(catalog.MerchantCount>80&&catalog.ShopCount>80);
+        Check.Equal(bladeTowns==4?96:92,catalog.TownCount);
+        Check.Equal(bladeTowns==4?478:462,catalog.AreaCount);
+        Check.True(catalog.MerchantCount>80&&catalog.ShopCount>80);
         var c=TownRouteCatalogTests.Character(100,3156,3159,3161,3194) with {Town=40,Area=1};
         catalog.RequirePurchaseShop(c,11,4);catalog.RequirePurchaseShop(c with {Area=4},317,95);catalog.RequirePurchaseShop(c with {Area=7},317,95);
         catalog.RequirePurchaseShop(c with {Area=3},30,33);Check.Equal(10000u,catalog.ResolveNpc(c with {Area=3},30,33,2500000).UnitPrice);
@@ -175,7 +180,7 @@ internal static class TownCommerceTests
         var storm=c with {Area=7,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(6352,1)}}};
         catalog.RequirePurchaseShop(storm,100000425,400000106);catalog.RequirePurchaseShop(storm,317,95);
         catalog.RequirePurchaseShop(c with {Area=0},30,33); // 达芙妮：未记录联军营地剧情时也能在西海岸交易
-        byte jelva=checked((byte)provider.ReadIndex("town",1048576).Entries.Single(row=>row.Value.Equals("Town/Jelva.twn",StringComparison.OrdinalIgnoreCase)).Key);
+        byte jelva=checked((byte)towns.Single(row=>row.Value.Equals("Town/Jelva.twn",StringComparison.OrdinalIgnoreCase)).Key);
         var shared=TownRouteCatalogTests.Character(100,3779) with {Town=jelva,Area=2};
         catalog.RequireNpc(shared,354);catalog.RequirePurchaseShop(shared,317,95);
         Check.True(catalog.SharedShopPlacementCount>0);

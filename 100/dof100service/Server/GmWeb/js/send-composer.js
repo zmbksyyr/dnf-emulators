@@ -55,12 +55,13 @@ window.GmSendComposer = (() => {
         if (!$("#equipment-send").disabled) count.select();
     };
     // 行内和右键快捷发送共用同一入口，不切换全局选角或群发范围。
-    function quickSend(item, trigger, value, choice) {
+    async function quickSend(item, trigger, value, choice) {
         if (!choice || !GmTarget.resolveQuick(choice)) {
             message("收件角色已变化，请重新选择。", "warning");
             return;
         }
         if (item.kind === "equipment") return GmSendEquipment.open(item, trigger, value, {direct:true, recipient:choice});
+        if (!await GmUI.confirm(`确认向「${choice.name}」发送「${item.name}」× ${value}？`)) return;
         return GmSend.dispatch(item, value, choice);
     }
     function menu(event, item, getCount, open, quick) {

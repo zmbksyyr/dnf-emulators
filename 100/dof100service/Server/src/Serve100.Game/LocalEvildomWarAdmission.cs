@@ -8,6 +8,15 @@ public static class LocalEvildomWarAdmission
 {
     public const uint Ticket=10310974;
     public const ushort Cost=30;
+    // evildomwar.etc [limit daily/weekly enter count]，由 LocalEvildomWarCatalog.Load 解析。
+    public static byte DailyLimit {get;private set;}=1;
+    public static byte WeeklyLimit {get;private set;}=1;
+    public static void SetEntryLimits(long daily,long weekly)
+    {
+        if(daily is <=0 or >255||weekly is <=0 or >255)
+            throw new InvalidDataException("Evildom War entry limits are outside 1..255");
+        DailyLimit=(byte)daily;WeeklyLimit=(byte)weekly;
+    }
     private static string Week(LocalOculusPeriods p)=>$"evildom-entry:{p.Week}:";
     private static string Day(LocalOculusPeriods p)=>$"{Week(p)}{p.Day}:";
     private static string Restore(string entry)=>"evildom-credit:"+entry;
@@ -30,7 +39,8 @@ public static class LocalEvildomWarAdmission
         var period=LocalOculusEntryRules.Periods(now);
         string day=Day(period);
         var spent=Spent(assets,period).ToArray();
-        return new((byte)(spent.Any(k=>k.StartsWith(day,StringComparison.Ordinal))?0:1),(byte)(spent.Length==0?1:0));
+        int daily=spent.Count(k=>k.StartsWith(day,StringComparison.Ordinal));
+        return new((byte)Math.Max(0,DailyLimit-daily),(byte)Math.Max(0,WeeklyLimit-spent.Length));
     }
     public static bool Paid(LocalAssetsSnapshot assets,LocalEvildomWarState state)
     {

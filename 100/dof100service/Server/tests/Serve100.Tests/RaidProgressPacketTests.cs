@@ -14,6 +14,7 @@ internal static class RaidProgressPacketTests
         yield return("Ozma guide 0325 and 0424 type 0 opens only the alternate fork and joins Terror",Alternate);
         yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
         yield return("Ozma guide C1898 and N2066 match CH78 reports and keep current sanity across board updates",Sanity);
+        yield return("Ozma normal N570 restores Khazan locks, chaos stages and team sanity separately from N2066",NormalSymbols);
     }
 
     private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());
@@ -50,11 +51,37 @@ internal static class RaidProgressPacketTests
             Check.Bytes(Convert.FromHexString(notice),[..LocalRaidPackets.GuideSanity(1,reported),..new byte[7]]);
         }
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([]));
-        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([171]));
+        Check.Equal((byte)200,LocalRaidPackets.ReadGuideSanity([200]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([201]));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.GuideSanity(1,200,201));
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadGuideSanity([99,0,0,0,0,0,0,1]));
         var gauge=Notices(LocalOzmaProgress.Initial with {Sanity=97},5,Fork).Single(row=>row.Opcode==2066);
         Check.Bytes(Convert.FromHexString("01000000DF020000610000006400000000"),gauge.Body);
         Check.Throws<ProtocolException>(()=>LocalRaidPackets.GuideSanity(1,101));
+        return Task.CompletedTask;
+    }
+    private static Task NormalSymbols()
+    {
+        static (ushort Opcode,byte[] Body)[] Board(LocalOzmaProgress progress,bool opening=false,bool changed=false,bool status=false)
+            =>LocalRaidPackets.NormalOzmaNotices(new(Start,0),Leader,progress,ImmutableHashSet<uint>.Empty,
+                opening:opening,changed:changed,status:status).ToArray();
+        var opening=Board(Progress(0),opening:true);
+        Symbols(opening.Single(p=>p.Opcode==570).Body,(107,1),(207,1),(208,100),(215,1),(305,100));
+        var locked=Progress(0,100000596,100000603,100000595,100000606);
+        Symbols(Board(locked,status:true).Single(p=>p.Opcode==570).Body,
+            (51,1),(107,1),(201,2),(207,1),(208,100),(211,1),(213,1),(215,1),(221,1),(223,1),(305,100));
+        var unlocked=Progress(0,100000596,100000603,100000595,100000606,100000598,100000600,100000593)
+            with {Sanity=198,SanityLimit=200};
+        var cleared=Board(unlocked,changed:true);
+        Symbols(cleared.Single(p=>p.Opcode==570).Body,
+            (51,1),(107,1),(201,3),(208,100),(211,1),(212,1),(213,1),(214,1),(221,1),(222,1),(223,1),(305,130));
+        Check.Bytes(Convert.FromHexString("01000000DF020000C6000000C800000000"),cleared.Single(p=>p.Opcode==2066).Body);
+        Check.True(!Board(unlocked).Any(p=>p.Opcode==570));
+        var second=Progress(1,100000596,100000603,100000601,100000593,100000600);
+        Symbols(Board(second,changed:true).Single(p=>p.Opcode==570).Body,
+            (51,1),(105,1),(106,1),(107,1),(201,1),(212,1),(214,1),(216,1),(222,1),
+            (237,10000),(239,1),(302,10000),(303,10000),(305,130));
+        Check.Equal((ushort)572,Board(Progress(1,100000601,100000610),status:true,changed:true).Single().Opcode);
         return Task.CompletedTask;
     }
     private static (ushort Opcode,byte[] Body)[] Notices(LocalOzmaProgress progress,int elapsed,uint current=0,bool changed=false)

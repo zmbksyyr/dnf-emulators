@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
@@ -90,7 +91,8 @@ internal static class RaidDirectoryTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var clock=new RaidClock();
-        var guide=new LocalOzmaGuide(new LocalDungeonCatalog(resources,itemTemplates:new LocalPvfItemTemplates(resources)),new([]),clock);
+        var catalog=new LocalDungeonCatalog(resources,itemTemplates:new LocalPvfItemTemplates(resources));
+        var guide=new LocalOzmaGuide(catalog,new([]),clock);
         var store=new SqliteStateStore(Path.Combine(Program.Work,$"raid-directory-{Guid.NewGuid():N}.sqlite"));
         await store.InitializeLocalEntryAsync(default);
         using var entry=new LocalEntryModule(store,[],()=>10019);
@@ -260,6 +262,7 @@ internal static class RaidDirectoryTests
         await LocalRaidModule.PulseAsync(a.Context,a.Raid,default);
         await LocalRaidModule.PulseAsync(b.Context,b.Raid,default);
         Check.True(a.Raid.Timer is {Running:true}&&b.Raid.Timer is {Running:true});
+        await CheckSquadEntry(a,b,store,catalog,channel);
         a.Frames.Clear();await Send(b,1634,new byte[12]);
         Check.True(!a.Frames.Any(f=>f.Opcode==1786)&&!b.Frames.Any(f=>f.Opcode==1786));
         b.Frames.Clear();await Send(a,1634,new byte[12]);
@@ -370,5 +373,47 @@ internal static class RaidDirectoryTests
         await using var expired=await Login("guide",76);
         Check.Equal(0u,expired.Raid.Key);
         await Disconnect(expired);
+    }
+
+    private static async Task CheckSquadEntry(Client leader,Client mate,SqliteStateStore store,LocalDungeonCatalog catalog,byte channel)
+    {
+        await using var world=new LocalPartyWorld(new(){EnableUdp=false},new(),NullLogger.Instance);
+        foreach(var client in new[]{leader,mate})
+        {
+            var view=LocalEntryModule.View(client.Account.Selected!);
+            await world.RegisterAsync(client.Session,(_,_)=>ValueTask.CompletedTask,null,channel,client.Account.Account,client.Actor,default);
+            await world.EnterTownAsync(client.Session,view,LocalEntryPackets.Mode0(view),default);
+        }
+        await world.SyncRaidSquadsAsync(leader.Raid.Key,new Dictionary<byte,IReadOnlyList<GameSession>>{[1]=[leader.Session,mate.Session]},default);
+        var entry=await world.DungeonEntryPartyAsync(leader.Session,default);
+        var crew=entry.Squad??throw new InvalidDataException("The paid raid squad is not visible in the party world");
+        Check.True(entry.Role==PartyDungeonRole.Leader&&entry.Count==2&&crew.Leader==leader.Actor);
+        Check.True((await world.DungeonEntryPartyAsync(mate.Session,default)).Squad is null);
+        var nav=new LocalDungeonExecutor(store,LocalTownResourceTests.ConnectionRoutes(),catalog,new FoundationExecutor());
+        // 目录使用测试时钟，进图执行器读取系统单调时钟。仅替换计时起点，保留双方开战后的真实扣票状态。
+        var timer=new LocalRaidTimer(TimeProvider.System.GetTimestamp(),1,0);
+        async Task<LocalDungeonState> Step(Client client,SessionCommand command,LocalDungeonStatus expected,LocalDungeonState? run=null)
+        {
+            using var scope=LocalAccountContext.Use(client.Account.Account);
+            var snapshot=client.Session.Snapshot;
+            var modules=snapshot.Modules!.SetItem(typeof(LocalRaidState),client.Raid with {Timer=timer});
+            if(run is not null)modules=modules.SetItem(typeof(LocalDungeonState),run);
+            var context=new CommandContext(client.Session.Id,snapshot with {Modules=modules});
+            var outcome=(LocalDungeonOutcome)(await nav.ExecuteAsync(command,context,default)).Outcome!;
+            Check.True(outcome.Result==expected,$"CH{channel} {command.GetType().Name} {outcome.Result} {outcome.Reason}");
+            return outcome.Run;
+        }
+        uint id=leader.Raid.Available(0).First();
+        var selector=await Step(leader,new LocalDungeonSelectCommand(id),LocalDungeonStatus.SelectorOpened);
+        var enter=new LocalDungeonEnterCommand(id,true,0){PartySize=2,Difficulty=channel==67?(byte)2:(byte)0};
+        await Step(leader,enter,LocalDungeonStatus.Rejected,selector);
+        await Step(leader,enter with {RaidSquad=crew with {Instance=Guid.NewGuid()}},LocalDungeonStatus.Rejected,selector);
+        var started=await Step(leader,enter with {RaidSquad=crew},LocalDungeonStatus.EntryStarted,selector);
+        var follow=new LocalDungeonFollowCommand(started,2,crew.Members);
+        await Step(mate,follow with {PartyActors=crew.Members.Remove(mate.Actor)},LocalDungeonStatus.Rejected);
+        var joined=await Step(mate,follow,LocalDungeonStatus.EntryStarted);
+        Check.True(joined.CharacterId==mate.Actor&&joined.RunId==started.RunId&&joined.Seed==started.Seed
+            &&joined.ActorFirst==started.ActorFirst&&joined.PartyActors.SetEquals(crew.Members));
+        if(channel==67)Check.True(started.Definition!.PartyLimit==4&&catalog.SirocoDungeon(id)!.PartyLimit==1);
     }
 }

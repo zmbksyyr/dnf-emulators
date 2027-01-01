@@ -5,6 +5,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Composes only the proved native NPC activity route with existing ordinary routes.</summary>
 public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCatalog fate) : ILocalTownRoutes
 {
+    public LocalTownLayout Layout(ushort town,ushort area,LocalCharacter? character=null)=>ordinary.Layout(town,area,character);
     public bool IsRoom(ushort town,ushort area)=>ordinary.IsRoom(town,area);
     public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>ordinary.RoomExit(town,area,level);
     public LocalTownPoint? RoomEntry(ushort town,byte level)=>ordinary.RoomEntry(town,level);

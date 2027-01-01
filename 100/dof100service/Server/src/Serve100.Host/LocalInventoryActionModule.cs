@@ -8,17 +8,17 @@ public static class LocalInventoryActionModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,
-        ILocalInventoryActionCatalog catalog)
+        ILocalInventoryActionCatalog catalog,ILocalAvatarDyeCatalog? dyes=null)
     {
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:44 or 272 or 507}
-                ?new(route.Key,new Handler(quests,titles,store,catalog,route.Value))
+                ?new(route.Key,new Handler(quests,titles,store,catalog,route.Value,dyes))
                 :route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:26 or 80 or 120 or 143}
                 ?new(route.Key,new EpicProjection(store,route.Value)):route;
         foreach(ushort opcode in new ushort[]{404,405,549,780,1788,1902})
         {
             BodyProbes.Register(opcode,new ParseBodyProbe(body=>Parse(opcode,0,body)));
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests,titles,store,catalog,null));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(quests,titles,store,catalog,null,dyes));
         }
     }
     public static byte[] EpicList(IReadOnlyDictionary<uint,uint> pieces)
@@ -122,7 +122,7 @@ public static class LocalInventoryActionModule
     }
 
     private sealed class Handler(ILocalQuestCatalog quests,LocalTitleQuestModule titles,SqliteStateStore store,
-        ILocalInventoryActionCatalog catalog,IFrameHandler? inner):IFrameHandler
+        ILocalInventoryActionCatalog catalog,IFrameHandler? inner,ILocalAvatarDyeCatalog? dyes=null):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -140,7 +140,7 @@ public static class LocalInventoryActionModule
             }
             uint Template(ushort slot)=>context.Session.Snapshot.Get<LocalAssetsSnapshot>()?.Items
                 .SingleOrDefault(item=>item.Location==0&&item.Slot==slot)?.Template.TemplateId??0;
-            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null||catalog.OpensConverter(id),Template,catalog.DungeonTicket);}
+            try{use=Parse(opcode,packet.Sequence,packet.Body,id=>catalog.StoneType(id) is not null||catalog.OpensConverter(id)||dyes?.GetDye(id) is not null,Template,catalog.DungeonTicket);}
             catch(ProtocolException ex)
             {
                 if(opcode==44||opcode==507&&packet.Body.Length!=19)return await inner!.HandleAsync(packet,context,token);

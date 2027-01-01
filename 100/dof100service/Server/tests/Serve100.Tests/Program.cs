@@ -459,6 +459,8 @@ internal static class Program
                 .Concat(Group(nameof(RaidPacketTests),RaidPacketTests.Cases()))
                 .Concat(Group(nameof(RaidMultiplayerPacketTests),RaidMultiplayerPacketTests.Cases()))
                 .Concat(Group(nameof(RaidDirectoryTests),RaidDirectoryTests.Cases()))
+                .Concat(Group(nameof(LocalCompanionRosterTests),LocalCompanionRosterTests.Cases()))
+                .Concat(Group(nameof(CompanionTeamTests),CompanionTeamTests.Cases()))
                 .Concat(Group(nameof(RaidCardTests),RaidCardTests.Cases()))
                 .Concat(Group(nameof(RaidAuctionTests),RaidAuctionTests.Cases()))
                 .Concat(Group(nameof(SirocoPacketTests),SirocoPacketTests.Cases()))

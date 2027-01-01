@@ -186,6 +186,21 @@ internal static class BuffRegistrationTests
         Check.Equal((ushort)11,slots.Single().Slot);Check.Equal(2,LocalItemRules.All(moved).Length);
         var missing=LocalItemRules.WithItems(moved,LocalItemRules.All(moved).Where(r=>r.InstanceId!=source.InstanceId));
         Check.True(LocalBuffRegistrationRules.Slots(f.Account with {Selected=next},missing,1,out _).IsEmpty);
+        // 成品服对拍：登记装备移入个人仓库（list2）仍投影原部位与仓库格；账号金库（list12）同规则。
+        var cargo=LocalItemRules.All(moved).Select(r=>r.InstanceId==source.InstanceId?r with {Location=2,Slot=0}:r);
+        var cargoAssets=LocalItemRules.WithItems(moved with {PersonalCargoCapacity=8},cargo);
+        var cargoSlots=LocalBuffRegistrationRules.Slots(f.Account with {Selected=next},cargoAssets,1,out _);
+        Check.Equal((byte)2,cargoSlots.Single().List);Check.Equal((ushort)0,cargoSlots.Single().Slot);
+        var fromCargo=LocalBuffRegistrationRules.Plan(f.Account,cargoAssets,new(12,12,2,0),new LocalGameplayRulesTests.SkillsCatalog(),1);
+        Check.Equal(source.InstanceId,fromCargo.Gameplay.BuffRegistration!.Items[12]);
+        var vault=LocalItemRules.All(cargoAssets).Select(r=>r.InstanceId==source.InstanceId?r with {Location=12,Slot=0}:r);
+        var vaultAssets=LocalItemRules.WithItems(cargoAssets with {AccountCargoCapacity=8},vault);
+        var vaultSlots=LocalBuffRegistrationRules.Slots(f.Account with {Selected=next},vaultAssets,1,out _);
+        Check.Equal((byte)12,vaultSlots.Single().List);Check.Equal((ushort)0,vaultSlots.Single().Slot);
+        byte[] cargoWire=LocalBuffRegistrationPackets.Equipment([new(12,2,0),new(13,12,0)]);
+        Check.Equal(191,cargoWire.Length);
+        Check.Bytes([1,12,2,0,0],cargoWire[(1+12*5)..(1+13*5)]);
+        Check.Bytes([1,13,12,0,0],cargoWire[(1+13*5)..(1+14*5)]);
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(12,13,0,source.Slot),new LocalGameplayRulesTests.SkillsCatalog(),1));
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Plan(f.Account,f.Assets,new(999,38,49,ushort.MaxValue),new LocalGameplayRulesTests.SkillsCatalog(),1));
         Check.Throws<InvalidDataException>(()=>LocalBuffRegistrationRules.Validate(new(0,ImmutableDictionary<byte,Guid>.Empty.Add(12,Guid.Empty))));

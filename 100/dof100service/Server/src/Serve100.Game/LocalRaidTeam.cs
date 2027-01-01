@@ -14,6 +14,15 @@ public sealed record LocalRaidCredit(LocalRaidState Team,uint Dungeon,ushort Win
     LocalRaidRewards? Rewards,DateTimeOffset At,int Elapsed,LocalClassicPrize? ClassicReward=null) : SessionCommand;
 public static class LocalRaidTeam
 {
+    // 目录只共享战况。开团时确定个人刻印，阶段变化才按各自上限回满。
+    internal static LocalRaidState ForMember(LocalRaidState team,LocalRaidState prior,LocalCharacter member)
+    {
+        if(!team.ValidOzma||!team.Guide.Normal)return team;
+        bool joining=prior.Instance!=team.Instance||prior.Timer==null;
+        var next=team with {SanityBonus=joining?member.Gameplay.OzmaPatterns?.SanityBonus??0:prior.SanityBonus};
+        return next with {Sanity=joining||prior.Guide.Phase!=team.Guide.Phase?next.SanityLimit:prior.Sanity};
+    }
+
     private static CommandEffect Reject()=>new("LocalRaid",new LocalRaidOutcome("Rejected"));
     public static async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,
         ILocalEntryStore store,LocalOzmaGuide? guide,CancellationToken token)
@@ -46,6 +55,7 @@ public static class LocalRaidTeam
                 return Reject();
             // 漩涡结算按本人死亡次数评级，不能复制团长或其他通关者的计数。
             if(team.Channel==45)team=team with {GuideDeaths=prior.GuideDeaths};
+            if(team.Timer!=null)team=ForMember(team,prior,character);
             return new("LocalRaid",new LocalRaidOutcome("Bound",character,team.Key,team,bind.Previous==0?waiting:channel));
         }
         if(command is LocalRaidPark park)
@@ -58,7 +68,7 @@ public static class LocalRaidTeam
                 if(!bag.Current(account)||LocalRaid.Tickets(prior,bag,guide.Time.GetUtcNow()).Length==0)return Reject();
                 park.Ready.TrySetResult(new(account,bag));
                 if(await park.Release.Task.WaitAsync(token) is not {} result)return Reject();
-                return new("LocalRaid",new LocalRaidOutcome("Starting",result.Paid.Account.Selected,prior.Key,result.Team,channel)
+                return new("LocalRaid",new LocalRaidOutcome("Starting",result.Paid.Account.Selected,prior.Key,ForMember(result.Team,prior,character),channel)
                     {Account=result.Paid.Account,Assets=result.Paid.Assets});
             }
             finally{park.Ready.TrySetResult(null);}
@@ -71,7 +81,8 @@ public static class LocalRaidTeam
         var key=prior.ValidClassic?LocalClassicRewards.Key(run):prior.ValidSiroco?LocalSirocoRun.Key(run):LocalOzmaRun.Key(run);
         var before=await inventory.ReadAssetsAsync(account,token);
         string Weekly(int ordinal)=>prior.ValidSiroco?LocalSirocoRun.WeeklyKey(credit.At,ordinal):LocalOzmaRun.WeeklyKey(credit.At,ordinal);
-        string slot=Weekly(before.Receipts.ContainsKey(Weekly(1))?2:1)+(credit.Team.Finished?"":":first");
+        int ordinal=prior.ValidSiroco?LocalSirocoRun.NextWeeklyOrdinal(before,credit.At):LocalOzmaRun.NextWeeklyOrdinal(before,credit.At);
+        string slot=Weekly(ordinal)+(credit.Team.Finished?"":":first");
         if(before.Receipts.ContainsKey(key))
             return new("LocalRaid",new LocalRaidOutcome("Credited",character,prior.Key));
         if(!LocalRaid.CanClear(prior,before,credit.At))return Reject();
@@ -122,8 +133,9 @@ public static class LocalRaidTeam
         var write=await inventory.PrepareGameplayChangeAsync(account,before,actor,next,token);
         try
         {
-            LocalPreparedGameplayProof.Validate(write,account,before,actor,next);
-            return new("LocalRaid",Prepared:new CreditWrite(write,credit.Team,channel,mail));
+            LocalCommerceExecutor.ValidatePrepared(account,before,actor,
+                LocalBattlePassGameplayProgress.Normalize(write,account,before,actor,next),write.ProposedAccount,write.ProposedAssets);
+            return new("LocalRaid",Prepared:new CreditWrite(write,ForMember(credit.Team,prior,character),channel,mail));
         }
         catch{write.Dispose();throw;}
     }

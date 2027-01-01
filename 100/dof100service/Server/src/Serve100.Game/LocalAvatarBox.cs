@@ -45,7 +45,11 @@ public static class LocalAvatarBoxRules
         {
             var product=category.Products.SingleOrDefault(p=>p.Template.TemplateId==choice.TemplateId)
                 ??throw new InvalidDataException("Avatar box choice is absent from its category");
-            byte ability=LocalGiftSpecialRewards.SelectedAbility(product.Abilities,choice.Ability);
+            // FF 是客户端对不展示属性选择的盒子的“默认属性”哨兵；取该头像模板的最小合法属性。
+            byte ability=choice.Ability==byte.MaxValue
+                ?product.Abilities.Where(row=>(row.Value&product.Template.UsableJobs)!=0).Select(row=>row.Key)
+                    .DefaultIfEmpty((byte)0).Min()
+                :LocalGiftSpecialRewards.SelectedAbility(product.Abilities,choice.Ability);
             // The box permits choosing another job's set. The option must belong to that set's template.
             if(!product.Abilities.TryGetValue(ability,out ushort jobs) || (jobs&product.Template.UsableJobs)==0)
                 throw new InvalidDataException("Avatar box selected ability is unavailable");

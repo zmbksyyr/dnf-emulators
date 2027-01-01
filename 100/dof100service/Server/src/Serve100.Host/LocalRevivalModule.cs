@@ -146,6 +146,7 @@ public static class LocalRevivalModule
             // 原生客户端的 1/132 可能排在已开始的 1/16 进图之后才被处理（选图已不存在）。
             // 过时的取消不回包，也不断线；断线会让真客户端直接退出游戏。
             else if(opcode==132&&Serve100.Protocol.Native.NativeGameCodec.Enabled)return;
+            else if(opcode==42&&Serve100.Protocol.Native.NativeGameCodec.Enabled)await Reply(42,LocalEntryPackets.Failure(4));
             else throw new ProtocolException(outcome.Reason??"Dungeon action rejected");
             return;
         }

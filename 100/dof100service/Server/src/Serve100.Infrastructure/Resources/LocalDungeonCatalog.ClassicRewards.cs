@@ -12,6 +12,8 @@ public sealed partial class LocalDungeonCatalog
         {
             if(_classicRewards.TryGetValue((prey,single),out var value))return value;
             var raid=resources.ReadText(prey?"etc/raid/prey/prey.etc":"etc/raid/fiendwar_kr/fiendwar.etc",Budget);
+            // [WEEKLY CLEAR COUNT] 决定本周可通关次数（当前 2），改表即可生效。
+            LocalClassicRewards.SetWeeklyLimit(prey,Scalar(raid,"WEEKLY CLEAR COUNT",-1));
             // 普雷前一阶段没有终局奖励。只取对应模式的 squad_item，不混入队伍牌或网吧牌。
             var table=PvfText.Blocks(raid,single?"SINGLE RAID PHASE":"PHASE")
                 .SelectMany(phase=>PvfText.Blocks(phase,"CLEAR REWARD ITEM")).Single();

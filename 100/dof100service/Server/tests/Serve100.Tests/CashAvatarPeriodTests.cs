@@ -182,7 +182,7 @@ internal static partial class CommerceIntegrationTests
     {
         await Send(socket,64,CashAvatarPeriodBody(),sequence);
         for(int i=0;i<3;i++)
-        {byte[] ack=CashCartAck(CashAvatarPeriodTests.SevenDay+(uint)i,(uint)i,2);ack.AsSpan(2,4).Clear();Check.Bytes(ack,(await Expected(socket,1,64,sequence)).Body);}
+        {byte[] ack=CashCartAck(CashAvatarPeriodTests.SevenDay+(uint)i,(uint)i,2);Check.Bytes(ack,(await Expected(socket,1,64,sequence)).Body);}
         byte[] wallet=new byte[13];wallet[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(1),35);Check.Bytes(wallet,(await Expected(socket,0,53,sequence)).Body);
         AssertBag((await Expected(socket,0,13,sequence)).Body,500,0);byte[] bag=(await Expected(socket,0,13,sequence)).Body;
         Check.Equal(398,bag.Length);Check.Bytes([1,0,0,3,0],bag[..5]);

@@ -57,6 +57,8 @@ public static class LocalBuffRegistrationRules
     }
     // Resolve the current location of the original complete instance. Slots and
     // template IDs are never durable identities; missing/expired items stay absent.
+    // 成品服 C19 把登记装备移入个人仓库后仍以 list2 投影（对拍 20261231），
+    // 因此仓库（list2/12）也参与解析，不再只限背包与穿戴。
     public static ImmutableArray<LocalBuffRegistrationSlot> Slots(LocalAccountSnapshot account,LocalAssetsSnapshot assets,long now,out long refresh)
     {
         refresh=long.MaxValue;
@@ -79,7 +81,7 @@ public static class LocalBuffRegistrationRules
         foreach(var row in LocalItemRules.All(assets))
             // SkillSwitchCN.SwitchPart: a worn source must be in the requested
             // part. A saber equipped in slot 24 is not the main weapon (12).
-            if((row.Location==0||row.Location==3&&row.Slot==row.Template.WornSlot)
+            if((row.Location is 0 or 2 or 12||row.Location==3&&row.Slot==row.Template.WornSlot)
                 &&row.Template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
                 &&row.Template.WornSlot is >=12 and <=23 or 25
                 &&(row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)

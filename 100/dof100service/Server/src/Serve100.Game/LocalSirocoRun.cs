@@ -46,9 +46,29 @@ public sealed record LocalSirocoRun(bool Single,bool Hard=false)
 
     // 困难另有每周一次的限制，同时占用普通的每日和每周次数。
     public static string HardWeeklyKey(DateTimeOffset now)
-        =>FormattableString.Invariant($"siroco:hard-week:{LocalRaid.WeeklyReceiptPeriod(now)}");
+        =>HardWeeklyKey(now,1);
+    public static string HardWeeklyKey(DateTimeOffset now,int ordinal)
+        =>FormattableString.Invariant($"siroco:hard-week:{LocalRaid.WeeklyReceiptPeriod(now)}{(ordinal==1?"":":"+ordinal)}");
+    // siroco.etc [WEEKLY CLEAR COUNT]/[HARD WEEKLY CLEAR COUNT]，由 LocalDungeonCatalog.PrepareSiroco 解析。
+    public static byte WeeklyLimit {get;private set;}=2;
+    public static byte HardWeeklyLimit {get;private set;}=1;
+    public static void SetWeeklyLimits(long weekly,long hard)
+    {
+        if(weekly is <1 or >255||hard is <1 or >255)throw new InvalidDataException("Siroco weekly clear limits are outside 1..255");
+        WeeklyLimit=(byte)weekly;HardWeeklyLimit=(byte)hard;
+    }
+    public static int NextWeeklyOrdinal(LocalAssetsSnapshot assets,DateTimeOffset now)
+    {
+        for(int n=1;n<WeeklyLimit;n++)if(!assets.Receipts.ContainsKey(WeeklyKey(now,n)))return n;
+        return WeeklyLimit;
+    }
+    public static int NextHardWeeklyOrdinal(LocalAssetsSnapshot assets,DateTimeOffset now)
+    {
+        for(int n=1;n<HardWeeklyLimit;n++)if(!assets.Receipts.ContainsKey(HardWeeklyKey(now,n)))return n;
+        return HardWeeklyLimit;
+    }
     public bool CanClear(LocalAssetsSnapshot assets,DateTimeOffset now)=>!assets.Receipts.ContainsKey(DailyKey(now))
-        &&!assets.Receipts.ContainsKey(WeeklyKey(now,2))&&!(Hard&&assets.Receipts.ContainsKey(HardWeeklyKey(now)));
+        &&!assets.Receipts.ContainsKey(WeeklyKey(now,WeeklyLimit))&&!(Hard&&assets.Receipts.ContainsKey(HardWeeklyKey(now,HardWeeklyLimit)));
 
     private uint[] Floor()
     {
@@ -129,7 +149,7 @@ public sealed record LocalSirocoRun(bool Single,bool Hard=false)
         string key=Key(run.RunId);
         // 小队共用一个副本编号：队友先结算时，本人已经随攻坚队记过这次通关和奖励。
         if(current.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,character,assets,0);
-        string weekly=WeeklyKey(now,assets.Receipts.ContainsKey(WeeklyKey(now,1))?2:1);
+        string weekly=WeeklyKey(now,NextWeeklyOrdinal(assets,now));
         if(!current.Available(elapsed).Contains(map.Id)||assets.Receipts.ContainsKey(key)||!LocalRaid.CanClear(raid,assets,now)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Unavailable Siroco clear");
@@ -156,7 +176,7 @@ public sealed record LocalSirocoRun(bool Single,bool Hard=false)
         {
             string day=DailyKey(now);
             assets=LocalReceiptAdditions.Append(assets,new(day,input,result));
-            if(current.Hard)assets=LocalReceiptAdditions.Append(assets,new(HardWeeklyKey(now),input,result));
+            if(current.Hard)assets=LocalReceiptAdditions.Append(assets,new(HardWeeklyKey(now,NextHardWeeklyOrdinal(assets,now)),input,result));
             if(mail!=0&&!current.Single&&map.SirocoRewards?.TrophyPool is {} pool)
                 assets=pool.Credit(assets,raid.PaidEntry,map.Id,run.RunId,key,now);
         }
