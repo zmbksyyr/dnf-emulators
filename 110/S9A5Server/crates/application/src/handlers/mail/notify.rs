@@ -175,7 +175,7 @@ impl ClientSession {
     /// 无待重读标记时不访问仓储，也无需进入账号事务队列。
     pub(crate) fn mailbox_deadline(&self) -> Option<u64> {
         let s = self.mail_subscription.as_ref()?;
-        if self.session.mailbox_character() != Some(s.character)
+        if self.session.mailbox_notice_character() != Some(s.character)
             || self.session.binding != s.binding
         {
             return None;

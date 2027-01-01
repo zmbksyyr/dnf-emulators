@@ -5,6 +5,7 @@ mod collection_box;
 mod consumables;
 mod dungeons;
 mod equipment;
+mod gift_boxes;
 mod exchange;
 mod guilds;
 mod inventory;

@@ -43,6 +43,7 @@ impl ItemCatalog {
                 "物品定义无效，编号 {}",
                 item.template
             );
+            ensure!(!item.system_mail_single_gift, "系统单件附件需要原生资源许可");
             ensure!(
                 !item.free_transfer || (base.is_none() && item.transferable_stack()),
                 "只有纯调试目录的普通堆叠物可显式指定自由转移，编号 {}",

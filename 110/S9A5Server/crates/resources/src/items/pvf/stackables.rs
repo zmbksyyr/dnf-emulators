@@ -1,5 +1,6 @@
 use super::*;
-use crate::items::{UseRecipe, UseScene};
+use crate::items::{SYSTEM_MAIL_SINGLE_GIFTS, UseRecipe, UseScene};
+mod gift_boxes;
 
 impl ItemCatalog {
     // 任务只需要模板、页签和堆叠规则。登记奖励不会隐式授予开箱或使用能力。
@@ -25,6 +26,37 @@ impl ItemCatalog {
                     ensure!(registered.epic_period_days == period,
                         "任务奖励 {} 与已有物品的有效期冲突", item.template);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// 仅登记已确认的系统单件选择礼盒。每次原生装配重新核对脚本，不依赖装备缓存。
+    pub fn register_system_mail_gifts(&mut self, archive: &mut Archive) -> Result<()> {
+        for id in SYSTEM_MAIL_SINGLE_GIFTS {
+            if let Some(item) = self.0.get_mut(&id) {
+                item.system_mail_single_gift = false;
+            }
+        }
+        let entries = archive.shared_list("list/stackable.lst")?;
+        let mut confirmed = BTreeSet::new();
+        for id in SYSTEM_MAIL_SINGLE_GIFTS {
+            let Some(path) = entries.get(&(id as i32)) else { continue };
+            let path = resource_path("stackable", path);
+            if archive.contains(&path)? && single_mail_gift_definition(&archive.read_tokens(&path)?) {
+                confirmed.insert(id);
+            }
+        }
+        let mut parsed = Self::default();
+        parsed.prepare_reward_items(archive, confirmed, &mut None, false)?;
+        for (id, mut definition) in parsed.0 {
+            if !definition.system_mail_single_gift_shape(1) { continue; }
+            // 新登记的礼盒只提供静态入包定义，不产生商店买卖入口。
+            definition.buy_price = None;
+            definition.sell_price = None;
+            let item = self.0.entry(id).or_insert(definition);
+            if item.template == id && item.system_mail_single_gift_shape(1) {
+                item.system_mail_single_gift = true;
             }
         }
         Ok(())
@@ -69,7 +101,7 @@ impl ItemCatalog {
             let label = |key: &str| names.get(key).map(String::as_str);
             let recipe = guided.then(|| guided_element_recipe(id, &tokens)).flatten();
             if guided && recipe.is_none() { continue; }
-            if let Some(item) = stackable_definition_with_recipe(id, &tokens, label, None, false, true, None, quest_reward, recipe) {
+            if let Some(item) = stackable_definition_with_recipe(id, &tokens, label, None, false, true, None, quest_reward, recipe, false) {
                 self.0.insert(id, item);
             }
         }
@@ -309,6 +341,96 @@ impl ItemCatalog {
     }
 }
 
+fn single_mail_gift_definition(tokens: &[Token]) -> bool {
+    let field = |key: &str| {
+        let mut rows = sections(tokens).filter(|(tag, _)| tag.eq_ignore_ascii_case(key));
+        let (_, values) = rows.next()?;
+        rows.next().is_none().then_some(values)
+    };
+    let scalar = |key| match field(key)? {
+        [value] => integer(Some(value)),
+        _ => None,
+    };
+    matches!(field("[stackable type]"), Some([kind, mode])
+        if text(Some(kind), 6) == Some("[booster selection]") && integer(Some(mode)) == Some(0))
+        && matches!(field("[attach type]"), Some([mode]) if text(Some(mode), 6) == Some("[trade]"))
+        && scalar("[stack limit]") == Some(1)
+        && scalar("[rarity]") == Some(4)
+        && scalar("[grade]") == Some(1)
+        && scalar("[minimum level]") == Some(1)
+        && !sections(tokens).any(|(tag, _)| matches!(tag.to_ascii_lowercase().as_str(),
+            "[expiration date]" | "[usable period]" | "[daily delete item]" | "[weekly delete item]"
+            | "[monthly delete]" | "[fatiguetime monthly delete]" | "[able expire by em]"
+            | "[stack in account inventory]" | "[stack in account common item inventory]"
+        ))
+}
+
+#[test]
+fn system_mail_single_gift_requires_exact_permanent_native_selection_box() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let valid = vec![
+        tag("[stackable type]"), word("[booster selection]"), int(0),
+        tag("[stack limit]"), int(1), tag("[rarity]"), int(4),
+        tag("[grade]"), int(1), tag("[minimum level]"), int(1),
+        tag("[attach type]"), word("[trade]"),
+    ];
+    assert!(single_mail_gift_definition(&valid));
+    for extra in [
+        vec![tag("[stack limit]"), int(1)],
+        vec![tag("[Stack Limit]"), int(1)],
+        vec![tag("[attach type]"), word("[free]")],
+        vec![tag("[Attach TYPE]"), word("[trade]")],
+        vec![tag("[usable period]"), int(1)],
+        vec![tag("[Usable Period]"), int(0)],
+        vec![tag("[weekly delete item]"), int(6)],
+        vec![tag("[Weekly Delete Item]"), int(0)],
+    ] {
+        let mut invalid = valid.clone();
+        invalid.extend(extra);
+        assert!(!single_mail_gift_definition(&invalid));
+    }
+    let mut item = stackable_definition(
+        SYSTEM_MAIL_SINGLE_GIFTS[0], &valid, |_| None, None, false, true, None, false,
+    ).unwrap();
+    assert!(!item.system_mail_stack(1));
+    assert!(item.system_mail_single_gift_shape(1));
+    item.system_mail_single_gift = true;
+    assert!(item.system_mail_stack(1));
+    assert!(!item.system_mail_stack(0));
+    assert!(!item.system_mail_stack(2));
+    assert!(!item.transferable_stack());
+    assert!(item.use_recipe.is_none());
+    assert!(ItemCatalog::parse(br#"[{"template":10326646,"name":"Gift","max_stack":1,
+        "client_material":10326646,"bag_page":"consumables","system_mail_single_gift":true}]"#).is_err());
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原生资源"]
+fn native_system_mail_single_gift_registration_rechecks_existing_definitions() -> Result<()> {
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut catalog = ItemCatalog::default();
+    for _ in 0..2 {
+        catalog.register_system_mail_gifts(&mut archive)?;
+        for id in SYSTEM_MAIL_SINGLE_GIFTS {
+            let item = catalog.get(id)?;
+            assert!(item.system_mail_single_gift_shape(1) && item.system_mail_stack(1));
+            assert!(!item.system_mail_stack(2) && !item.mailable_equipment() && !item.transferable_stack());
+            assert!(item.buy_price.is_none() && item.sell_price.is_none());
+        }
+    }
+    let id = SYSTEM_MAIL_SINGLE_GIFTS[0];
+    catalog.0.get_mut(&id).unwrap().bag_page = Some(BagPage::Materials);
+    catalog.register_system_mail_gifts(&mut archive)?;
+    assert!(!catalog.get(id)?.system_mail_single_gift);
+    assert!(!catalog.get(id)?.system_mail_stack(1));
+    catalog.0.get_mut(&id).unwrap().bag_page = Some(BagPage::Consumables);
+    catalog.register_system_mail_gifts(&mut archive)?;
+    assert!(catalog.get(id)?.system_mail_stack(1));
+    Ok(())
+}
+
 fn fixed_enhancement_ticket(
     tokens: &[Token], jobs: &Jobs, effect: &str, maximum: u8,
 ) -> Option<FixedEnhancementTicket> {
@@ -381,14 +503,68 @@ fn fixed_enhancement_ticket(
 
 fn recovery_candidate(path: &str, fields: &[Token]) -> bool {
     let [kind, mode, rest @ ..] = fields else { return false };
-    if text(Some(kind), 6) != Some("[waste]") || rest.first().is_some_and(|next| next.kind != 3) {
+    if rest.first().is_some_and(|next| next.kind != 3) {
         return false;
     }
+    if text(Some(kind), 6) == Some("[expert town potion]") {
+        return path == "stackable/cash/chn_490711260.stk" && integer(Some(mode)) == Some(0);
+    }
+    if text(Some(kind), 6) != Some("[waste]") { return false; }
     match integer(Some(mode)) {
         Some(4) => true,
         Some(5) => matches!(path, "stackable/food_strawberry.stk" | "stackable/plant_lamihwaleaf.stk"),
         _ => false,
     }
+}
+
+// 该城镇药剂的客户端使用效果已有对应消费回执。保留原生限制，不识别其他同标签动作。
+fn town_potion_recipe(id: u32, tokens: &[Token]) -> Option<UseRecipe> {
+    if id != 490711260 { return None; }
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        match tag {
+            "[name]" | "[name2]" | "[explain]" | "[explain detail]" | "[flavor text]"
+            | "[grade]" | "[rarity]" | "[icon]" | "[icon marks]" | "[/icon marks]"
+            | "[field image]" | "[move wav]" | "[use wav]" | "[weight]" => continue,
+            "[stackable type]" | "[usable job]" | "[/usable job]" | "[attach type]"
+            | "[minimum level]" | "[maximum level]" | "[stack limit]" | "[cool time]"
+            | "[cooltime group]" | "[cooltime maintenance]" | "[action usable place]"
+            | "[/action usable place]" | "[cerashop detail info template]" => {
+                if fields.insert(tag, values).is_some() { return None; }
+            }
+            _ => return None,
+        }
+    }
+    let field = |key| fields.get(key).copied().unwrap_or_default();
+    let number = |key| match field(key) { [value] => integer(Some(value)), _ => None };
+    if !matches!(field("[stackable type]"), [kind, mode]
+        if text(Some(kind), 6) == Some("[expert town potion]") && integer(Some(mode)) == Some(0))
+        || !matches!(field("[usable job]"), [job] if text(Some(job), 6) == Some("[all]"))
+        || fields.get("[/usable job]").is_none_or(|values| !values.is_empty())
+        || !matches!(field("[attach type]"), [kind] if text(Some(kind), 6) == Some("[account]"))
+        || !matches!(field("[cooltime maintenance]"), [a, b, c]
+            if [a, b, c].iter().all(|v| integer(Some(v)) == Some(1)))
+        || !matches!(field("[action usable place]"), [town, room, assault]
+            if text(Some(town), 6) == Some("[village]") && text(Some(room), 6) == Some("[seria room]")
+                && text(Some(assault), 6) == Some("[dont use assult]"))
+        || fields.get("[/action usable place]").is_none_or(|values| !values.is_empty())
+        || number("[cooltime group]")? != 490711260
+        || number("[cerashop detail info template]")? != 3
+    { return None; }
+    let minimum = u8::try_from(number("[minimum level]")?).ok()?;
+    let maximum_level = match fields.get("[maximum level]") {
+        None => None,
+        Some(_) => Some(u8::try_from(number("[maximum level]")?).ok()?),
+    };
+    if minimum == 0 || maximum_level.is_some_and(|max| max < minimum) { return None; }
+    if fields.contains_key("[stack limit]") && number("[stack limit]")? <= 0 { return None; }
+    // 此已知药水的原生脚本未列冷却时长，沿用已核对的一秒行为。明确声明的整数秒以原生值为准。
+    let millis = if fields.contains_key("[cool time]") { u32::try_from(number("[cool time]")?).ok()? } else { 1000 };
+    if millis == 0 || millis % 1000 != 0 { return None; }
+    Some(UseRecipe {
+        maximum_level, clear_boost: None, reward: None,
+        cooldown_group: 490711260, cooldown_seconds: millis / 1000, scene: UseScene::Town,
+    })
 }
 
 // 标准药剂保留原有表现和交易字段。其他目录仅接受已识别的普通恢复品字段。
@@ -562,6 +738,42 @@ fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
     })
 }
 
+#[test]
+fn confirmed_town_potion_uses_native_limits_and_seconds_without_rewards() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let mut tokens = vec![
+        tag("[stackable type]"), word("[expert town potion]"), int(0),
+        tag("[usable job]"), word("[all]"), tag("[/usable job]"),
+        tag("[attach type]"), word("[account]"), tag("[minimum level]"), int(1),
+        tag("[cooltime group]"), int(490711260), tag("[cooltime maintenance]"), int(1), int(1), int(1),
+        tag("[action usable place]"), word("[village]"), word("[seria room]"),
+        word("[dont use assult]"), tag("[/action usable place]"),
+        tag("[cerashop detail info template]"), int(3),
+    ];
+    let read = |id, data: &[Token]| stackable_definition(id, data, |_| None, None, false, false,
+        Some("stackable/cash/chn_490711260.stk"), false);
+    let item = read(490711260, &tokens).unwrap();
+    let recipe = item.use_recipe.unwrap();
+    assert!(matches!(recipe.scene, UseScene::Town));
+    assert_eq!((recipe.cooldown_group, recipe.cooldown_seconds), (490711260, 1));
+    assert!(recipe.reward.is_none() && recipe.clear_boost.is_none());
+    assert!(item.buy_price.is_none() && item.sell_price.is_none() && !item.free_transfer);
+    assert!(read(490711262, &tokens).is_none());
+    let normal = tokens.clone();
+    tokens.extend([tag("[cool time]"), int(2000)]);
+    assert_eq!(read(490711260, &tokens).unwrap().use_recipe.unwrap().cooldown_seconds, 2);
+    *tokens.last_mut().unwrap() = int(1500);
+    assert!(read(490711260, &tokens).is_none());
+    tokens = normal.clone();
+    tokens.extend([tag("[action type]"), word("[add fatigue]"), int(30)]);
+    assert!(read(490711260, &tokens).is_none());
+    tokens = normal;
+    tokens.extend([tag("[cooltime group]"), int(490711260)]);
+    assert!(read(490711260, &tokens).is_none());
+}
+
 // 必须检查原始分段。只取 HashMap 中的最后一行会把冲突的绑定标记覆盖掉。
 fn free_transfer(tokens: &[Token]) -> bool {
     let (mut free, mut ordinary, mut limit) = (false, false, false);
@@ -638,13 +850,13 @@ fn stackable_definition<'a>(
     quest_reward: bool,
 ) -> Option<ItemDefinition> {
     stackable_definition_with_recipe(id, tokens, label, warehouse_jobs, enhancement_ticket,
-        equipment_consumable, recovery_path, quest_reward, None)
+        equipment_consumable, recovery_path, quest_reward, None, false)
 }
 
 fn stackable_definition_with_recipe<'a>(
     id: u32, tokens: &[Token], label: impl FnOnce(&str) -> Option<&'a str>, warehouse_jobs: Option<&Jobs>,
     enhancement_ticket: bool, equipment_consumable: bool, recovery_path: Option<&str>, quest_reward: bool,
-    guided_recipe: Option<UseRecipe>,
+    guided_recipe: Option<UseRecipe>, gift_box: bool,
 ) -> Option<ItemDefinition> {
     let fields: HashMap<_, _> = sections(tokens).collect();
     let field = |key| fields.get(key).copied().unwrap_or_default();
@@ -702,6 +914,7 @@ fn stackable_definition_with_recipe<'a>(
         (false, "[waste]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[unlimited waste]" | "[booster selection]" | "[town and dungeon]" | "[legacy]", 0)
             if equipment_consumable => BagPage::Consumables,
+        (false, "[booster]", 0) if gift_box => BagPage::Consumables,
         (false, "[waste]", 4) if type_fields.len() == 2
             && recovery_path.is_some_and(|path| plain_recovery(path, tokens)) => {
             use_recipe = Some(Box::new(recovery_recipe(&fields)?));
@@ -709,6 +922,10 @@ fn stackable_definition_with_recipe<'a>(
         }
         (false, "[waste]", 5) if story_food => {
             use_recipe = recovery_recipe(&fields).map(Box::new);
+            BagPage::Consumables
+        }
+        (false, "[expert town potion]", 0) if recovery_path.is_some() => {
+            use_recipe = Some(Box::new(town_potion_recipe(id, tokens)?));
             BagPage::Consumables
         }
         (false, "[upgradable legacy]", 1) if equipment_consumable => BagPage::Consumables,
@@ -902,6 +1119,7 @@ fn stackable_definition_with_recipe<'a>(
             && matches!(field("[attach type]"), [value] if text(Some(value), 6) == Some("[free]"))
             && free_transfer(tokens),
         mail_equipment: false,
+        system_mail_single_gift: false,
         account_warehouse_allowed: !quest
             && warehouse_attach_allowed(field("[attach type]"))
             && !fields
@@ -947,7 +1165,7 @@ fn guide_element_recipe_requires_single_supported_action() {
         let recipe = guided_element_recipe(900, &tokens).unwrap();
         assert!(matches!(recipe.scene, UseScene::Guided));
         assert_eq!(recipe.cooldown_group, 10);
-        let item = stackable_definition_with_recipe(900, &tokens, |_| None, None, false, true, None, true, Some(recipe)).unwrap();
+        let item = stackable_definition_with_recipe(900, &tokens, |_| None, None, false, true, None, true, Some(recipe), false).unwrap();
         assert!(item.use_recipe.as_ref().unwrap().scene.guided());
     }
     assert!(guided_element_recipe(900, &source(0)).is_none());

@@ -1,4 +1,5 @@
 mod operations;
+mod gift_boxes;
 mod retry;
 mod warehouse;
 use crate::{
@@ -101,7 +102,12 @@ impl App {
             std::mem::swap(&mut bag, &mut worn);
         }
         // 本人背包和穿戴操作由各自的槽位、资源和实物规则办理；仓库仍使用原入口。
-        let same_bag = [bag, worn].iter().all(|p| {
+        let shared_bag = self.shared_materials && movement.from_list == 0 && movement.to_list == 0
+            && movement.uses_shared_materials()
+            && [bag, worn].iter().all(|p| {
+                matches!(p.container, Container::Bag | Container::SharedMaterial)
+            });
+        let same_bag = shared_bag || [bag, worn].iter().all(|p| {
             matches!(p.container, Container::Bag | Container::Shortcut)
         });
         let ordinary_wear = bag.container == Container::Bag && bag.slot < BAG_EQUIPMENT_PAGE
@@ -148,21 +154,17 @@ impl App {
             return self.account_warehouse_request(s, op, b);
         }
         if op == wire::consumables::USE {
-            let parsed = wire::consumables::UseItem::parse(b);
-            if parsed.as_ref().is_ok_and(|request| self.guided_consumable(request.template)) {
-                let request = crate::diagnostics::parsed(parsed)?;
-                crate::diagnostics::record(|f| f.item = Some(request.template));
-                let id = inventory_character(s).context("缺少引导道具使用角色")?;
+            let id = inventory_character(s).context("缺少当前道具使用角色")?;
+            let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
+            crate::diagnostics::record(|f| f.item = Some(request.template));
+            if self.guided_consumable(request.template) {
                 return self.use_guide_consumable(s, id, request, now);
             }
             let combat = s.in_active_combat();
             ensure!(
-                s.account.is_some() && (s.scene == Scene::Town || combat),
+                s.scene == Scene::Town || combat,
                 "当前场景无法使用道具"
             );
-            let id = s.selected.context("缺少道具使用角色")?;
-            let request = crate::diagnostics::parsed(parsed)?;
-            crate::diagnostics::record(|f| f.item = Some(request.template));
             let revision = self.db.asset_revision(id)?;
             let (role, packets) = self.db.use_consumable(id, revision, |assets, role| {
                 let before = assets.clone();

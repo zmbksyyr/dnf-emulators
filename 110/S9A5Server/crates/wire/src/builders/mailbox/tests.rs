@@ -33,6 +33,27 @@ fn item(template: u32, quantity: u32) -> Item {
 }
 
 #[test]
+fn mailbox_historical_single_gift_preview_requires_system_placeholder_and_known_shape() -> Result<()> {
+    let catalog = ItemCatalog::parse(br#"[
+        {"template":10326646,"name":"Gift","max_stack":1,"client_material":10326646,"bag_page":"consumables"},
+        {"template":10326647,"name":"Other","max_stack":1,"client_material":10326647,"bag_page":"consumables"}
+    ]"#)?;
+    let raw = item(10326646, 1);
+    assert!(item_core(&raw, &catalog).is_err());
+    let mut preview = Item { id: 0, origin_character: 0, ..raw };
+    let core = item_core(&preview, &catalog)?;
+    assert_eq!(u32at(&core, 2)?, 10326646);
+    assert_eq!(u32at(&core, 6)?, 1);
+    assert!(core[10..].iter().all(|&byte| byte == 0));
+    preview.quantity = 2;
+    assert!(item_core(&preview, &catalog).is_err());
+    preview.quantity = 1;
+    preview.template = 10326647;
+    assert!(item_core(&preview, &catalog).is_err());
+    Ok(())
+}
+
+#[test]
 fn mailbox_acknowledgments_keep_independent_keys_order_and_reserved_fields() -> Result<()> {
     assert_eq!(open_ack(), a(96, [1, 0, 0, 0]));
     assert_eq!(extract_full_bag(), a(95, [0, 4, 0]));

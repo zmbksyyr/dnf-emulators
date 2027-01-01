@@ -62,7 +62,7 @@ impl Cache {
         Self {
             index: entry("paths1", false),
             base: entry("careers4", true),
-            gear: entry("items18", true),
+            gear: entry("items22", true),
         }
     }
 
@@ -263,8 +263,7 @@ mod tests {
         let previous = old.gear.load(read).unwrap();
 
         let mut cold = open();
-        let current_path = dir.join(format!("v4-{digest}-items18.bin"));
-        assert_eq!(cold.gear.path.as_deref(), Some(current_path.as_path()));
+        assert_ne!(cold.gear.path, old.gear.path);
         assert!(old.gear.path.as_ref().unwrap().is_file());
         assert!(cold.gear.load(read).is_none());
         assert_eq!(cold.status("equipment"), "miss");

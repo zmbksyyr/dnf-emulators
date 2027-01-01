@@ -95,7 +95,7 @@ fn talismans_use_three_worn_slots_with_atomic_exchange_and_reopen() {
     assert_eq!(wire::u32at(&packets[2].body, 5).unwrap(), u32::MAX);
     let after = app.db.assets(2).unwrap();
     let retry = app
-        .restore_inventory_retry(&session, 19, &move_item, 0)
+        .restore_inventory_retry(&session, 19, &move_item, 0, &[])
         .unwrap();
     assert_eq!(retry[0].body[0], 0);
     assert_eq!(&retry[1..], &packets[1..]);

@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use game::inventory::Item;
-use resources::items::{BagPage, ItemCatalog};
+use resources::items::ItemCatalog;
 use std::collections::{BTreeMap, BTreeSet};
 
 const CORE_BYTES: usize = 203;
@@ -177,7 +177,7 @@ fn item_core(item: &Item, catalog: &ItemCatalog) -> Result<[u8; CORE_BYTES]> {
         item.quantity != 0 && item.trade_lock_until.is_none(),
         "邮箱附件数量或锁定状态不可投影"
     );
-    let client = if definition.ordinary_shop_equipment() {
+    let client = if definition.ordinary_shop_equipment() && !definition.is_known_system_mail_single_gift() {
         ensure!(
             item.quantity == 1 && definition.client_material.is_none(),
             "邮箱装备附件数量或类型不符"
@@ -186,18 +186,14 @@ fn item_core(item: &Item, catalog: &ItemCatalog) -> Result<[u8; CORE_BYTES]> {
             .context("邮箱装备属性不可投影")?
             .template
     } else {
+        // 系统预览占用两个零身份字段。旧单可按仍匹配的模板展示，真实托管物不走这个分支。
+        let historical_gift = item.id == 0 && item.origin_character == 0
+            && definition.system_mail_single_gift_shape(item.quantity);
         ensure!(
-            definition.client_equipment.is_none()
-                && definition.equipment_slot.is_none()
-                && definition.max_stack > 1
-                && definition.epic_period_days.is_none()
-                && matches!(
-                    definition.bag_page,
-                    Some(BagPage::Materials | BagPage::Consumables)
-                )
+            (definition.system_mail_stack(item.quantity) || historical_gift)
                 && item.metadata.is_null()
                 && item.durability.is_none(),
-            "邮箱附件不是当前支持的普通堆叠物或装备"
+            "邮箱附件不是当前支持的普通堆叠物、原生单件或装备"
         );
         client_material(catalog, item).context("邮箱材料无法投影")?
     };

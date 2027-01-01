@@ -8,6 +8,7 @@ use serde_json::Value;
 
 mod auction;
 mod consumables;
+mod gift_boxes;
 mod escrow;
 mod exchange;
 mod mail;

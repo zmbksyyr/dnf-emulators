@@ -111,6 +111,11 @@ pub mod asrahan {
     pub const COST_INFO: u16 = super::NotiPacketType::RAID_ENTRY_COST_INFO as u16;
 }
 
+pub mod gift_boxes {
+    pub use crate::{builders::gift_boxes::*, parsers::gift_boxes::*};
+    pub const OPEN: u16 = super::CmdPacketType::USE_BOOSTER_ITEM as u16;
+}
+
 pub mod solo {
     pub use crate::{builders::dungeons::*, parsers::dungeons::*};
     pub const MAX_PERMISSION_ROUTES: usize = u8::MAX as usize - 1;

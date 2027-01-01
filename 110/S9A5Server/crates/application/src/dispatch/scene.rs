@@ -101,7 +101,8 @@ impl App {
             None => next.character_and_town_request(op, b, self, now)?,
         };
         if let Some(entry) = &entry
-            && next.scene == Scene::Town && next.channel == 11
+            && next.scene == Scene::Town
+            && (next.channel == 11 || next.mailbox_notice_character() == Some(entry.role.id))
             && let Some(alert) = self.with_mailbox_notice_read(&next, now, || self.mailbox_alarm(entry.role.id, now))? {
             packets.push(alert);
         }

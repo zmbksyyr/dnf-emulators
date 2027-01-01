@@ -3,6 +3,7 @@ pub mod asrahan;
 pub mod characters;
 pub mod dungeons;
 pub mod equipment;
+pub mod gift_boxes;
 pub mod inventory;
 pub mod legions;
 pub mod mailbox;

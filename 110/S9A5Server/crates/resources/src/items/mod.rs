@@ -1,4 +1,5 @@
 pub mod account_warehouse;
+pub mod gift_boxes;
 mod disassembly;
 pub use disassembly::{DisassemblyInput, DisassemblyPreview, ordinary_disassembly_materials, preview_disassembly_materials};
 mod debug;
@@ -30,6 +31,8 @@ pub struct UniqueAvatarSet {
     pub type_id: u8,
     pub part_set: u32,
 }
+
+const SYSTEM_MAIL_SINGLE_GIFTS: [u32; 3] = [10326646, 10325827, 10325826];
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ItemDefinition {
@@ -109,6 +112,8 @@ pub struct ItemDefinition {
     free_transfer: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mail_equipment: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    system_mail_single_gift: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bind_on_equip: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -414,6 +419,35 @@ impl ItemDefinition {
             && !self.bind_on_equip
     }
 
+    /// 系统信件的非装备附件。最大堆叠为1时须有已确认的原生单件许可。
+    pub fn system_mail_stack(&self, quantity: u32) -> bool {
+        if self.is_known_system_mail_single_gift() {
+            return self.system_mail_single_gift && self.system_mail_single_gift_shape(quantity);
+        }
+        quantity > 0
+            && self.equipment_slot.is_none()
+            && self.client_equipment.is_none()
+            && self.client_material.is_some()
+            && self.epic_period_days.is_none()
+            && matches!(self.bag_page, Some(BagPage::Materials | BagPage::Consumables))
+            && self.max_stack > 1
+    }
+
+    pub fn is_known_system_mail_single_gift(&self) -> bool {
+        SYSTEM_MAIL_SINGLE_GIFTS.contains(&self.template)
+    }
+
+    /// 已存系统单件附件仍可按当前匹配的实物定义展示。此形状不授予新的投递或领取许可。
+    pub fn system_mail_single_gift_shape(&self, quantity: u32) -> bool {
+        self.is_known_system_mail_single_gift()
+            && quantity == 1 && self.max_stack == 1
+            && self.client_material == Some(self.template)
+            && self.client_equipment.is_none() && self.equipment_slot.is_none()
+            && matches!(self.bag_page, Some(BagPage::Consumables))
+            && self.epic_period_days.is_none()
+            && !self.consumable && !self.is_shortcut_consumable() && !self.transferable_stack()
+    }
+
     /// 仅完整原生普通装备资源可授予许可；实际实例与所在槽位另行校验。
     pub fn mailable_equipment(&self) -> bool {
         self.mail_equipment
@@ -677,6 +711,7 @@ impl ItemCatalog {
                 account_warehouse_allowed: source.is_some_and(|item| item.account_warehouse_allowed),
                 free_transfer: false,
                 mail_equipment: false,
+                system_mail_single_gift: false,
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,

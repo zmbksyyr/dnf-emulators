@@ -79,6 +79,9 @@ impl App {
         if op == wire::CmdPacketType::SELECT_COLLECTBOX as u16 {
             return self.collection_box_request(s, b, now);
         }
+        if op == wire::gift_boxes::OPEN {
+            return self.gift_box_request(s, b, now);
+        }
         if op == wire::asrahan::COST_QUERY
             && s.channel == resources::dungeons::advanced::asrahan::CHANNEL
         {

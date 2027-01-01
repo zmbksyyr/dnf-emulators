@@ -1019,6 +1019,7 @@ pub(super) fn definition(
             personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
             free_transfer: false,
             mail_equipment,
+            system_mail_single_gift: false,
             account_warehouse_allowed: matches!(
                 category,
                 Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone

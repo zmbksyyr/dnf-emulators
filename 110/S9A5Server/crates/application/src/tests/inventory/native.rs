@@ -1923,7 +1923,7 @@ fn v50_pvf_loads_role_resources_and_drives_native_wear() {
     assert_eq!(&reentered[list].body[..3], &[47, 4, 0]);
     let saved = app.db.assets(hunter).unwrap();
     let retry = app
-        .restore_inventory_retry(&session, 19, &move_real, 0)
+        .restore_inventory_retry(&session, 19, &move_real, 0, &[])
         .unwrap();
     assert_eq!(retry[0].body[0], 0);
     assert_eq!(&retry[1..], &sent[1..]);

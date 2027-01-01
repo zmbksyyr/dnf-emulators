@@ -16,14 +16,28 @@ impl Session {
     pub(crate) fn mailbox_character(&self) -> Option<u16> {
         self.selected.filter(|&who| {
             self.account.is_some()
-                && self.channel == 11
-                && self.scene == Scene::Town
+                && self.scene != Scene::Selection
+                && self.role.as_ref().is_some_and(|role| role.id == who)
+        })
+    }
+
+    // 被动提醒遵循客户端已有的城镇触发条件，主动收件独立核对本人信箱。
+    pub(crate) fn mailbox_notice_character(&self) -> Option<u16> {
+        self.mailbox_character().filter(|_| {
+            self.scene == Scene::Town
+                && (matches!(self.channel, 11 | 16)
+                    || self.channel == 94 && self.town_region() == Some((197, 0)))
                 && self.solo.is_none()
                 && self
                     .role
                     .as_ref()
-                    .is_some_and(|role| role.id == who && role.pending_tutorial.is_none())
+                    .is_some_and(|role| role.pending_tutorial.is_none())
         })
+    }
+
+    // 其他已确认的收件场景没有玩家寄件和收件人查找的业务合同。
+    pub(crate) fn mailbox_sender_character(&self) -> Option<u16> {
+        self.mailbox_notice_character().filter(|_| self.channel == 11)
     }
 }
 
@@ -35,14 +49,14 @@ fn pending(letters: &[Letter]) -> usize {
 }
 
 impl App {
-    /// 普通系统物品的确定性预览不占用任何背包或实物编号。
+    /// 系统物品的确定性预览不占用任何背包或实物编号。待领旧单的展示不授予领取许可。
     fn gift_preview(&self, gift: Gift) -> Result<Item> {
         let d = self.resources.items.get(gift.template)?;
         ensure!(
             gift.quantity > 0 && d.epic_period_days.is_none(),
             "系统附件有误或需专用时效"
         );
-        let metadata = if d.ordinary_shop_equipment() {
+        let metadata = if d.ordinary_shop_equipment() && !d.is_known_system_mail_single_gift() {
             ensure!(
                 gift.quantity == 1 && d.custom_options.is_none(),
                 "系统装备须为单件且能确定初始属性"
@@ -52,7 +66,8 @@ impl App {
                 Assets::growth_metadata(v, gear.initial_growth_exp)
             })
         } else {
-            self.mail_item(gift.template)?;
+            ensure!(d.system_mail_stack(gift.quantity) || d.system_mail_single_gift_shape(gift.quantity),
+                "系统附件缺少可投影的实际物品定义");
             Value::Null
         };
         Ok(Item {
@@ -114,7 +129,10 @@ impl App {
                 let item = match &part.contents {
                     Contents::Grant(g) => Some(self.gift_preview(*g)?),
                     // 已托管实物按原件展示。当前资源失去交易许可时，领取仍须重新检查。
-                    Contents::Escrow(item) => Some(item.clone()),
+                    Contents::Escrow(item) => {
+                        ensure!(item.id > 0 && item.origin_character > 0, "已托管原物身份无效");
+                        Some(item.clone())
+                    }
                     Contents::Gold(n) => {
                         gold = *n;
                         None
@@ -148,8 +166,8 @@ impl App {
             // 仅复核新投递的单附件。既有信件与同源重试保持原单，不要求收件人当前有空格。
             for gift in gifts {
                 let definition = self.resources.items.get(gift.template)?;
-                if definition.client_equipment.is_none() {
-                    self.mail_item(gift.template)?;
+                if definition.client_equipment.is_none() || definition.is_known_system_mail_single_gift() {
+                    self.mail_item(gift.template, gift.quantity)?;
                     ensure!(
                         u64::from(gift.quantity)
                             <= Assets::system_mail_stack_capacity(
@@ -208,8 +226,11 @@ impl App {
                     assets.credit_pickup(*n, cap)
                 }
                 Contents::Grant(g) => {
-                    let preview = self.gift_preview(*g)?;
                     let d = items.get(g.template)?;
+                    if d.client_equipment.is_none() || d.is_known_system_mail_single_gift() {
+                        self.mail_item(g.template, g.quantity)?;
+                    }
+                    let preview = self.gift_preview(*g)?;
                     assets.grant(d, g.quantity, preview.metadata)
                 }
             },
@@ -240,7 +261,11 @@ impl App {
             diagnostics::reject("validate", "mail_no_character");
             return Ok(Vec::new());
         }
-        let who = s.mailbox_character().context("邮件需要已选角的普通城镇")?;
+        let who = if matches!(op, mailbox::QUERY_RECIPIENT | mailbox::SEND | mailbox::MULTI_SEND) {
+            s.mailbox_sender_character()
+        } else {
+            s.mailbox_character()
+        }.context("邮件操作需要当前角色及相应业务资格")?;
         match op {
             mailbox::OPEN => {
                 diagnostics::route("mail_open");
@@ -287,7 +312,8 @@ impl App {
                     mailbox::LetterChange::Save => store::mailbox::Change::Save,
                 };
                 ensure!(
-                    request.state == mailbox::LetterChange::Remove || self.mail_policy.is_some(),
+                    request.state == mailbox::LetterChange::Remove
+                        || self.mail_policy.is_some() && s.mailbox_sender_character().is_some(),
                     "未配置扩展读信规则"
                 );
                 let keys = &request.mail_keys;
