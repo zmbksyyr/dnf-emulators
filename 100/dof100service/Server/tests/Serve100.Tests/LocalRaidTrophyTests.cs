@@ -19,7 +19,7 @@ internal static class LocalRaidTrophyTests
         var catalog=new LocalDungeonCatalog(resources).Trophies;
         Check.Equal(5,catalog.Pools.Count);
         Check.True(catalog.Pools[LocalSirocoRun.HardTicket].Finals is [100000367,100000368,100000369]);
-        Check.True(catalog.Pools[LocalOzmaGuide.Ticket].Finals is [100000612]);
+        Check.True(catalog.Pools[LocalOzmaGuide.Ticket].Finals is [100000610,100000611,100000612]);
         // 既有四个普通奖池的 19 项未变，困难希洛克另有 6 项。
         var ordinary=catalog.Pools.Values.Where(pool=>pool.Ticket!=LocalSirocoRun.HardTicket)
             .SelectMany(pool=>pool.Choices).Where(choice=>choice.Sku>0).Select(choice=>(uint)choice.Sku).ToHashSet();
@@ -48,6 +48,21 @@ internal static class LocalRaidTrophyTests
             return table.Credit(paid,ticket,dungeon,run,key,now);
         }
         LocalRaidTrophyView View(LocalAssetsSnapshot bag)=>LocalRaidTrophy.View(bag,0,clock.Now);
+        // 三条普通王座路线使用同一张终局表。固定抽中只用于核对资格与同一局的重放。
+        var ozma=catalog.Pools[LocalOzmaGuide.Ticket] with {Choices=[(1,10316048)]};
+        foreach(uint throne in ozma.Finals)
+        {
+            var run=Guid.NewGuid();
+            var key=LocalOzmaRun.Key(run);
+            var cleared=f.Assets with {Receipts=f.Assets.Receipts.Add(key,new(key,"{}","{\"Finished\":true}"))};
+            Check.True(View(ozma.Credit(f.Assets,ozma.Ticket,throne,run,key,now)).Rows.IsEmpty);
+            Check.True(View(ozma.Credit(cleared,0,throne,run,key,now)).Rows.IsEmpty);
+            foreach(uint excluded in new uint[]{100000601,100000609,LocalOzmaRun.Throne})
+                Check.True(View(ozma.Credit(cleared,ozma.Ticket,excluded,run,key,now)).Rows.IsEmpty);
+            var won=ozma.Credit(cleared,ozma.Ticket,throne,run,key,now);
+            Check.Equal(new LocalRaidTrophyRow(run,10316048),View(won).Rows.Single());
+            Check.True(ReferenceEquals(won,ozma.Credit(won,ozma.Ticket,throne,run,key,now)));
+        }
         const uint boss=291100339;
         Check.True(View(Clear(f.Assets,0,boss)).Rows.IsEmpty);
         Check.True(View(Clear(f.Assets,pool.Ticket,5356)).Rows.IsEmpty);

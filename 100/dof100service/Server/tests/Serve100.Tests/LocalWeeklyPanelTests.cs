@@ -45,6 +45,21 @@ internal static class LocalWeeklyPanelTests
         Check.Equal(254+name.Length,f.Frames[1].Body.Length);
         var record=f.Frames[1].Body[^252..];
         Check.Equal((byte)1,record[224+4]);Check.Equal((byte)0,record[224+2]);Check.Equal((byte)1,record[224+27]);
+        var selected=f.Account;
+        using(var list=await f.Store.PrepareSaveAsync(selected,selected with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
+        {list.Commit();await f.Seat(list.Proposed);}
+        var unselected=f.Account;
+        await Call(781,[1]);Check.Equal((ushort)705,f.Frames.Single().Opcode);
+        var expected=roster.ToArray();expected[^7]=0;
+        Check.Bytes(expected,f.Frames.Single().Body);
+        await Call(782,[1,28,1,..name]);Check.Equal(2,f.Frames.Count);
+        Check.Bytes([1],f.Frames[0].Body);Check.Equal((ushort)706,f.Frames[1].Opcode);
+        Check.Bytes(record,f.Frames[1].Body[^252..]);
+        await Call(782,[1,28,1,1,0,0,0,65]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
+        await Call(783,[4,7,9,255,255]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
+        Check.True(f.Document("s9a1_adventure_weekly_columns")==null);
+        using(var enter=await f.Store.PrepareSaveAsync(unselected,unselected with {Phase=selected.Phase,Selected=unselected.Characters.Single()},false,default))
+        {enter.Commit();await f.Reseed(enter.Proposed);}
         await Call(782,[1,28,2,..name,..name]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
         await Call(782,[1,28,1,1,0,0,0,65]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
         await Call(782,[1,28,1,..name,0]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
@@ -71,6 +86,9 @@ internal static class LocalWeeklyPanelTests
         await Call(781,[1]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
         await Call(782,[1,28,1,..name]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
         await Call(783,[27,26,19,22,24]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
+        await f.Seat(unselected);
+        await Call(781,[1]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
+        await Call(782,[1,28,1,..name]);Check.Equal((byte)0,f.Frames.Single().Body[0]);
         Check.True(f.Document("s9a1_adventure_weekly_columns")==saved);
     }
 }

@@ -14,7 +14,25 @@ public sealed record LocalOzmaRun
     public ImmutableHashSet<uint> Cleared {get;init;}=ImmutableHashSet<uint>.Empty;
     public byte Phase=>Cleared.Contains(Normal?100000601u:Terror)?(byte)1:(byte)0;
     public bool Finished=>Normal?Cleared.Any(IsThrone):Cleared.Contains(Throne);
-    public static bool IsThrone(uint id)=>id is >=100000610 and <=100000612;
+    public static ImmutableArray<uint> NormalThrones {get;}=[100000610,100000611,100000612];
+    public static bool IsThrone(uint id)=>NormalThrones.Contains(id);
+    public ImmutableArray<uint> ThroneDamage {get;init;}=[0,0,0];
+    public uint PatternHp=>Math.Max(1u,10000u-ThroneDamage[0]-ThroneDamage[1]-ThroneDamage[2]);
+    public bool Deathless=>Normal&&Phase==1&&!Cleared.Contains(100000608)&&PatternHp<=5000;
+
+    // C654 的 234..236 按攻坚小队编号累计，和实际进入的三个王座编号无关。
+    public LocalOzmaRun? ReportThrone(LocalDungeonState run,int squad,uint symbol,uint value)
+    {
+        if(!Normal||Phase!=1||Finished||squad is <1 or >3||symbol!=233+squad||value>10000
+            ||run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Death:null,DungeonCleared:false,
+                Definition:{} map,Room:{} room}||!IsThrone(map.Id)||!map.IsBossRoom(room)
+            ||!run.InitializedRooms.Contains((room.X,room.Y))||!room.Monsters.Any(m=>m is {Type:3,Dummy:false,Code:109010898})
+            ||DeadBoss(run,room))return null;
+        int i=squad-1;
+        uint left=10000u-ThroneDamage[0]-ThroneDamage[1]-ThroneDamage[2];
+        uint next=Math.Min(value,ThroneDamage[i]+left);
+        return next<=ThroneDamage[i]?this:this with {ThroneDamage=ThroneDamage.SetItem(i,next)};
+    }
     public static bool StageReward(uint id)=>id is Terror or Throne or 100000601||IsThrone(id);
     public int AuxiliaryReset {get;init;}
     public DateTimeOffset RetryAfter {get;init;}

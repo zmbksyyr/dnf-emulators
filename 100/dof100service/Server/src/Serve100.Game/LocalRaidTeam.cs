@@ -3,7 +3,11 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 // These commands are issued only by the server's raid directory. A packet never supplies a snapshot.
-public sealed record LocalRaidBind(uint Previous,LocalRaidState Team,ushort Character,bool Rejoin=false) : SessionCommand;
+public sealed record LocalRaidBind(uint Previous,LocalRaidState Team,ushort Character,bool Rejoin=false) : SessionCommand
+{
+    public bool FiendFieldOnly {get;init;}
+    public bool ThroneOnly {get;init;}
+}
 public sealed record LocalRaidAdmission(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets);
 public sealed record LocalRaidPark(uint Key,ushort Character) : SessionCommand
 {
@@ -48,6 +52,20 @@ public static class LocalRaidTeam
                 ||bind.Previous!=0&&team.Key!=prior.Key||bind.Previous==0&&!idle
                 ||team.Timer!=null&&prior.Timer==null&&!bind.Rejoin
                 ||prior.Instance!=Guid.Empty&&team.Instance!=prior.Instance)return Reject();
+            if(bind.ThroneOnly)
+            {
+                if(prior is not {ValidOzma:true,Guide:{Normal:true,Phase:1,Finished:false},Timer.Running:true}
+                    ||team.LastRun!=prior.LastRun||team.Instance!=prior.Instance)return Reject();
+                var updated=prior with {Guide=prior.Guide with {ThroneDamage=team.Guide.ThroneDamage}};
+                return new("LocalRaid",new LocalRaidOutcome("Bound",character,prior.Key,updated,channel));
+            }
+            if(bind.FiendFieldOnly)
+            {
+                if(prior is not {ValidClassic:true,Classic:{Prey:false,Single:false},Timer.Running:true}
+                    ||team.Classic is not {Prey:false,Single:false}||team.LastRun!=prior.LastRun
+                    ||team.Instance!=prior.Instance)return Reject();
+                return new("LocalRaid",new LocalRaidOutcome("Bound",character,prior.Key,prior with {Classic=team.Classic},channel));
+            }
             var waiting=channel with {Position=LocalRaid.Waiting(channel.Kind),LastTransition=null};
             if(resumeGuide?!guide.SingleReady(account,waiting,team)
                 :!guide.ClassicReady(account,waiting,team)&&!guide.NormalReady(account,waiting,team)&&!guide.SirocoReady(account,waiting,team))return Reject();

@@ -14,6 +14,8 @@ Git 提供五个运行资源，见 [资源清单](../Server/Data/resource-manife
 2. 使用自建 PVF 时，将 [资源构建工具](../Tool/Build-CompanionPvf.ps1) 生成的映射、指纹和对应的 PVF 成套部署。两份映射文件和 `sk.dat` 必须放在实际启用的服务端 PVF 旁。只改指纹无法补齐客户端的地图、AI 脚本和外观。
 3. 运行 [CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat) 检查指纹。缺映射或指纹不匹配时，预检会告警，智能队友无法出战。基础服务仍支持旧版 PVF。更换后重启服务端和客户端，在城镇普通聊天输入 `ai status` 查询设置，输入 `ai auto` 开启自动补位。
 
+配套地图中的智能队友会跟随玩家换房。客户端确认载入后，后续新房只补派已阵亡或已离场的成员，返回缓存房不再刷人。自建地图如果明确将队友配置为不随行，可在该地图的 `CompanionMaps.json` 条目中设置 `"Follow": false`，下个新房会重新派出这些队友。省略该字段时沿用配套地图的随行行为。
+
 ## 预检与版本
 
 预检检查 PVF 是否存在且非空，并核对明确配置的 `Resources:PvfSha256` 和 `Gameplay:ClientDirectory`。默认频道脚本、sk.dat、解码配置按清单核对大小和 SHA256。使用配套参考 PVF 和匹配指纹时，还会检查映射与指纹文件的大小和 SHA256。自建 PVF 可用自己生成的映射，Host 负责解析封装、校验地图条目和必需业务资源。预检不会输出读取配置的内容。详见 [Setup](Setup.md)。

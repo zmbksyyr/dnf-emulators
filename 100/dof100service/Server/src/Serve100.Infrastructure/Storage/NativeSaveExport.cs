@@ -13,7 +13,8 @@ namespace Serve100.Infrastructure.Storage;
 // No matching native fields have been established for these values. Only restore them
 // for the same character and unchanged progression. The other server ignores this data.
 internal sealed record LocalSaveExtras(string CreationId,byte Job,LocalSkillBuild? DuelSkills,
-    ImmutableDictionary<uint,long> QuestTicketCooldowns,uint Hp,uint Mp,int LuckPoints,int LuckPlayMinutes,int WatcherGauge=0);
+    ImmutableDictionary<uint,long> QuestTicketCooldowns,uint Hp,uint Mp,int LuckPoints,int LuckPlayMinutes,int WatcherGauge=0,
+    ImmutableDictionary<ushort,bool>? SkillSwitches=null,ImmutableDictionary<ushort,bool>? OtherSkillSwitches=null);
 
 /// <summary>离线转换。调用方提供两个独立快照，目标必须为可丢弃的成品存档副本。</summary>
 public static partial class NativeSaveExport
@@ -336,9 +337,18 @@ public static partial class NativeSaveExport
         bool skillChange=resetSkillPages||previous==null||!JsonEqual(previous.Skills,profile.Skills)
             ||!JsonEqual(previous.SkillStyles,profile.SkillStyles)||!JsonEqual(previous.CommandLocks,profile.CommandLocks)
             ||!JsonEqual(previous.SkillCommands,profile.SkillCommands);
-        if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress
+        if(!growth&&!skillChange&&previous!=null&&previous.Progression==progress&&JsonEqual(previous.SkillSwitches,profile.SkillSwitches)
             &&JsonEqual(previous.DuelSkills,profile.DuelSkills)&&JsonEqual(previous.QuestTicketCooldowns,profile.QuestTicketCooldowns))return;
         string? written=skillChange?WriteSkills(db,id,profile,warnings,live,resetSkillPages):null;
+        // 原生工具切页后技能快照不再相等，解锁状态仍须能独立于 SP/TP 快照恢复。
+        if(profile.SkillStyles!=null&&(skillChange||!JsonEqual(previous?.SkillSwitches,profile.SkillSwitches)))
+            db.Execute("""
+                INSERT INTO native_character_doc(character_id,domain,payload,updated_utc)
+                VALUES(@p0,'skill_style','{"Unlocked":true}',@p1)
+                ON CONFLICT(character_id,domain) DO UPDATE SET
+                    payload=json_set(payload,'$.Unlocked',json('true')),updated_utc=excluded.updated_utc
+                WHERE json_type(payload,'$.Unlocked') IS NOT 'true'
+                """,id,utc);
         // 成品服的额外加成不是可用余额。回读须同时核对成长、技能快照和加成原文。
         // A kill normally changes XP alone. Read the three durable inputs together.
         var (creation,skills,bonus)=db.Read("""
@@ -349,7 +359,8 @@ public static partial class NativeSaveExport
             """,row=>(row.GetString(0),written??(row.IsDBNull(1)
                 ?throw new InvalidDataException("成品存档缺少技能状态。"):row.GetString(1)),row.GetValue(2)),id).Single();
         var extras=new LocalSaveExtras(creation,hero.Job,profile.DuelSkills,profile.QuestTicketCooldowns,
-            progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes,progress.WatcherGauge);
+            progress.Hp,progress.Mp,progress.LuckPoints,progress.LuckPlayMinutes,progress.WatcherGauge,
+            profile.SkillSwitches,profile.SkillStyles?.Other.SkillSwitches);
         db.Execute("""
             INSERT INTO s9a1_skill_points_v1(character_id,level,experience,branch,awakening,skills_json,sp,tp,other_sp,other_tp,bonus_json,local_extra_json)
             VALUES(@p0,@p1,@p2,@p3,@p4,@p5,@p6,@p7,@p8,@p9,@p10,@p11)

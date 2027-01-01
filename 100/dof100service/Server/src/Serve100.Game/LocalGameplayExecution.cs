@@ -9,6 +9,7 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
     public string Status=>Result.ToString();
     public LocalQuestAcceptReplay? QuestReplay { get; init; }
     public bool QuestItemsChanged {get;init;}
+    public ImmutableArray<LocalQuestWindowGain> QuestWindowGains {get;init;}=[];
     public LocalEpicProductionReply? Production {get;init;}
     public bool ExperienceCommitted {get;init;}
     // 奖励里有宠物或装扮，要重发对应的物品栏。

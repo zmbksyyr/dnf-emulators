@@ -76,7 +76,13 @@ public static class LocalQuestsPackets
     }
     public static byte[] Abandoned(ushort id)=>new PacketWriter(3).U8(1).U16(id).Bytes();
     public static byte[] Triggered(ushort id,uint remaining)=>new PacketWriter(7).U8(1).U16(id).U32(remaining).Bytes();
-    public static byte[] Completed(ushort id,uint experience)=>new PacketWriter(11).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(0).U8(0).Bytes();
+    public static byte[] Completed(ushort id,uint experience,IReadOnlyList<(ushort Slot,uint Template,uint Count)>? rewards=null)
+    {
+        rewards??=[];
+        var writer=new PacketWriter(11+19*rewards.Count).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(0).U8(checked((byte)rewards.Count));
+        foreach(var row in rewards)writer.U16(row.Slot).U32(row.Template).U32(row.Count).U64(0).U8(0);
+        return writer.Bytes();
+    }
     public static byte[] TrainingCompleted(ushort id,uint experience)=>new PacketWriter(10).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(29).Bytes();
     public static byte[] AwakeningCompleted(ushort id,uint experience,byte stage,IReadOnlyList<LocalSkillWireRow> skills)
     {

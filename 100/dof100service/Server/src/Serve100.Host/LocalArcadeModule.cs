@@ -11,9 +11,9 @@ public static class LocalArcadeModule
         BodyProbes.Register(LocalArcadePackets.RoundOpcode,new ParseBodyProbe(body=>LocalArcadePackets.ReadRound(body)));
         foreach(var route in inner)yield return route;
         var handler=new Handler(lobby,world);
-        foreach(ushort opcode in new ushort[]{50,51,52,53,54,55,56,57,58,59,LocalArcadePackets.RoundOpcode})
+        foreach(ushort opcode in new ushort[]{50,51,52,53,54,55,56,57,58,59,943,LocalArcadePackets.RoundOpcode})
         {
-            if(opcode!=LocalArcadePackets.RoundOpcode)
+            if(opcode!=LocalArcadePackets.RoundOpcode&&opcode!=943)
             {
                 if(world==null&&opcode is not (50 or 52))continue;
                 BodyProbes.Register(opcode,handler);
@@ -23,7 +23,7 @@ public static class LocalArcadeModule
     }
     private sealed class Handler(LocalDuelLobby? lobby,LocalPartyWorld? world):IFrameHandler,IBodyProbe
     {
-        public bool Accepts(WirePacket packet)=>LocalFreeDuelPackets.Valid(packet.Opcode,packet.Body);
+        public bool Accepts(WirePacket packet)=>packet.Opcode==943||LocalFreeDuelPackets.Valid(packet.Opcode,packet.Body);
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             if(world!=null&&packet.Opcode is >=50 and <=59)
@@ -46,6 +46,11 @@ public static class LocalArcadeModule
             SessionCommand command;
             switch(packet.Opcode)
             {
+                // FreshRoot GameServer.DuelPractice：练习与 AI 场景重建本机角色后只补一次 N19，无 ACK943。
+                case 943:
+                    if(context.Session.Snapshot.Get<LocalArcadeState>() is not {Closed:false,SkillsPending:true})
+                        return new("LocalArcadeNoPendingSkills");
+                    command=new LocalArcadeReadyCommand();break;
                 case LocalArcadePackets.CreateOpcode:
                     var create=LocalArcadePackets.ReadCreate(packet.Body);
                     command=new LocalArcadeCreateCommand(create.Kind==1?(byte)0:create.Difficulty==0?byte.MaxValue:(byte)(create.Difficulty-1),
@@ -98,7 +103,12 @@ public static class LocalArcadeModule
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             if(world!=null&&outcome.Result==LocalArcadeStatus.Created)await world.DuelSceneAsync(context.Session,false,token);
             if(lobby!=null&&outcome.Result==LocalArcadeStatus.Created)await lobby.RefreshAsync(context,packet.Sequence,token);
+            if(outcome.Result is LocalArcadeStatus.Created or LocalArcadeStatus.SceneReady
+                &&outcome.Account.Selected is {Gameplay.DuelSkills:not null} entering)
+                await LocalSkillsModule.ProjectAsync(context,packet.Sequence,entering,token);
             foreach(var frame in frames)await context.SendAsync(frame,token);
+            if(outcome.Result==LocalArcadeStatus.Left&&outcome.Account.Selected is {Gameplay.DuelSkills:not null} leaving)
+                await LocalSkillsModule.ProjectAsync(context,packet.Sequence,leaving,token);
             if(world!=null&&outcome.Result==LocalArcadeStatus.Left)await world.DuelSceneAsync(context.Session,true,token);
             if(lobby!=null&&outcome.Result==LocalArcadeStatus.Left)await lobby.RefreshAsync(context,packet.Sequence,token);
             await context.RecordResultAsync("LocalArcade"+outcome.Result,

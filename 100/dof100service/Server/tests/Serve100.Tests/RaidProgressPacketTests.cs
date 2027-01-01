@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -15,6 +16,35 @@ internal static class RaidProgressPacketTests
         yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
         yield return("Ozma guide C1898 and N2066 match CH78 reports and keep current sanity across board updates",Sanity);
         yield return("Ozma normal N570 restores Khazan locks, chaos stages and team sanity separately from N2066",NormalSymbols);
+        yield return("Ozma normal C654 shared throne damage, squad assignment and support unlock",SharedThrone);
+    }
+
+    private static Task SharedThrone()
+    {
+        var room=new LocalDungeonRoom(1,0,100002924,[new(109010898,100,3)]);
+        var run=LocalDungeonState.Empty with {RunId=Guid.NewGuid(),Gate=LocalOzmaGuide.Gate,Phase=LocalDungeonPhase.Ready,
+            Definition=new(100000610,100,0,1,0,room),Room=room,InitializedRooms=[(1,0)]};
+        var stage=new LocalOzmaRun{Normal=true,Cleared=[100000601]};
+        Check.True(stage.ReportThrone(run,2,234,3000)==null);
+        Check.True(stage.ReportThrone(run with {InitializedRooms=[]},1,234,3000)==null);
+        Check.True(stage.ReportThrone(run with {Definition=run.Definition! with {Id=100000608}},1,234,3000)==null);
+        var report=LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(3000).U8(0).Bytes());
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(10001).U8(0).Bytes()));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(2).U8(1).Bytes()));
+        var first=stage.ReportThrone(run,1,report.Symbol,report.Damage)!;
+        Check.True(!first.Deathless&&first.PatternHp==7000);
+        Check.True(ReferenceEquals(first,first.ReportThrone(run,1,234,2000)));
+        var second=first.ReportThrone(run,2,235,2000)!;
+        Check.True(second.Deathless&&second.PatternHp==5000);
+        var state=Progress(1,100000601) with {ThroneDamage=second.ThroneDamage};
+        Symbols(LocalRaidPackets.NormalOzmaNotices(new(Start,5),Leader,state,ImmutableHashSet<uint>.Empty,status:true)
+            .Single(p=>p.Opcode==570).Body,(105,1),(106,1),(107,1),(216,1),(234,3000),(235,2000),(237,10000),
+            (239,1),(242,1),(302,5000),(303,10000),(305,100));
+        var unlocked=second with {Cleared=second.Cleared.Add(100000608)};
+        Check.True(!unlocked.Deathless);
+        var final=unlocked.ReportThrone(run,3,236,10000)!;
+        Check.True(final.ThroneDamage is [3000,2000,5000]&&final.PatternHp==1&&!final.Finished);
+        return Task.CompletedTask;
     }
 
     private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());

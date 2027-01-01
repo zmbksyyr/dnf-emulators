@@ -6,6 +6,9 @@ namespace Serve100.Protocol;
 public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100,bool Alternate=false,uint SanityLimit=100)
 {
     public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
+    public ImmutableArray<uint> ThroneDamage {get;init;}=[0,0,0];
+    public int PatternHp=>Math.Max(1,10000-(int)(ThroneDamage[0]+ThroneDamage[1]+ThroneDamage[2]));
+    public bool Deathless=>!Cleared.Contains(100000608)&&PatternHp<=5000;
 }
 
 public static partial class LocalRaidPackets
@@ -28,7 +31,7 @@ public static partial class LocalRaidPackets
                 .U32(clock.StartedAt+(uint)next).I32(Math.Max(0,next-clock.ElapsedSeconds)).Bytes()));
         }
         if((opening||changed||status)&&!finished)
-            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normalCleared:progress.Cleared)));
+            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normal:progress)));
         int first=second?100000608:100000592,count=second?5:16;
         var board=new PacketWriter(6+5*count).U8(progress.Phase).U8((byte)count);
         for(uint id=(uint)first;id<first+count;id++)
@@ -141,10 +144,26 @@ public static partial class LocalRaidPackets
         return board.U32(current).Bytes();
     }
 
-    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool alternate=false,IReadOnlySet<uint>? normalCleared=null)
+    public static (uint Symbol,uint Damage) ReadRaidDamage(ReadOnlySpan<byte> body)
+    {
+        if(body.Length==9&&body[8]==0)
+        {
+            var reader=new PacketReader(body);
+            uint key=reader.U32(),value=reader.U32();
+            if(key is >=234 and <=236&&value<=10000)return (key,value);
+        }
+        return ReadSirocoDamage(body);
+    }
+
+    public static byte[] OzmaThroneSymbols(LocalOzmaProgress p)
+        =>new PacketWriter(49).U8(6).U32(234).U32(p.ThroneDamage[0]).U32(235).U32(p.ThroneDamage[1])
+            .U32(236).U32(p.ThroneDamage[2]).U32(240).U32(p.Cleared.Contains(100000608)?1u:0u)
+            .U32(242).U32(p.Deathless?1u:0u).U32(302).I32(p.PatternHp).Bytes();
+
+    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool alternate=false,LocalOzmaProgress? normal=null)
     {
         // 本版 ozma.etc.symbol 的 100 个符号。107、129 是开场初始化和路线类型。
-        bool normal=normalCleared!=null;
+        var normalCleared=normal?.Cleared;
         bool hard1=normalCleared?.Contains(100000595)==true;
         bool hard2=normalCleared?.Contains(100000600)==true;
         bool hard3=normalCleared?.Contains(100000606)==true;
@@ -159,16 +178,20 @@ public static partial class LocalRaidPackets
                 symbols.I32(id).I32(id switch
                 {
                     107=>1,
-                    129 when !normal&&!alternate=>1,
-                    201 when normal=>(hard1?1:0)+(hard2?1:0)+(hard3?1:0),
+                    129 when normal==null&&!alternate=>1,
+                    201 when normal!=null=>(hard1?1:0)+(hard2?1:0)+(hard3?1:0),
                     207 or 215 when khazanLocked=>1,
-                    208 when normal&&phase==0=>100,
+                    208 when normal!=null&&phase==0=>100,
                     211 or 221 when hard1=>1,
                     212 or 222 when hard2=>1,
                     213 or 223 when hard3=>1,
                     214 when sanityBuff=>1,
-                    216 when normal&&phase==1=>1,
-                    305 when normal=>sanityBuff?130:100,
+                    216 when normal!=null&&phase==1=>1,
+                    >=234 and <=236 when normal!=null&&phase==1=>(int)normal.ThroneDamage[id-234],
+                    240 when normalCleared?.Contains(100000608)==true=>1,
+                    242 when normal?.Deathless==true=>1,
+                    302 when normal!=null&&phase==1=>normal.PatternHp,
+                    305 when normal!=null=>sanityBuff?130:100,
                     51 when fork&&!alternate=>1, // 100000596 DGN HP
                     53 when fork&&alternate=>1, // 100000603 DGN HP
                     105 when terror=>1, // 1PHASE SUCCESS

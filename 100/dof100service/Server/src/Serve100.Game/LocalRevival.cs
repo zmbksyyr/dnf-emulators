@@ -11,6 +11,7 @@ public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionComm
 {
     public Guid? OzmaRun {get;init;}
     public Guid? OzmaStageRun {get;init;}
+    public Guid? FiendRun {get;init;}
     internal ILocalItemTemplates? TournamentItems {get;init;}
 }
 public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
@@ -129,6 +130,9 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
+        if(command is LocalDungeonReturnCommand {FiendRun:{} waveRun}
+            &&(run.FiendWave?.Visit!=waveRun||run.RunId!=waveRun||run.DungeonCleared||!run.Current(account)))
+            return Result(LocalRevivalStatus.Ignored,"Obsolete Fiend War wave return");
         if(command is LocalDungeonReturnCommand {OzmaRun:{} finished}
             &&(finished==Guid.Empty||run.RunId!=finished||!LocalRaid.IsGate(run.Gate)||!run.DungeonCleared
                 ||run.Gate!=LocalOzmaGuide.Gate&&context.Snapshot.Get<LocalRaidState>()?.LastRun!=finished
@@ -188,7 +192,7 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         bool timedOut=LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,DateTimeOffset.UtcNow);
         if(timedOut&&command is LocalPlayerDeathCommand)return Result(LocalRevivalStatus.Ignored,"Late death after semi-raid expiry");
         if(timedOut&&command is LocalCoinRevivalCommand)return Result(LocalRevivalStatus.Rejected,"Semi-raid has expired");
-        bool loadingReturn=(landExpired||timedOut||command is LocalDungeonReturnCommand {OzmaStageRun:not null}||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
+        bool loadingReturn=(landExpired||timedOut||command is LocalDungeonReturnCommand {OzmaStageRun:not null} or LocalDungeonReturnCommand {FiendRun:not null}||run.MockBattle!=null&&run.Current(account))&&command is LocalDungeonReturnCommand&&run.Phase==LocalDungeonPhase.Loading;
         if(!loadingReturn&&!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
             return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
@@ -341,6 +345,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             if(status==LocalRevivalStatus.Dead&&run.Gate==LocalClassicRaidRun.FiendGate
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidClassic:true,Channel:45,Finished:false} battle)
                 camp=battle with {GuideDeaths=checked((ushort)(battle.GuideDeaths+1))};
+            // 真人小队由目录在最后一人离图时释放。单人随本次回城事务发布。
+            if(failedRun&&run.FiendWave!=null&&context.Snapshot.Get<LocalRaidState>() is
+                {ValidClassic:true,Timer:{} timer,Classic:{Prey:false,Single:false} fieldRun} waveRaid)
+                camp=run.RaidSquad!=null?waveRaid:waveRaid with {Classic=fieldRun.Retreat(run.RunId,timer.Elapsed(TimeProvider.System))};
             if(failedRun&&command is LocalDungeonReturnCommand {Expired:false}&&run.Gate==LocalOzmaGuide.Gate
                 &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Normal:false} raid)
             {

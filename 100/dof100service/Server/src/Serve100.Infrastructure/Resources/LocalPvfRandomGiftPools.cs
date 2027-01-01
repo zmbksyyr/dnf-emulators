@@ -40,7 +40,10 @@ internal static class LocalPvfRandomGiftPools
                 uint id=(uint)row[0],count=(uint)row[2];LocalGiftBoxReward reward;
                 if(avatars)
                 {
-                    reward=resolveSpecial is null?resolve(id,count,"Avatar reward has no resource factory"):resolveSpecial(id,count,3,row[3]);
+                    // 旧礼包 [avatar] 的 3 是第三款，实际期限取该款的 [avatar type select]。
+                    // 直接当成天数会让永久武器装扮三天后消失。显式限时档沿用原天数。
+                    long period=field.Name=="avatar"&&row[3]==3?0:row[3];
+                    reward=resolveSpecial is null?resolve(id,count,"Avatar reward has no resource factory"):resolveSpecial(id,count,3,period);
                     byte ability=(byte)Math.Clamp(row[4],0,254);
                     if(reward.SpecialProduct is {} product)
                         reward=reward with {FixedAbility=product.Abilities.TryGetValue(ability,out ushort legal)&&(legal&product.Template.UsableJobs)!=0

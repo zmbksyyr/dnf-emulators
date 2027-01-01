@@ -20,6 +20,7 @@ public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
     internal bool Matches(byte job,byte growType)=>(Job<0||Job==job)&&(Grow<0||Grow==(growType&15))&&(Awakening<0||Awakening==(growType>>4));
 }
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
+public readonly record struct LocalQuestWindowGain(ushort Slot,uint Template,uint Count,bool Replaces);
 public sealed record LocalQuestDungeonRequirement(int Dungeon,int MinimumDifficulty);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
 public sealed record LocalQuestAwakening(int Job,int Grow,byte Stage=1);
@@ -116,6 +117,23 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
 
 public static class LocalQuestsRules
 {
+    // FreshRoot GameServer.QuestRewards: ACK34 的数量会累加到客户端背包。
+    // 只投影这笔提交的主背包净增量，重放不再加数。账号材料、宠物、装扮等走各自投影。
+    public static ImmutableArray<LocalQuestWindowGain> WindowGains(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    {
+        static bool MainBag(LocalItemAsset row)=>row is {Location:0,Slot:>=3 and <=288}&&!row.Template.CharmEnergy;
+        var old=LocalItemRules.All(before).Where(MainBag).ToDictionary(x=>x.Slot);
+        var rows=ImmutableArray.CreateBuilder<LocalQuestWindowGain>();
+        foreach(var item in LocalItemRules.All(after).Where(MainBag).OrderBy(x=>x.Slot))
+        {
+            var previous=old.GetValueOrDefault(item.Slot);
+            bool replaces=previous!=null&&previous.Template.TemplateId!=item.Template.TemplateId;
+            uint start=previous==null||replaces?0:previous.Count;
+            if(item.Count>start)rows.Add(new(item.Slot,item.Template.TemplateId,item.Count-start,replaces));
+            if(rows.Count==byte.MaxValue)break;
+        }
+        return rows.ToImmutable();
+    }
     public const string UnsupportedRewardReason="Quest reward item is unsupported or not prepared";
     // Local launcher extension; native ACK34 still uses its 0 + U16 failure body.
     public const ushort UnsupportedRewardError=0x7F01;
@@ -164,7 +182,9 @@ public static class LocalQuestsRules
         // predecessor completion, reward, or a completed map.
         bool retiredUpper=q.LegacyUpperAwakening&&q.Id==6413
             &&catalog.Get(6410) is null&&catalog.Get(6411) is null&&catalog.Get(6412) is null;
-        if(!retiredUpper&&!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
+        bool independent=LocalQuestAdvancement.IndependentEntry(q,catalog);
+        if(independent&&!active&&LocalQuestAdvancement.HasDedicatedEntry(c,q,catalog))return "Character has a dedicated self-awakening route";
+        if(!retiredUpper&&!independent&&!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
         if(q.Answers.Any(a=>state.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1))return "Quest answer branch does not match";
         if(q.Collisions.Any(id=>state.Cleared.GetValueOrDefault(id)!=0 || state.Active.ContainsKey(id)))return "Quest collision is active or cleared";
         if(q.Parent!=0)
@@ -1732,7 +1752,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 :await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
-                {ExperienceCommitted=experience>0,SpecialRewards=command is LocalQuestCompleteCommand&&character.Gameplay.SpecialAssets.Items!=selected.Gameplay.SpecialAssets.Items,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)
+                {QuestWindowGains=status==LocalGameplayStatus.Completed?LocalQuestsRules.WindowGains(before,b):[],
+                    ExperienceCommitted=experience>0,SpecialRewards=command is LocalQuestCompleteCommand&&character.Gameplay.SpecialAssets.Items!=selected.Gameplay.SpecialAssets.Items,QuestItemsChanged=(command is LocalQuestAcceptCommand or LocalQuestTriggerCommand)
                     &&next.Items!=before.Items,QuestReplay=command is LocalQuestTriggerCommand changed
                     ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
                     // The native ACK advances a [clear] illustrated conversation in place. A list rebuild interrupts the letter.

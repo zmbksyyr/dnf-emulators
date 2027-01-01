@@ -4,6 +4,20 @@ namespace Serve100.Game;
 /// A stage reward can only advance the saved branch by one awakening stage.</summary>
 public static class LocalQuestAdvancement
 {
+    // FreshRoot QuestCatalog.FirstAwakeningEntry / SelfAwakeningEntry. 本版独立路线的首步
+    // 只依赖一条普通主线。后续步骤依赖同一觉醒链，剧情一觉本身则是 epic。
+    internal static bool IndependentEntry(LocalQuestDefinition quest,ILocalQuestCatalog catalog)
+        =>quest is {AdvancementChain:2,Parent:0,Required:[[var previous]]}
+            &&quest is {Grade:"achievement",Kind:LocalQuestKind.Seeking,AwakeningAward:null}
+                or {Grade:"realization",Kind:LocalQuestKind.MeetNpc,AwakeningAward.Stage:1}
+            &&catalog.Get(previous) is {Grade:"epic",AdvancementChain:0};
+
+    // 缔造者有自己的自觉任务，不能同时向其投放两职业共用的版本。保留旧档在途任务。
+    internal static bool HasDedicatedEntry(LocalCharacter character,LocalQuestDefinition quest,ILocalQuestCatalog catalog)
+        =>quest is {Grade:"realization",Targets.Length:>1}
+            &&catalog.All.Any(other=>other is {Grade:"realization",Targets:[var target]}
+                &&target.Job==character.Job&&target.Matches(character)&&IndependentEntry(other,catalog));
+
     public static string? AcceptanceIssue(LocalCharacter character,LocalQuestDefinition quest)
     {
         int chain=quest.AdvancementChain;

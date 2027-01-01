@@ -139,6 +139,7 @@ public sealed partial class SqliteStateStore
                     AND bonus_json IS (SELECT payload FROM native_character_doc WHERE character_id=s.character_id AND domain='skill_point_bonus')
                 """,r=>new SkillPoints(r.GetInt32(0),r.GetInt32(1),r.IsDBNull(2)?null:r.GetInt32(2),r.IsDBNull(3)?null:r.GetInt32(3)),
                 sourceId,info.Level,info.Exp,info.Branch,info.Awakening,info.Skills).SingleOrDefault():null;
+            ImmutableDictionary<ushort,bool>? otherSwitches=null;
             if(hasExtras&&from.Value("SELECT local_extra_json FROM s9a1_skill_points_v1 WHERE character_id=@p0",sourceId) is string extraJson)
             {
                 var extra=JsonSerializer.Deserialize<LocalSaveExtras>(extraJson)
@@ -152,12 +153,13 @@ public sealed partial class SqliteStateStore
                         throw new InvalidDataException($"角色 {id} 的任务券冷却记录无效。");
                     if(extra.Hp>progress.Hp||extra.Mp>progress.Mp)
                         warnings.Add($"角色 {id} 回转时 HP 或 MP 超过当前资源上限，已按上限恢复。");
-                    profile=profile with {DuelSkills=extra.DuelSkills,QuestTicketCooldowns=extra.QuestTicketCooldowns,
+                    otherSwitches=extra.OtherSkillSwitches;
+                    profile=profile with {DuelSkills=extra.DuelSkills,QuestTicketCooldowns=extra.QuestTicketCooldowns,SkillSwitches=extra.SkillSwitches,
                         Progression=progress with {Hp=Math.Min(extra.Hp,progress.Hp),Mp=Math.Min(extra.Mp,progress.Mp),
                             LuckPoints=extra.LuckPoints,LuckPlayMinutes=extra.LuckPlayMinutes,WatcherGauge=extra.WatcherGauge}};
                 }
             }
-            profile=RestoreSkills(profile,info.Skills,unlocked,pointsRow,growth,skillCatalog,row.Job,info.Level,id,warnings,Doc("skill_point_bonus"));
+            profile=RestoreSkills(profile,info.Skills,unlocked,pointsRow,growth,skillCatalog,row.Job,info.Level,id,warnings,Doc("skill_point_bonus"),otherSwitches);
             var serialized=JsonSerializer.SerializeToNode(profile)!.AsObject();
             serialized["NativeOriginV1"]=JsonSerializer.SerializeToNode(new {CharacterId=sourceId,AccountId=owner,CreationId=row.Creation});
             var bag=CharacterItems(from,sourceId,items,refresh).ToList();

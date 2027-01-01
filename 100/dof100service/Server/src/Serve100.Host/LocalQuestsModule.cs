@@ -224,8 +224,8 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                     if(outcome.Result!=LocalGameplayStatus.Completed||outcome.Account.Selected is not {} nextCharacter
                         ||outcome.Assets is not {} nextAssets)break;
                     bool refresh=await BeginCappedRewardAsync(context,sequence,outcome,token);
-                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,34,sequence,
-                        LocalQuestsPackets.Completed(id,outcome.ExperienceAward)),token);
+                    var body=await CompletionAsync(context,sequence,outcome,token);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,34,sequence,body),token);
                     await module.ProjectAsync(context,sequence,nextCharacter,nextAssets,token);
                     await module._assetsProjection(context,sequence,outcome.Account,nextAssets,token);
                     if(refresh)await SendAdventureAsync(context,sequence,nextCharacter,token);
@@ -303,7 +303,7 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                     34 when awakening is not null=>LocalQuestsPackets.AwakeningCompleted(outcome.QuestId,outcome.ExperienceAward,awakening.Stage,
                         outcome.Account.Selected!.Gameplay.Skills.Select(row=>new LocalSkillWireRow(row.Slot,row.Id,row.Level)).ToArray()),
                     34 when module._quests.Get(outcome.QuestId) is {Id:2674,Kind:LocalQuestKind.DuelTraining,TpAward:2}=>LocalQuestsPackets.TrainingCompleted(outcome.QuestId,outcome.ExperienceAward),
-                    34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
+                    34=>await CompletionAsync(context,packet.Sequence,outcome,token),_=>throw new ProtocolException("Unregistered quest opcode")};
             if(awakening is not null)
             {
                 // ACK34 kind2 reads the current player grow, then applies two skill
@@ -311,11 +311,6 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
                     LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
                 await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
-            }
-            if(packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Completed&&LocalExpertJobRules.Route(outcome.QuestId) is {} expert&&expert.Start==outcome.QuestId)
-            {
-                var pages=LocalSkillsModule.ExpertPages(outcome.Account.Selected!);
-                body=LocalExpertJobPackets.Learned(outcome.QuestId,outcome.ExperienceAward,expert.Job,pages.First,pages.Second);
             }
             bool cappedReward=await BeginCappedRewardAsync(context,packet.Sequence,outcome,token);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
@@ -372,6 +367,20 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
                 await LocalDungeonCombatModule.TryScriptedSettlementAsync(context,packet.Sequence,module._quests,token,packet.Opcode);
             return new("LocalQuests"+outcome.Result,outcome.Reason);
         }
+    }
+    private static async ValueTask<byte[]> CompletionAsync(RouteContext context,ushort sequence,LocalGameplayOutcome outcome,CancellationToken token)
+    {
+        if(LocalExpertJobRules.Route(outcome.QuestId) is {} expert&&expert.Start==outcome.QuestId)
+        {
+            var pages=LocalSkillsModule.ExpertPages(outcome.Account.Selected!);
+            return LocalExpertJobPackets.Learned(outcome.QuestId,outcome.ExperienceAward,expert.Job,pages.First,pages.Second);
+        }
+        var gains=outcome.QuestWindowGains;
+        var replaced=gains.Where(g=>g.Replaces).Select(g=>g.Slot).ToArray();
+        if(replaced.Length>0)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,14,sequence,
+                LocalAssetsPackets.OrdinaryBagDelta(null,[],replaced)),token);
+        return LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward,gains.Select(g=>(g.Slot,g.Template,g.Count)).ToArray());
     }
     // The quest acknowledgement retains the earned amount. N37 independently
     // supplies the capped character counter and the new proficiency before it.

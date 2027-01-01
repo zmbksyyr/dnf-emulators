@@ -49,6 +49,11 @@ public sealed partial class LocalPartyWorld
         await Task.WhenAll(peers.Select(p=>SendFramesAsync(p,0,frames,token).AsTask()));
     }
     private ValueTask PublishDuel(ushort op,byte[] body,CancellationToken token)=>DuelNotice(DuelViewers(),op,body,token);
+    private async ValueTask SendDuelSkills(Peer peer,ushort sequence,CancellationToken token)
+    {
+        if(peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {Gameplay.DuelSkills:not null} actor&&actor.Id==peer.Actor)
+            await SendFramesAsync(peer,sequence,[(0,19,LocalSkillsModule.SkillsBody(LocalSkillBuilds.Display(actor,true)))],token);
+    }
     private async ValueTask DuelList(Peer peer,CancellationToken token,ushort sequence=0)
     {
         var rooms=DuelViewer(peer)?_duelRooms.Values.Select(r=>r.Wire()).ToArray():[];
@@ -110,6 +115,7 @@ public sealed partial class LocalPartyWorld
                 room.Seats[0].Player=peer;room.Seats[0].Team=1;
                 RetireDuelInvitations(peer);
                 _duelRooms.Add(room.Id,room);peer.Duel=room;
+                await SendDuelSkills(peer,sequence,token);
                 await ReplyAsync(peer,50,sequence,LocalArcadePackets.Created(),token);
                 await PublishDuel(41,LocalFreeDuelPackets.Rooms([room.Wire()]),token);
                 await ShowDuelArea(peer,true,token);
@@ -241,6 +247,7 @@ public sealed partial class LocalPartyWorld
         empty.Team=room.Mode==1?(byte)0:room.Members.Count(s=>s.Team==1)>room.Members.Count(s=>s.Team==2)?(byte)2:(byte)1;
         RetireDuelInvitations(peer);
         empty.Player=peer;peer.Duel=room;
+        await SendDuelSkills(peer,sequence,token);
         if(!room.Seats.Any(s=>s.Team==255))RetireDuelInvitations(room);
         foreach(var other in members.Where(p=>p!=peer))
         {
@@ -332,6 +339,7 @@ public sealed partial class LocalPartyWorld
             if(room.Phase!=DuelPhase.Waiting)
                 await SendFramesAsync(peer,0,[(0,42,LocalFreeDuelPackets.Changed(room.Wire() with {State=1}))],token);
             await ShowDuelArea(peer,false,token);
+            await SendDuelSkills(peer,0,token);
         }
         if(fighting&&seat.Alive&&remaining.Length>0)await DuelNotice(remaining,46,[seat.Slot,255],token);
         room.Seats[seat.Slot]=new(seat.Slot);

@@ -765,8 +765,10 @@ public static partial class LocalDungeonCombatRules
             else if(input.CompanionActor!=0)
             {
                 // 只在回放副本中恢复这张收据的参与者。归属核验与收据重建共用相同的房间和存活状态。
-                if(run.Companions is {} team&&team.Fallen.Contains(input.CompanionActor))
-                    receiptRun=receiptRun with {Companions=team with {Fallen=team.Fallen.Remove(input.CompanionActor)}};
+                if(run.Companions is {} team)
+                    receiptRun=receiptRun with {Companions=team with {
+                        Current=team.Rooms.GetValueOrDefault((room.X,room.Y,room.MapId)),
+                        Fallen=team.Fallen.Remove(input.CompanionActor)}};
                 if(ReportedCompanion(receiptRun,report)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
             }
@@ -930,6 +932,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(LocalAbaddonMechanicsRules.Failed(run))return Result(LocalDungeonCombatStatus.Rejected,reason:"Abaddon attempt has failed");
         if(LocalSemiRaidDeadline.Expired(context.Snapshot,account,run,_time.GetUtcNow()))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Semi-raid time limit reached");
+        if(run.FiendWave is {} wave&&context.Snapshot.Get<LocalRaidState>() is {Timer:{} timer,Classic:{} field} fiendRaid
+            &&fiendRaid.LastRun!=run.RunId&&(timer.Elapsed(_time)>=wave.End||!field.Forces.Contains(wave)))
+            return Result(LocalDungeonCombatStatus.Rejected,reason:"Fiend War wave encounter is over");
         if(LocalDungeonStoryScene.IsEnding(run)&&LocalEntryRules.Owns(account,context.SessionId)&&run.Current(account))
             return await LocalDungeonStoryScene.RemoveActorAsync(store,quests,account,assets,run,report,token);
         // 12974 的代理移除可以晚于切图。只确认已击败的外层首领对应的空行报告。
@@ -1343,6 +1348,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
+        if(run.Gate==LocalOzmaGuide.Gate&&LocalOzmaRun.IsThrone(run.Definition.Id)
+            &&monster is {Type:3,Dummy:false,Code:109010898}&&run.Definition.IsBossRoom(room)
+            &&context.Snapshot.Get<LocalRaidState>() is {ValidOzma:true,Guide.Deathless:true})
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Ozma is deathless until support is cleared");
         if(monster.JoustAnchor!=null)
             return await LocalJoustHunt.DefeatAsync(store,account,assets,run,room,actor,key,input,questItems,
                 !removal&&!report.GmAuthorized&&companion==0&&(assisted||summoned!=null||report.ReportedOwnerKey==character.Id),

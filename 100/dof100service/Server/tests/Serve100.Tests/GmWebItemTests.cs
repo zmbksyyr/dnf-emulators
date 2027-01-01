@@ -15,6 +15,7 @@ internal static class GmWebItemTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("GM web items use the town owner, persist upgrade and forge, and reject stale or conflicting edits",Online);
+        yield return("GM graduation uses actual PVF cards and fences worn instance replay and revision",Graduation);
         yield return("GM web items fence a live login, delete offline and preserve exact receipts after reconnect",Offline);
         yield return("GM web items CRUD and atomic batch across bag personal cargo vault, plus rollback and replay",Storage);
         yield return("GM web items special avatar and pet creation, copy, edit and delete persist complete details",Special);
@@ -46,6 +47,56 @@ internal static class GmWebItemTests
     }
 
     private static LocalGmItemTarget Target(LocalItemAsset item)=>new(item.Location,item.Slot,item.Template.TemplateId,item.InstanceId);
+    private static async Task Graduation()
+    {
+        using var pvf=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var items=new LocalPvfItemTemplates(pvf);
+        var catalog=new LocalEquipmentCraftCatalog(pvf,items:items);
+        var armor=new HashSet<uint>();
+        for(byte mode=1;mode<=4;mode++)
+        {
+            foreach(ushort slot in LocalItemRules.OrdinaryWearSlots.Where(s=>s!=32))
+            {
+                var bead=catalog.FindEnchant(LocalGraduationEnchant.BeadFor(slot,mode));
+                Check.True(bead is {CardTemplateId:>0,UpgradeLevels.Length:>0});
+                if(slot==14)armor.Add(bead!.CardTemplateId);
+            }
+        }
+        Check.Equal(4,armor.Count);
+        const uint coat=100050927;
+        items.Prepare([coat]);
+        var gear=items.Get(coat)!;
+        Check.Equal((ushort)14,gear.WornSlot);
+        var f=await LocalGmGameTests.New("graduation");
+        var seeded=LocalAssetMutations.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(gear,1,new(123,gear.MaximumDurability)));
+        await f.Save(f.Account.Selected! with {Level=100},seeded);
+        var wear=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>
+            row.Template.TemplateId==coat?row with {Location=3,Slot=14}:row));
+        using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,wear,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var worn=f.Assets.Items.Single(row=>row.Template.TemplateId==coat);
+        JsonElement Input(byte mode,byte list)=>JsonSerializer.SerializeToElement(new {action="graduate",graduationMode=mode,
+            requestId=Guid.NewGuid(),revision=f.Assets.Revision,accountRevision=f.Assets.AccountRevision,
+            items=new[]{new {listType=list,slot=14,expectedItemId=coat,instanceId=worn.InstanceId}}});
+        Check.Throws<InvalidDataException>(()=>GmWebService.ParseInventoryEdit("local",f.Assets.CharacterId,Input(0,3)));
+        Check.Throws<InvalidDataException>(()=>GmWebService.ParseInventoryEdit("local",f.Assets.CharacterId,Input(1,0)));
+        var request=GmWebService.ParseInventoryEdit("local",f.Assets.CharacterId,Input(1,3));
+        var preset=LocalGraduationEnchant.Prepare(catalog,request.Items,1);
+        var rule=preset[coat];
+        request=request with {Edit=request.Edit! with {Graduation=preset}};
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        using var service=new LocalGmOperatorService(Program.Work,new(["local"]),NullLogger<LocalGmOperatorService>.Instance,webExecutor:()=>f.Executor());
+        var changed=await Confirm(service,request,default);
+        var result=changed.Items.Single(row=>row.Template.TemplateId==coat);
+        Check.Equal(worn.InstanceId,result.InstanceId);
+        Check.Equal(rule.Bead.CardTemplateId,result.Attributes.Enchantment);
+        Check.Equal(rule.Bead.UpgradeLevels.Max(),result.Attributes.EnchantUpgradeCount);
+        Check.Equal(result.Attributes.EnchantUpgradeCount,result.Raw119[18]);
+        Check.Equal(rule.Bead.CardTemplateId,System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(result.Raw119.AsSpan(14,4)));
+        Same(changed,await Confirm(service,request,default,LocalGmStatus.Replay));
+        var rejected=await service.RunWebValueAsync(request with {OperationId=Guid.NewGuid()},default);
+        Check.Equal(LocalGmStatus.Rejected,rejected.First.Result);
+    }
     private static LocalGmItemCommand Upgrade(LocalAssetsSnapshot assets)=>new("local",assets.CharacterId,Guid.NewGuid(),
         assets.Revision,LocalGmItemAction.Upgrade,[Target(LocalItemRules.FromWeapon(assets.Weapons.Single()))],12,8);
 

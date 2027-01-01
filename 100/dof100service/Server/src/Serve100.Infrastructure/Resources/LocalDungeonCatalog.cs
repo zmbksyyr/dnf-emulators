@@ -434,16 +434,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             legacyRaids=legacyRaids.ToImmutableDictionary(row=>row.Key,row=>cinematics.Bind(row.Value));
             foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
+            var guidance=wisdomEquipment is null?null:ReadGuidanceMaterials(resources);
             var wisdom=wisdomEquipment is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildWisdom(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Dungeon],Budget),
                     resources.ReadText("etc/hellparty.etc",Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
-                    resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget));
+                    guidance!);
             var watcher=wisdomEquipment is null?ImmutableDictionary<uint,ImmutableArray<(uint,LocalDungeonDefinition)>>.Empty:
                 new[]{LocalWisdomRules.Watcher,LocalWisdomRules.EndGuide}.ToImmutableDictionary(id=>id,id=>
                 BuildWatcher(id,resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[id],Budget),
                     map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
-                    resources.ReadText("etc/freepassitem.etc",Budget),resources.ReadText("etc/detectionstone.etc",Budget),
+                    resources.ReadText("etc/freepassitem.etc",Budget),guidance!,
                     resources.ReadText(LocalWisdomEquipmentCatalog.WatcherPath,Budget)));
             var storm=quests is null?ImmutableArray<LocalDungeonDefinition>.Empty:
                 BuildStormLane(resources.ReadText(worlds.Entries[LocalStormLaneRules.Gate],Budget),resources.ReadText("etc/dungeonetc/stormlane.etc",Budget),

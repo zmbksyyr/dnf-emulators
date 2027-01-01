@@ -166,6 +166,7 @@ public static partial class LocalGiftBoxRules
                 && !c.Rewards.IsDefaultOrEmpty && !c.RequiredItems.IsDefault
                 && c.RequiredItems.All(ids.Contains) && selections.All(s=>c.Rewards.Any(r=>r.TemplateId==s.TemplateId))).ToArray();
             if(matching.Length==0)throw new InvalidDataException("Gift box choices do not belong to one resource category");
+            if(matching.Length>1)throw new InvalidDataException("Gift box choices match conflicting resource categories");
             var category=matching[0];
             rewards=definition.SelectionCount==0?category.Rewards:selections.Select(s=>category.Rewards.First(r=>r.TemplateId==s.TemplateId)).ToImmutableArray();
             // 选好的单件奖励不存在时保留礼盒；整类领取则发放其余物品。

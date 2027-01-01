@@ -21,8 +21,9 @@ public static partial class LocalRaidModule
         if(result.Status=="ReturnExpired")
         {
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
-            if(run is not {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Selecting})return;
-            SessionCommand command=run.Phase==LocalDungeonPhase.Selecting?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand(true);
+            if(run is not {Gate:LocalOzmaGuide.Gate or LocalSirocoRun.Gate or LocalClassicRaidRun.FiendGate or LocalClassicRaidRun.PreyGate,Phase:LocalDungeonPhase.Ready or LocalDungeonPhase.Selecting}
+                &&run is not {Phase:LocalDungeonPhase.Loading,FiendWave:not null})return;
+            SessionCommand command=run.Phase==LocalDungeonPhase.Selecting?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand(true){FiendRun=run.FiendWave?.Visit};
             var returned=await context.Session.SubmitAsync(command,token);
             if(returned.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} town)
                 await LocalRevivalModule.SendAsync(town,context,0,42,token);
@@ -170,17 +171,21 @@ public static partial class LocalRaidModule
         if(Shared(context)!=null&&!open.Contains(clock.CurrentDungeon))clock=clock with {CurrentDungeon=0};
         var field=raid.Classic is {Prey:false,Single:false} normal?normal:null;
         uint[]? previousCleared=null;
+        (int Area,int End,int Serial,int Kind)[]? previousEnemies=null;
+        var enemies=field?.Enemies;
         if(field!=null&&FiendViews.TryGetValue(context.Session,out var view)&&view.Instance==raid.Instance)
         {
             previousCleared=view.Cleared;
+            previousEnemies=view.Enemies;
             // 兵营可在角色没有换区时恢复，随该次计时更新推送。
-            if(!previousCleared.AsSpan().SequenceEqual(field.Cleared))changed=true;
+            if(!previousCleared.AsSpan().SequenceEqual(field.Cleared)||!previousEnemies.AsSpan().SequenceEqual(enemies))changed=true;
         }
         int area=snapshot.Get<LocalChannelState>()?.Position?.Area??0;
         var notices=raid.Classic is {} c
             ?ClassicNotices(clock,Member(leader),new LocalClassicProgress(c.Prey,c.Single,c.Phase,c.Finished,c.Limit,
                 c.Cleared,c.Health(clock.ElapsedSeconds),c.Flight(clock.ElapsedSeconds),c.PhaseStarted,c.ShieldUntil,
-                c.Prey?c.StopMap:LocalClassicRaidRun.FiendMap,area,c.Branch,c.Enemies,c.Restores),
+                c.Prey?c.StopMap:LocalClassicRaidRun.FiendMap,area,c.Branch,enemies,c.Restores,
+                field?.Forces.Where(w=>w.Visit!=Guid.Empty).Select(w=>(w.Area,w.End,w.BattleSeconds)).ToArray(),previousEnemies),
                 open,opening,entered,status,changed,resuming,previousArea,previousCleared)
             :raid.Siroco is {} siroco
             ?SirocoNotices(clock,Member(leader),siroco.Phase,siroco.Cleared,open,
@@ -193,7 +198,7 @@ public static partial class LocalRaidModule
             if(!ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))return;
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,row.Opcode,sequence,row.Body),token);
             if(field!=null&&row.Opcode==FiendSymbolsOpcode)
-                FiendViews.AddOrUpdate(context.Session,new(raid.Instance,field.Cleared));
+                FiendViews.AddOrUpdate(context.Session,new(raid.Instance,field.Cleared,enemies!));
         }
         if(enteringGate&&ReferenceEquals(context.Session.Snapshot.Get<LocalRaidState>(),raid))
         {
@@ -210,5 +215,6 @@ public static partial class LocalRaidModule
     }
 
     internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)
-        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate,raid.SanityLimit);
+        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate,raid.SanityLimit)
+            {ThroneDamage=raid.Guide.ThroneDamage};
 }

@@ -12,8 +12,44 @@ public static partial class LocalRaidModule
             await p.Directory.UpdateBoard(p,team,restore);
     }
 
+    internal static async ValueTask<bool> ReportThroneAsync(RouteContext context,uint symbol,uint value,CancellationToken token)
+    {
+        if(!Connected.TryGetValue(context.Session,out var p)||p.Team is not {} team)return false;
+        return await p.Directory.Throne(p,team,symbol,value,token);
+    }
+
     private sealed partial class Directory
     {
+        public async ValueTask<bool> Throne(Peer peer,Lobby team,uint symbol,uint value,CancellationToken token)
+        {
+            await gate.WaitAsync(token);
+            try
+            {
+                var snapshot=peer.Context.Session.Snapshot;
+                if(!peer.Live||peer.Team!=team||team.Seats.Count<2
+                    ||team.State is not {ValidOzma:true,Guide.Normal:true,PaidEntry:LocalOzmaGuide.Ticket,Timer:{Running:true} clock}
+                    ||clock.Elapsed(time)>=team.State.Limit
+                    ||snapshot.Get<LocalRaidState>() is not {} current||current.Instance!=team.State.Instance||current.LastRun!=team.State.LastRun
+                    ||snapshot.Get<LocalAccountSnapshot>() is not {Selected.Gameplay.Progression.Hp:>0} account
+                    ||snapshot.Get<LocalDungeonState>() is not {} run||!run.Current(account))return false;
+                int squad=team.Seats.Single(s=>s.Online==peer).Squad;
+                var guide=team.State.Guide.ReportThrone(run,squad,symbol,value);
+                if(guide==null)return false;
+                if(ReferenceEquals(guide,team.State.Guide))return true;
+                team.State=team.State with {Guide=guide};
+                var body=OzmaThroneSymbols(OzmaProgress(team.State));
+                foreach(var member in team.Active)
+                {
+                    var update=await member.Context.Session.SubmitAsync(new LocalRaidBind(team.Key,team.State,member.Id){ThroneOnly=true});
+                    if(update.Outcome is LocalRaidOutcome {Status:"Bound"}&&member.Context.Session.Snapshot.Get<LocalDungeonState>()
+                        is {Phase:LocalDungeonPhase.Ready,Definition:{} map,Room:{} room}&&LocalOzmaRun.IsThrone(map.Id)&&map.IsBossRoom(room))
+                        await Notify(member,570,body);
+                }
+                return true;
+            }
+            finally{gate.Release();}
+        }
+
         public async ValueTask UpdateBoard(Peer peer,Lobby team,bool restore)
         {
             await gate.WaitAsync();
@@ -38,10 +74,39 @@ public static partial class LocalRaidModule
             foreach(var peer in team.Active)await Notify(peer,MapOrderNotice,notice);
         }
 
+        // 以已入图的副本号计数，同一小队只冻结一次，最后一人退场才释放。
+        private async ValueTask FiendPositions(Lobby team,LocalClassicRaidRun prior)
+        {
+            var members=team.Active;
+            var battles=members.Select(p=>p.Context.Session.Snapshot.Get<LocalDungeonState>())
+                .Where(r=>r is {Gate:LocalClassicRaidRun.FiendGate,FiendWave:not null,DungeonCleared:false,
+                    Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready})
+                .Select(r=>r!.FiendWave!).DistinctBy(w=>w.Visit).OrderBy(w=>w.End-w.BattleSeconds).ToArray();
+            if(battles.Length==0&&!prior.Forces.Any(w=>w.Visit!=Guid.Empty))return;
+            int elapsed=team.State.Timer!.Elapsed(time);
+            var field=prior;
+            foreach(var wave in battles)
+                if(wave.End>elapsed)
+                    field=field.Advance(wave.End-wave.BattleSeconds).Engage(wave);
+            foreach(var wave in field.Forces.Where(w=>w.Visit!=Guid.Empty&&!battles.Any(b=>b.Visit==w.Visit)))
+                field=field.Retreat(wave.Visit,elapsed);
+            field=field.Advance(elapsed);
+            if(ReferenceEquals(prior,field))return;
+            team.State=team.State with {Classic=field};
+            foreach(var member in members)
+            {
+                var current=member.Context.Session.Snapshot.Get<LocalRaidState>()?.Classic;
+                if(current!=null&&current.Forces.SequenceEqual(field.Forces))continue;
+                await member.Context.Session.SubmitAsync(new LocalRaidBind(team.Key,team.State,member.Id){FiendFieldOnly=true});
+            }
+            await Persist(team);
+        }
+
         // N571 按整组撤销，再发布变化后的整组。相同地图可以有多个小队。
-        private static async ValueTask Positions(Lobby team,Peer? restore=null,Peer? cleared=null)
+        private async ValueTask Positions(Lobby team,Peer? restore=null,Peer? cleared=null)
         {
             if(team.State.Timer is not {Running:true})return;
+            if(team.State.Classic is {Prey:false,Single:false} field)await FiendPositions(team,field);
             var groups=from seat in team.Seats
                        let member=seat.Online
                        where member is {Live:true}

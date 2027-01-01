@@ -14,16 +14,18 @@ internal static class LocalDungeonFlow
     private static byte[] StartRoom(RouteContext context,LocalDungeonState state,LocalDungeonWireRun packet)
     {
         Pending.Remove(context.Session);
-        if(!LocalCompanionTeam.Available||!packet.CreateRoom||!Serve100.Protocol.Native.NativeGameCodec.Enabled)
+        if(!LocalCompanionTeam.Available||!Serve100.Protocol.Native.NativeGameCodec.Enabled)
             return LocalDungeonPackets.Start(packet);
-        var plan=LocalCompanionTeam.Plan(state,LocalPartyWorld.EntryCompanionPlayers(context.Session));
+        var plan=LocalCompanionTeam.Plan(state,LocalPartyWorld.EntryCompanionPlayers(context.Session),packet.CreateRoom);
         if(plan==null||packet.Map!=plan.Map)return LocalDungeonPackets.Start(packet);
-        var result=LocalDungeonPackets.Start(packet with {Map=plan.Alias,
-            Companions=[..packet.Companions,..plan.Actors.Select(a=>new LocalDungeonWireCompanion(
-                a.Template,a.Level,5,a.ScriptIndex){FriendlyActor=a.Actor})]});
+        var result=CompanionStart(packet,plan);
         Pending.AddOrUpdate(context.Session,plan);
         return result;
     }
+    internal static byte[] CompanionStart(LocalDungeonWireRun packet,LocalCompanionRoom plan)
+        =>plan.Joined.IsEmpty?LocalDungeonPackets.Start(packet):LocalDungeonPackets.Start(packet with {Map=plan.Alias,
+            Companions=[..packet.Companions,..plan.Joined.Select(a=>new LocalDungeonWireCompanion(
+                a.Template,a.Level,5,a.ScriptIndex){FriendlyActor=a.Actor})]});
     internal static LocalDungeonWireMonster[] WireMonsters(LocalDungeonDefinition dungeon,LocalDungeonRoom room)
     {
         int escort=LocalWisdomStory.StormEscortIndex(dungeon,room);

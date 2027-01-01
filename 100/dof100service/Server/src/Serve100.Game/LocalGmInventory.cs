@@ -15,6 +15,8 @@ public sealed record LocalGmInventoryEdit(string Action,long AccountRevision,Imm
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public uint? SkinWeapon {get;init;}
     // 附魔宝珠发放等级；宿主按 PVF 附魔卡等级集合校验，未指定时取最高等级。
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? EnchantLevel {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public byte GraduationMode {get;init;}
+    [JsonIgnore] public ImmutableDictionary<uint,LocalGraduationEnchant> Graduation {get;init;}=ImmutableDictionary<uint,LocalGraduationEnchant>.Empty;
     [JsonIgnore] public DateTimeOffset Created {get;init;}=DateTimeOffset.UtcNow;
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public byte? AvatarAbility {get;init;}
     [JsonIgnore] public ImmutableDictionary<uint,LocalItemTemplate> Templates {get;init;}=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
@@ -32,7 +34,8 @@ internal static class LocalGmInventory
         if(before.AccountRevision!=edit.AccountRevision)throw new InvalidDataException("gm_revision_changed");
         bool create=edit.Action is "add" or "replace";
         if(op.OperationId==Guid.Empty||op.Items.IsDefault||op.Items.Length>500||op.Options!=null||op.Upgrade!=0||op.Forge!=0
-            ||edit.Action is not ("add" or "delete" or "move" or "copy" or "replace" or "update" or "unlock" or "unequip")
+            ||edit.Action is not ("add" or "delete" or "move" or "copy" or "replace" or "update" or "unlock" or "unequip" or "graduate")
+            ||edit.Action=="graduate"&&(edit.GraduationMode is <1 or >4||op.Items.Length>13)
             ||edit.RaiseOnly&&(edit.Action!="update"||edit.Upgrade==null&&edit.Forge==null&&edit.AmplificationValue==null)
             ||edit.ItemIds.IsDefault||edit.ItemIds.Length>15||create!=(!edit.ItemIds.IsEmpty)
             ||edit.Destination is not (0 or 2 or 12)||edit.Count==0
@@ -141,6 +144,19 @@ internal static class LocalGmInventory
                 throw new InvalidDataException(changed);
             if(target.List==44)throw new InvalidDataException("活动收集栏请在对应活动中管理。");
             var a=row?.Attributes??sp!.Attributes;
+            if(edit.Action=="graduate")
+            {
+                if(row is not {Location:3}||row.Template.Kind==LocalItemKind.Stackable)
+                    throw new InvalidDataException("毕业附魔只能用于穿戴中的装备。");
+                if(!edit.Graduation.TryGetValue(target.Template,out var preset)
+                    ||preset.Equipment.TargetEquipmentSlot!=row.Slot||preset.Equipment.ResourceHash!=row.Template.ResourceHash
+                    ||preset.Bead.BeadTemplateId!=LocalGraduationEnchant.BeadFor(row.Slot,edit.GraduationMode)
+                    ||!preset.Bead.Allows(preset.Equipment,character.Level)||a.PinnedForSort||a.ExpiresAt<=edit.Created.ToUnixTimeSeconds()
+                    ||a.PendingChangeAbility!=0||!LocalEquipmentCraftRules.UpgradeShape(row))continue;
+                rows[rows.IndexOf(row)]=Update(row,edit with {Enchantment=preset.Bead.CardTemplateId,
+                    EnchantLevel=preset.Bead.UpgradeLevels.Max()},before);
+                continue;
+            }
             if(a.PinnedForSort&&(row==null||edit.Action is not ("update" or "unlock")))
                 throw new InvalidDataException("请先选择「解锁」解除物品保护。修改属性无需解锁。");
             if(a.ExpiresAt is {} end&&end<=edit.Created.ToUnixTimeSeconds()&&edit.Action is not ("delete" or "unlock" or "unequip" or "replace"))
@@ -275,7 +291,8 @@ internal static class LocalGmInventory
                 AmplificationType=type,AmplificationValue=value,
                 InitialAmplification=edit.Action=="add"?type!=0:!amplify&&a.InitialAmplification,
                 Enchantment=edit.Enchantment??a.Enchantment,
-                EnchantUpgradeCount=edit.Enchantment!=null&&edit.Enchantment!=a.Enchantment?(byte)0:a.EnchantUpgradeCount,
+                EnchantUpgradeCount=edit.Action=="graduate"?edit.EnchantLevel!.Value:
+                    edit.Enchantment!=null&&edit.Enchantment!=a.Enchantment?(byte)0:a.EnchantUpgradeCount,
                 RandomTitleEnchant=edit.Enchantment is >0?0:a.RandomTitleEnchant};
         }
         var raw=row.Raw119.ToArray();

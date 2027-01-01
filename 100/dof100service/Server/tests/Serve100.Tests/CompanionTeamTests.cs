@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Protocol;
 using Serve100.Protocol.Native;
 
@@ -13,6 +14,7 @@ internal static class CompanionTeamTests
         yield return ("Companion team real healers, empty seats, leader settings and level limits",Roles);
         yield return ("Companion team bundled map requires its matching PVF fingerprint",BundledMap);
         yield return ("Companion team mixed parties share N29 actors in ordinary and raid rooms",Projection);
+        yield return ("Companion team follow carries C37 actors without extra N29 rows and only replaces fallen members",Follow);
         yield return ("Companion team C37 binds only the sent room and C39 rejects absent or dead helpers",Attribution);
         yield return ("Companion team fallen helpers preserve earlier kills and settlement across rooms",LocalDungeonSettlementTests.FallenHelper);
     }
@@ -88,12 +90,7 @@ internal static class CompanionTeamTests
             Check.True(plan.Actors.All(a=>a.Level==100)&&plan.Actors[0].Id==6);
             var wire=new LocalDungeonWireRun(id,0,1,0,0,0,room.MapId,run.Seed,[new(71,100,0)])
                 {Companions=[new(2012,23,5,0)]};
-            byte[] Encode(LocalCompanionRoom projection)=>LocalDungeonPackets.Start(wire with
-            {
-                Map=projection.Alias,
-                Companions=[..wire.Companions,..projection.Actors.Select(a=>
-                    new LocalDungeonWireCompanion(a.Template,a.Level,5,a.ScriptIndex){FriendlyActor=a.Actor})]
-            });
+            byte[] Encode(LocalCompanionRoom projection)=>LocalDungeonFlow.CompanionStart(wire,projection);
             var body=Encode(plan);
             Check.Bytes(body,Encode(other));
             int width=NativeGameCodec.Enabled?22:21;
@@ -111,11 +108,61 @@ internal static class CompanionTeamTests
             }
             var loaded=LocalCompanionTeam.Load(run,plan);
             Check.True(loaded.Room==room&&loaded.PartyMemberCount==2&&loaded.PartyActors.SetEquals(run.PartyActors));
-            Check.Equal(plan,LocalCompanionTeam.Plan(loaded,room,[Owner],Map));
+            var repeated=LocalCompanionTeam.Plan(loaded,room,[Owner],Map)!;
+            Check.True(repeated.Joined.IsEmpty&&repeated.Actors.SequenceEqual(plan.Actors));
             Check.True(LocalCompanionTeam.Plan(run,room with {PresentationOnly=true},players,Map) is null);
             Check.True(LocalCompanionTeam.Plan(run,room,players,Map with {First=0}) is null);
             Check.True(LocalCompanionTeam.Plan(run,room,players,Map with {First=63}) is null);
         }
+        return Task.CompletedTask;
+    }
+
+    private static Task Follow()
+    {
+        var run=Run(2,3);
+        var first=run.Room!;
+        var next=run.Definition!.Rooms[1];
+        var entry=LocalCompanionTeam.Plan(run,first,[Owner],Map)!;
+        Check.True(entry.Joined.Length==3&&run.Companions==null);
+        Check.True(LocalCompanionTeam.Plan(run,first,[Owner],Map)!.Joined.SequenceEqual(entry.Joined));
+        var loaded=LocalCompanionTeam.Load(run,entry);
+        var moved=loaded with {Room=next};
+        var wire=new LocalDungeonWireRun(3,0,1,0,1,0,next.MapId,42,[new(72,100,3)]);
+        var carried=LocalCompanionTeam.Plan(moved,next,[Owner],Map)!;
+        Check.True(carried.Joined.IsEmpty&&carried.Actors.SequenceEqual(entry.Actors));
+        Check.True(moved.Companions!.Here(moved).IsEmpty);
+        Check.Bytes(LocalDungeonPackets.Start(wire),LocalDungeonFlow.CompanionStart(wire,carried));
+        var confirmed=LocalCompanionTeam.Load(moved,carried);
+        Check.True(confirmed.Companions!.Here(confirmed).SequenceEqual(entry.Actors));
+        var lost=entry.Actors[1];
+        var team=confirmed.Companions!;
+        var back=confirmed with {Room=first,Companions=team with {Fallen=team.Fallen.Add(lost.Actor)}};
+        var cached=LocalCompanionTeam.Plan(back,first,[Owner],Map,false)!;
+        Check.True(cached.Joined.IsEmpty&&cached.Actors.Length==2);
+        var oldWire=wire with {X=0,Map=first.MapId,CreateRoom=false};
+        Check.Bytes(LocalDungeonPackets.Start(oldWire),LocalDungeonFlow.CompanionStart(oldWire,cached));
+        back=LocalCompanionTeam.Load(back,cached);
+        Check.True(back.Companions!.Rooms[(0,0,first.MapId)].Actors.Contains(lost));
+        Check.True(!back.Companions.Here(back).Contains(lost));
+        var third=next with {X=2,MapId=102};
+        var thirdRun=back with {Room=third};
+        var noAlias=LocalCompanionTeam.Plan(thirdRun,third,[Owner],null)!;
+        Check.True(noAlias.Joined.IsEmpty&&noAlias.Actors.SequenceEqual(cached.Actors));
+        var joined=LocalCompanionTeam.Plan(thirdRun,third,[Owner],Map)!;
+        var replacement=joined.Joined.Single();
+        Check.True(replacement.Id==lost.Id&&replacement.Actor!=lost.Actor&&replacement.ScriptIndex==Map.First+1);
+        Check.True(joined.Actors.Length==3&&joined.Actors.Select(c=>c.Id).Distinct().Count()==3);
+        Check.True(cached.Actors.All(c=>joined.Actors.Contains(c)));
+        byte[] bytes=LocalDungeonFlow.CompanionStart(wire with {X=2,Map=102},joined);
+        Check.Equal((byte)2,bytes[18]);
+        Check.Equal(Map.Alias,BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(14)));
+        var staticPlan=LocalCompanionTeam.Plan(run,first,[Owner],Map with {Follow=false})!;
+        var staticRun=LocalCompanionTeam.Load(run,staticPlan) with {Room=next};
+        var fresh=LocalCompanionTeam.Plan(staticRun,next,[Owner],Map)!;
+        Check.True(fresh.Joined.Length==3&&fresh.Actors.All(c=>staticPlan.Actors.All(s=>s.Actor!=c.Actor)));
+        var mixedBack=LocalCompanionTeam.Load(staticRun,fresh) with {Room=first};
+        var mixed=LocalCompanionTeam.Plan(mixedBack,first,[Owner],Map with {Follow=false},false)!;
+        Check.True(mixed.Joined.IsEmpty&&mixed.Actors.SequenceEqual(fresh.Actors));
         return Task.CompletedTask;
     }
 
@@ -150,7 +197,7 @@ internal static class CompanionTeamTests
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(fallen,Report()));
         var next=fallen with {Room=run.Definition!.Rooms[1]};
         var fresh=LocalCompanionTeam.Plan(next,next.Room!,[Owner,Mate],Map with {Alias=460000018})!;
-        Check.True(fresh.Actors.All(a=>!plan.Actors.Any(old=>old.Actor==a.Actor)));
+        Check.True(fresh.Joined.Length==1&&fresh.Joined[0].Actor!=actor&&fresh.Actors.Contains(plan.Actors[1]));
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(LocalCompanionTeam.Load(next,fresh),Report()));
         return Task.CompletedTask;
     }

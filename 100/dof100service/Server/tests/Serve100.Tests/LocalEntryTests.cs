@@ -1277,15 +1277,15 @@ internal static partial class LocalEntryTests
         if(firstName!=null){Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(roster.Body.AsSpan(15)));
             int n=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(roster.Body.AsSpan(17)));Check.Equal(firstName,ActorText().GetString(roster.Body.AsSpan(21,n)));}
     }
-    private static async Task EnterTown(Socket socket,ushort sequence,ushort id,ushort x=450,ushort y=234,bool bootstrapFirst=false)
+    private static async Task EnterTown(Socket socket,ushort sequence,ushort id,ushort x=450,ushort y=234,bool bootstrapFirst=false,byte equipmentSlotMask=0)
     {
         await Send(socket,4,[0,0],sequence);var selected=await ReadExpected(socket,1,4,sequence);Check.Equal((byte)1,selected.Body[0]);
         Check.Equal(234,selected.Body.Length);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await ReadExpected(socket,0,1378,sequence);
         ushort initialOpcode=bootstrapFirst?(ushort)143:(ushort)120;
-        await Send(socket,initialOpcode,bootstrapFirst?Bootstrap:[],++sequence);await ReadInitialization(socket,sequence,id,x,y,initialOpcode);
+        await Send(socket,initialOpcode,bootstrapFirst?Bootstrap:[],++sequence);await ReadInitialization(socket,sequence,id,x,y,initialOpcode,equipmentSlotMask);
         // These characters have no pending tutorial. The next sync confirms
         // town readiness and sends the full actor once, even when it is C143.
-        await Send(socket,143,Bootstrap,++sequence);await ReadConfirmation(socket,sequence,143);
+        await Send(socket,143,Bootstrap,++sequence);await ReadConfirmation(socket,sequence,143,equipmentSlotMask);
         await Send(socket,143,Bootstrap,++sequence);Check.Bytes([1,0],(await ReadExpected(socket,1,143,sequence)).Body);
         await Send(socket,120,[],++sequence);Check.Bytes([0,0],(await ReadExpected(socket,1,120,sequence)).Body);
     }
