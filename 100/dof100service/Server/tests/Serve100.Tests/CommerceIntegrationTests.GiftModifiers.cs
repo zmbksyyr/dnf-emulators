@@ -28,6 +28,17 @@ internal static partial class CommerceIntegrationTests
     internal static void ActualGiftModifiers(PvfResourceProvider resources)
     {
         var catalog=new LocalPvfGiftBoxCatalog(resources);
+        catalog.Prepare([490700084,490700085,490701125,490709003]);
+        foreach(uint id in new uint[]{490700084,490700085,490701125})
+        {
+            var avatars=catalog.Get(id)!.RandomPools.SelectMany(pool=>pool.Entries)
+                .Where(e=>e.Reward.SpecialProduct!=null).Select(e=>e.Reward.SpecialProduct!).ToArray();
+            Check.Equal(id==490701125?1:5,avatars.Length);
+            Check.True(avatars.All(p=>p.Model==3&&p.ResourcePeriod==0&&p.Template.RelativeLifetimeSeconds==0));
+        }
+        var summer=catalog.Get(490709003)!;
+        Check.Equal(64,summer.Categories.Length);
+        Check.Equal(8,summer.Categories.Single(c=>c.Index==1&&c.SubIndex==0).Rewards.Length);
         foreach(uint id in new uint[]{490015890,490018657,10314743,10318936,10318941,10005405})
         {
             catalog.Prepare([id]);

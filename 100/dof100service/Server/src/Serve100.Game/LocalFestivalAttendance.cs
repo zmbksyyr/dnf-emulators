@@ -3,9 +3,13 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalFestivalAction { Query,Stamp,Total,Daily,Period,Fruit,Juice }
+public enum LocalFestivalAction { Query,Stamp,Total,Daily,Period,Fruit,Juice,BladePreview,Flower,Bouquet,Panda }
 public sealed record LocalFestivalAttendanceCommand(LocalFestivalAction Action=LocalFestivalAction.Query,int Slot=0,
-    int Cups=0,ushort Sequence=0):SessionCommand;
+    int Cups=0,ushort Sequence=0):SessionCommand
+{
+    public LocalPandaMove? Move {get;init;}
+    public Guid? Round {get;init;}
+}
 public sealed record LocalFestivalAttendanceOutcome(string Status,LocalAccountSnapshot Account,LocalFestivalAttendanceState? State,
     LocalAssetsSnapshot? Assets=null,string? Reason=null):IModuleOutcome
 {
@@ -16,6 +20,13 @@ public sealed record LocalFestivalAttendanceOutcome(string Status,LocalAccountSn
 public sealed record LocalFestivalAttendanceState
 {
     public int Day {get;init;}
+    public int BladePreviewDay {get;init;}=-1;
+    public int FlowerDay {get;init;}=-1;
+    public int FlowerProper {get;init;}
+    public int FlowerCount {get;init;}
+    public int FlowerStart {get;init;}
+    public int BouquetMask {get;init;}
+    public LocalPandaBook Panda {get;init;}=new();
     public int FirstWeek {get;init;}
     public int Stamps {get;init;}
     public int Extra {get;init;}
@@ -37,7 +48,9 @@ public sealed record LocalFestivalAttendanceState
 
     public void Validate()
     {
-        if(Day<0||FirstWeek<0||FirstWeek>Day/7||Stamps<0||Stamps>Number||Extra<0||Extra>Math.Min(2,Stamps)
+        if(FlowerCount is <0 or >32||FlowerStart<0||FlowerStart>FlowerCount||FlowerProper is <0 or >2
+            ||BouquetMask is <0 or >15||FlowerDay>Day||BladePreviewDay>Day||!Panda.Valid
+            ||Day<0||FirstWeek<0||FirstWeek>Day/7||Stamps<0||Stamps>Number||Extra<0||Extra>Math.Min(2,Stamps)
             ||Proper is <0 or >44||(Claimed&~72)!=0||Seconds is <0 or >7200||Days is <0 or >20
             ||DailyMask is <0 or >15||PeriodMask is <0 or >15||FruitSeconds is <0 or >7200
             ||FruitPending.IsDefault||FruitPending.Any(k=>k<0||k/4>Day)||FruitPending.Distinct().Count()!=FruitPending.Length)
@@ -56,7 +69,7 @@ public sealed record LocalFestivalPrize(string Key,uint Item,uint Count);
 public sealed record LocalFestivalClaim(LocalFestivalAttendanceState Before,LocalFestivalAttendanceState After,
     ImmutableArray<LocalFestivalPrize> Prizes);
 
-public static class LocalFestivalAttendanceRules
+public static partial class LocalFestivalAttendanceRules
 {
     // 37.9.13.0 event/chn_event/chn_totalattendance.evt 与 event/honeytime.evt
     private static readonly uint[] Weekly=[490022652,490022653,490022654,490022655,490022656,490022657,490022658];
@@ -116,7 +129,7 @@ public static class LocalFestivalAttendanceRules
             if(current>book.Day)
             {
                 if(current/7!=book.Day/7)book=book with {Proper=0,Signed=false};
-                book=book with {Day=current,DailyMask=0,Seconds=0,FruitSeconds=0};
+                book=book with {Day=current,DailyMask=0,Seconds=0,FruitSeconds=0,FlowerProper=0,FlowerStart=book.FlowerCount};
             }
             long next=Math.Min(end,((long)current+1)*86400);
             int seconds=(int)Math.Min(7200,book.Seconds+Math.Max(0,next-Math.Max(start,end-online)));
@@ -136,6 +149,23 @@ public static class LocalFestivalAttendanceRules
         var next=state;
         switch(request.Action)
         {
+            case LocalFestivalAction.BladePreview when level>=1&&state.BladePreviewDay<state.Day:
+                prizes.Add(new($"event:320:{state.Day}",490022924,5));
+                next=state with {BladePreviewDay=state.Day};
+                break;
+            case LocalFestivalAction.Flower when state.FlowerProper>=2&&state.FlowerDay<state.Day&&state.FlowerCount<32:
+                int count=Math.Min(32,state.FlowerCount+(DateTime.UnixEpoch.AddDays(state.Day).DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday?2:1));
+                for(int i=state.FlowerCount;i<count;i++)
+                {
+                    var reward=Flowers[i%Flowers.Length];
+                    prizes.Add(new($"event:2370:day:{i}",reward.Item,reward.Count));
+                }
+                next=state with {FlowerDay=state.Day,FlowerStart=state.FlowerCount,FlowerCount=count};
+                break;
+            case LocalFestivalAction.Bouquet when BouquetAvailable(state,request.Slot):
+                prizes.Add(new($"event:2370:bouquet:{request.Slot}",Bouquets[request.Slot],1));
+                next=state with {BouquetMask=state.BouquetMask|(1<<request.Slot)};
+                break;
             case LocalFestivalAction.Fruit:
                 foreach(int key in state.FruitPending)
                     prizes.Add(new($"event:2347:fruit:{key/4}:{key%4}",FruitBoxes[key%4],1));
@@ -211,8 +241,16 @@ public sealed class LocalFestivalAttendanceExecutor(ILocalFestivalAttendanceStor
             if(request.Action==LocalFestivalAction.Query||request.Action==LocalFestivalAction.Fruit&&state.FruitPending.IsEmpty)
                 return new("LocalFestivalAttendance",new LocalFestivalAttendanceOutcome("Unchanged",account,state));
             var now=clock?.Invoke()??DateTimeOffset.UtcNow;
-            if(!LocalFestivalCalendar.Active(juice?(ushort)2347:request.Action is LocalFestivalAction.Stamp or LocalFestivalAction.Total?(ushort)2208:(ushort)313,
-                now.ToUnixTimeSeconds()))
+            ushort eventId=request.Action switch
+            {
+                LocalFestivalAction.Fruit or LocalFestivalAction.Juice=>2347,
+                LocalFestivalAction.Stamp or LocalFestivalAction.Total=>2208,
+                LocalFestivalAction.BladePreview=>320,
+                LocalFestivalAction.Flower or LocalFestivalAction.Bouquet=>2370,
+                LocalFestivalAction.Panda=>2637,
+                _=>313
+            };
+            if(!LocalFestivalCalendar.Active(eventId,now.ToUnixTimeSeconds()))
                 return Invalid("Attendance event is closed");
             if(account.Phase!=LocalEntryPhase.TownReady||request.Action!=LocalFestivalAction.Fruit&&
                 (context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle}||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true))
@@ -224,8 +262,14 @@ public sealed class LocalFestivalAttendanceExecutor(ILocalFestivalAttendanceStor
             LocalFestivalClaim claim;
             ImmutableArray<LocalAssetDebit> costs=[];
             if(request.Action==LocalFestivalAction.Juice)(claim,costs)=LocalFestivalAttendanceRules.Juice(state,request,assets,now);
+            else if(request.Action==LocalFestivalAction.Panda)
+            {
+                if(request.Move is not {} move||move.Action is 2 or 3&&state.Panda.Round?.Id!=request.Round)
+                    return Invalid("Panda round changed");
+                claim=LocalFestivalAttendanceRules.MatchPanda(state,move,account.OwnerGuid,actor.Id);
+            }
             else claim=LocalFestivalAttendanceRules.Claim(state,request,actor.Level);
-            string title=request.Action is LocalFestivalAction.Stamp or LocalFestivalAction.Total?"周周惊喜乐开怀":"累积在线得好礼";
+            string title=eventId switch {2208=>"周周惊喜乐开怀",320=>"利刃之影",2370=>"赛丽亚的瑰丽花篮",2637=>"萌萌熊猫对对胖",_=>"累积在线得好礼"};
             foreach(var prize in claim.Prizes)
             {
                 if(items.Get(prize.Item) is not {} template||template.TemplateId!=prize.Item)
@@ -235,13 +279,19 @@ public sealed class LocalFestivalAttendanceExecutor(ILocalFestivalAttendanceStor
                     LocalGiftBoxRules.Grant(template,prize.Count,now),now,juice);
             }
             var next=actor with {Gameplay=actor.Gameplay with {Mailbox=mailbox}};
-            var receipt=new LocalRewardReceipt(claim.Prizes[0].Key,request.Action.ToString(),
-                string.Join(',',claim.Prizes.Select(p=>$"{p.Item}:{p.Count}")));
-            var after=LocalAssetsRules.PlanChange(account,assets,costs,[],new(),receipt,next);
+            var after=assets;
+            if(!claim.Prizes.IsEmpty)
+            {
+                var receipt=new LocalRewardReceipt(claim.Prizes[0].Key,request.Action.ToString(),
+                    string.Join(',',claim.Prizes.Select(p=>$"{p.Item}:{p.Count}")));
+                after=LocalAssetsRules.PlanChange(account,assets,costs,[],new(),receipt,next);
+            }
             var write=await store.PrepareFestivalAttendanceAsync(account,assets,next,after,claim,token);
             try
             {
-                LocalCommerceExecutor.ValidatePrepared(account,assets,next,after,write.ProposedAccount,write.ProposedAssets);
+                // 翻牌未产生奖励时，事务只写活动文档，玩家和背包须维持原版本。
+                if(claim.Prizes.IsEmpty)LocalPreparedGameplayProof.Validate(write,account,assets,next,after);
+                else LocalCommerceExecutor.ValidatePrepared(account,assets,next,after,write.ProposedAccount,write.ProposedAssets);
                 return new("LocalFestivalAttendance",Prepared:new Prepared(write,
                     new("Changed",write.ProposedAccount,claim.After,write.ProposedAssets),Invalid("Commit rolled back")));
             }

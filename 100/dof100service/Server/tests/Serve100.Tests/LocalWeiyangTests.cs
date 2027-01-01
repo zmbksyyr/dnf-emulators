@@ -21,6 +21,8 @@ internal static partial class LocalWeiyangTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Actual Weiyang party C1782 shares actors and boss, awards personal loot and fragments once",PartyPair);
+        yield return ("Actual Weiyang party follower checks leader ticket, fatigue, option 145 and no ticket refund",PartyFollow);
         yield return ("Actual Weiyang C160 account compass boxes commit directly to list 48 and replay safely",Gift);
         yield return ("Actual Weiyang 1782 consumes one owned compass and enters floor one after durable commit",Entry);
     }
@@ -296,13 +298,30 @@ internal static partial class LocalWeiyangTests
         await Enter(resources,rules,towns,490015200,400000212,400000866,400000747);
         await Enter(resources,rules,towns,490015207,400000219,400000867,400000771);
     }
+    private static async Task PartyFollow()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),
+            Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var rules=LocalWeiyangCatalog.Load(resources)??throw new InvalidDataException("Weiyang resources missing");
+        await Enter(resources,rules,new LocalTownRoutes(resources),490015175,400000187,400000865,400000731,true);
+    }
     private static async Task Enter(PvfResourceProvider resources,LocalWeiyangRules rules,LocalTownRoutes towns,
-        uint template,uint dungeon,uint start,uint firstMap)
+        uint template,uint dungeon,uint start,uint firstMap,bool follow=false,Func<PartyPlayer,Task>? pair=null,bool guest=false)
     {
         var ticket=Ticket();
         BinaryPrimitives.WriteUInt32LittleEndian(ticket.AsSpan(2),template);
         if(template!=490015175)ticket[10]=0;
         var old=await LocalGmGameTests.New("weiyang");
+        if(guest)
+        {
+            var owner=old.Account;
+            var original=owner.Selected!;
+            using(var list=await old.Store.PrepareSaveAsync(owner,owner with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,default))
+            {list.Commit();owner=list.Proposed;}
+            var character=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Stats=original.Stats,Gameplay=original.Gameplay};
+            using var create=await old.Store.PrepareCreateAsync(owner,"WeiGuest",character,2,default);
+            create.Commit();
+        }
         var path=Path.Combine(Program.Work,"weiyang-"+Guid.NewGuid().ToString("N"),"players.sqlite3");
         await SqliteStateStore.CreatePlayersAsync(path,old.Path,null,default);
         var store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
@@ -310,13 +329,15 @@ internal static partial class LocalWeiyangTests
         var quests=new LocalGameplayRulesTests.QuestCatalog();
         var navigation=new LocalDungeonExecutor(store,towns,new LocalDungeonCatalog(resources),new FoundationExecutor(),store,quests,true);
         var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),navigation,true);
+        var items=new LocalPvfItemTemplates(resources);
+        if(pair!=null)foreach(uint item in LocalWeiyangReturn.Fragments)items.PrepareGm(item);
         var executor=new LocalDungeonSettlementExecutor(store,store,new LocalRevivalExecutor(store,
-            new LocalWeiyangCraftExecutor(store,null!,new LocalWeiyangExecutor(store,rules,new LocalDungeonPickupExecutor(store,combat),towns),()=>rules)));
+            new LocalWeiyangCraftExecutor(store,items,new LocalWeiyangExecutor(store,rules,new LocalDungeonPickupExecutor(store,combat),towns),()=>rules)));
         await using var session=new GameSession(4,new Bootstrap(executor));
         LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(session.Id,default)){login.Commit();account=login.Proposed;}
         using(var select=await store.PrepareSaveAsync(account,account with
-            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+            {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single(c=>(c.Name=="WeiGuest")==guest)},false,default))
         {select.Commit();account=select.Proposed;}
         var before=await store.ReadAssetsAsync(account,default);
         var c=account.Selected! with {Level=100,Gameplay=account.Selected!.Gameplay with
@@ -331,9 +352,9 @@ internal static partial class LocalWeiyangTests
         }
         Sql($"""
             INSERT INTO native_weiyang_instance(character_id,list,slot,template,core,identity,origin,locked,expires,trade_consumed)
-              SELECT native_id,48,0,{template},X'{Convert.ToHexString(ticket)}','test','GM',0,0,0 FROM s9a1_roster;
+              SELECT native_id,48,0,{template},X'{Convert.ToHexString(ticket)}','test','GM',0,0,0 FROM s9a1_roster WHERE native_id={c.Id};
             INSERT INTO native_weiyang_compass(character_id,slot,template,special,origin,created_utc)
-              SELECT native_id,0,{template},X'056B0000000000000000000000000000','GM','20261218' FROM s9a1_roster;
+              SELECT native_id,0,{template},X'056B0000000000000000000000000000','GM','20261218' FROM s9a1_roster WHERE native_id={c.Id};
             """);
         await session.SubmitAsync(new Seed(account,before));
         var routes=LocalWeiyangModule.Routes([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,120),new Ready())])
@@ -379,6 +400,39 @@ internal static partial class LocalWeiyangTests
         Check.True(account.Selected is {Town:126,Area:2,X:356,Y:335,Direction:5});
         var saved=await store.ReadLocalEntryAsync(session.Id,account.Epoch,default);
         Check.True(saved.Selected is {Town:126,Area:2,X:356,Y:335,Direction:5});
+        if(pair!=null)
+        {
+            await pair(new(context,store));
+            return;
+        }
+        if(follow)
+        {
+            var solo=new LocalWeiyangCompass(0,template,"test",ticket.ToImmutableArray());
+            Check.Equal("PartyTicket",(await session.SubmitAsync(new LocalWeiyangFollowCommand(solo,null))).Status);
+            Check.Equal("PartyTicket",(await session.SubmitAsync(new LocalWeiyangCommand(0,0){PartySize=2})).Status);
+            var shared=LocalWeiyangCompass.Create(490015178,0,Guid.NewGuid(),0x0591);
+            Check.Equal("Ready",(await session.SubmitAsync(new LocalWeiyangFollowCommand(shared,null))).Status);
+            var map=rules.Freeze(83,shared);
+            ushort captain=(ushort)(saved.Selected!.Id==1?2:1);
+            var lead=new LocalDungeonState(Guid.NewGuid(),1,captain,LocalDungeonPhase.Loading,LocalWeiyangRules.Gate,[],map,83)
+                {RunId=Guid.NewGuid(),Room=map.Start};
+            var party=new LocalPartyEntry(lead,2,[captain,saved.Selected.Id]);
+            var response=await session.SubmitAsync(new LocalWeiyangFollowCommand(shared,party));
+            Check.True(response.Outcome is LocalWeiyangOutcome {Status:"Entered"},response.Status);
+            var followerEntry=((LocalWeiyangOutcome)response.Outcome!).Entry!;
+            Check.Equal(lead.RunId,followerEntry.Run.RunId);
+            Check.True(followerEntry.Run.PartyMemberCount==2&&followerEntry.Run.PartyActors.SetEquals(party.Actors));
+            Check.True(followerEntry.Run.Definition==map&&followerEntry.Run.Seed==83&&followerEntry.Run.ActorFirst==lead.ActorFirst);
+            Check.True(LocalWeiyangRules.ConsumablesDisabled(followerEntry.Run));
+            Check.True(!LocalWeiyangRules.ConsumablesDisabled(followerEntry.Run with {Definition=map with {WeiyangOptions=0x058F}}));
+            var admission=LocalWeiyangReturn.Open(followerEntry.Assets!,saved.Selected.Id,Guid.Empty).Single();
+            Check.True(admission.Follower&&LocalWeiyangReturn.Settle(followerEntry.Assets!,admission,0)==(false,null));
+            var retained=await store.ReadWeiyangAsync(followerEntry.Account,true,default);
+            Check.True(retained.Tickets.Single().Matches(solo));
+            Check.True(retained.Assets!.Receipts.ContainsKey($"weiyang-entry:{lead.RunId:N}"));
+            Check.Equal("Scene",(await session.SubmitAsync(new LocalWeiyangFollowCommand(shared,party))).Status);
+            return;
+        }
         Check.Equal("Moved",(await gm.WeiyangLobbyAsync(account.Account,c.Id,default)).Status);
         Check.Equal(saved.Selected!.Revision,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
         await Send(1782,Confirm(),"LocalWeiyangRejected",1782);

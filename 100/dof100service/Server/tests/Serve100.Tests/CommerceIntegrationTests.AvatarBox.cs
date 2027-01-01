@@ -66,6 +66,10 @@ internal static partial class CommerceIntegrationTests
         Check.Throws<ProtocolException>(()=>LocalAvatarBoxPackets.Read(body[..90]));
         Check.Throws<ProtocolException>(()=>LocalAvatarBoxPackets.Read([..body,0]));
         var definition=BoxDefinition();Check.Equal(32,definition.Categories.Length);
+        const string start="[booster select category]\n1 0\n[avatar]\n";
+        var placeholder=BoxText().Replace(start,start+"[/avatar]\n[/booster select category]\n"+start);
+        Check.Equal(32,BoxDefinition(placeholder).Categories.Length);
+        Check.Throws<InvalidDataException>(()=>BoxDefinition(placeholder.Replace(start+"[/avatar]",start+"60100 1 3 0\n[/avatar]")));
         var skin=definition.Categories[0].Products[8];Check.Equal((byte)2,skin.Template.InitialAvatarSocketCount);
         var expected=new byte[30];Convert.FromHexString("EFFFFFFFFFFFEFFFFFFFFFFF").CopyTo(expected,0);
         Check.Bytes(expected,LocalSpecialAssetsRules.InitialAvatarSockets(skin.Template).ToArray());

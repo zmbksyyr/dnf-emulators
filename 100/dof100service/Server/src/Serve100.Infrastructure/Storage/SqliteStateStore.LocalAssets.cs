@@ -552,7 +552,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore,ILocalGmWebValu
         // 在写事务外冻结推荐等级判定。战令与每周任务共用同一批结算事实。
         ImmutableArray<LocalActivityFact> activityFacts=playerMail is not null||webTarget is not null||_playersRoot is null?[]
             :LocalActivityFacts.CollectAdditions(expected,nextCharacter,next,disassembly,_activityCatalog,newReceiptKeys);
-        if(expertDisassembly is not null&&_playersRoot is not null)activityFacts=activityFacts.Add(new(4,expertDisassembly.Count));
+        if(expertDisassembly is not null&&_playersRoot is not null)
+            activityFacts=activityFacts.AddRange(LocalActivityFacts.Disassembled(expertDisassembly.Count,expertDisassembly.BladeCount));
         LocalBattlePassGameplayProgress? progressProof=_battlePassDefinition is {} passDefinition&&playerMail is null
             ?new(passDefinition,_battlePassClock(),battlePassCombat,skillMaterial,adventure,
                 disassembly,compound,absoluteCompound,avatarDisassembly,emblemCompound)

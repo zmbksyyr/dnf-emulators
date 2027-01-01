@@ -10,16 +10,42 @@ public sealed partial class LocalDungeonCatalog
 {
     private static bool WisdomAllowed(LocalCharacter character)=>character.Gameplay.Initialized&&character.Level>=96
         &&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)12177)!=0;
-    private static ImmutableArray<uint> GuidanceStones(string detectionStones,ImmutableArray<LocalWisdomPass> passes)
+    internal sealed record GuidanceMaterials(ImmutableArray<uint> Wisdom,ImmutableArray<uint> Watcher,
+        ImmutableArray<uint> EndGuide,ImmutableArray<LocalWisdomPass> Passes,string Hash);
+
+    // 总表只标出候选材料。三个副本可用范围由当前 PVF 的物品说明分别指定。
+    internal static GuidanceMaterials ReadGuidanceMaterials(PvfResourceProvider source)
     {
+        string detectionStones=source.ReadText("etc/detectionstone.etc",Budget);
+        string freePasses=source.ReadText("etc/freepassitem.etc",Budget);
+        var stacks=source.ReadCommerceIndex("stackable").Entries;
+        string Explain(uint id)=>stacks.TryGetValue(id,out var path)
+            ?new GiftResourceScript(source.ReadText(path,Budget)).Section("explain"):"";
         var stones=Numbers(Section(detectionStones,"guidance stone list")).Select(n=>checked((uint)n)).Distinct().ToImmutableArray();
+        var uses=stones.ToDictionary(id=>id,Explain);
+        ImmutableArray<uint> For(string dungeon)=>[..stones.Where(id=>uses[id].Contains(dungeon,StringComparison.Ordinal))];
+        var wisdom=For("智慧的引导");
+        var watcher=For("裂缝注视者");
+        var end=For("终末的引导");
+        long[] passRows=Numbers(Section(freePasses,"hell guidance of wisdom freepass item"));
+        if(passRows.Length==0||passRows.Length%2!=0||passRows.Length>1024
+            ||passRows.Chunk(2).Any(row=>row[0] is <=0 or >=uint.MaxValue||row[1]!=1))
+            throw new InvalidDataException("Wisdom free-pass resource is incomplete");
+        var passes=passRows.Chunk(2).Select(row=>new LocalWisdomPass((uint)row[0],(uint)row[1])).Distinct().ToImmutableArray();
+        // 无限之智慧的引导通行证未列在单次票表。只读有效持有，不重置道具期限。
+        const uint unlimited=490022683;
+        string pass=Explain(unlimited);
+        if(pass.Contains("智慧的引导",StringComparison.Ordinal)&&pass.Contains("该通行证不会消失",StringComparison.Ordinal))
+            passes=passes.Insert(0,new(unlimited,0));
         if(Scalar(detectionStones,"default guidance stone index",0)!=LocalWisdomRules.Ticket
-            ||!stones.Contains(LocalWisdomRules.Ticket)||stones.Contains(0U)||passes.Any(p=>stones.Contains(p.Item)))
+            ||!wisdom.Contains(LocalWisdomRules.Ticket)||!watcher.Contains(LocalWisdomRules.Ticket)||!end.Contains(LocalWisdomRules.Ticket)
+            ||stones.Contains(0U)||passes.Any(p=>stones.Contains(p.Item)))
             throw new InvalidDataException("Wisdom guidance stone list differs from its PVF source");
-        return stones;
+        string identity=string.Join("\n",detectionStones,freePasses,pass,string.Join("\n",stones.Select(id=>uses[id])));
+        return new(wisdom,watcher,end,passes,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
     }
     internal static ImmutableArray<LocalDungeonDefinition> BuildWisdom(string world,string dungeon,string hell,
-        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones)
+        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,GuidanceMaterials materials)
     {
         var selector=ParseSkySelector(world).Where(row=>row.Dungeon==LocalWisdomRules.Dungeon).ToArray();
         if(selector.Length!=1||selector[0].InProgress||selector[0].Quest!=12177
@@ -28,12 +54,6 @@ public sealed partial class LocalDungeonCatalog
             ||Scalar(dungeon,"minimum required level",0)!=96||Scalar(dungeon,"minimum enter fatigue",0)!=1||!Match(dungeon,@"^\[disable clear reward\]").Success
             ||Scalar(dungeon,"reward card",-1)!=0||Scalar(dungeon,"result board",-1)!=0)
             throw new InvalidDataException("Wisdom qualification, entry cost or result policy differs from its PVF source");
-        long[] passRows=Numbers(Section(freePasses,"hell guidance of wisdom freepass item"));
-        if(passRows.Length==0||passRows.Length%2!=0||passRows.Length>1024
-            ||passRows.Chunk(2).Any(row=>row[0] is <=0 or >=uint.MaxValue||row[1]!=1))
-            throw new InvalidDataException("Wisdom free-pass resource is incomplete");
-        var passes=passRows.Chunk(2).Select(row=>new LocalWisdomPass((uint)row[0],(uint)row[1])).Distinct().ToImmutableArray();
-        var stones=GuidanceStones(detectionStones,passes);
         var groups=new Dictionary<int,uint[]>();
         foreach(Match block in Matches(hell,@"^\[group index\]\s*(\d+)\s*^\[group\]\s*`A`\s*(.*?)^\[/group\]"))
         {
@@ -68,8 +88,8 @@ public sealed partial class LocalDungeonCatalog
                     actors.AddRange(groups[group].Select(code=>new LocalDungeonMonster(code,135,phase==3?(byte)3:(byte)0){HellPhase=(ushort)phase}));
                 boss=boss with {Monsters=actors.ToImmutable()};
                 var rooms=definition.Rooms.Select(room=>room.X==1&&room.Y==0?boss:room).ToImmutableArray();
-                string source=definition.ResourceHash+"\n"+hell+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones+$"\n{phase1}:{phase2}:{phase3}";
-                result.Add(definition with {Rooms=rooms,EntryTicketCount=18,WisdomPasses=passes,WisdomStones=stones,SelectableDifficulties=[0,1],ResourceVariant=(uint)result.Count,
+                string source=definition.ResourceHash+"\n"+hell+"\n"+equipmentHash+"\n"+materials.Hash+$"\n{phase1}:{phase2}:{phase3}";
+                result.Add(definition with {Rooms=rooms,EntryTicketCount=18,WisdomPasses=materials.Passes,WisdomStones=materials.Wisdom,SelectableDifficulties=[0,1],ResourceVariant=(uint)result.Count,
                     ResourceHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))});
             }
         }

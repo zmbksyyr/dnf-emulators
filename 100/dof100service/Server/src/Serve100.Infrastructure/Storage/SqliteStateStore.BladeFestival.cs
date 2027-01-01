@@ -59,9 +59,11 @@ public sealed partial class SqliteStateStore:ILocalBladeFestivalStore
         LocalCharacter next,LocalAssetsSnapshot after,string? previous,LocalBladeBook book,CancellationToken token)
         =>PrepareGameplayChangeCore(account,before,next,after,null,token,onWrite:sql=>SaveBladeBook(sql,account,previous,book));
 
-    private static void ApplyBladeFestival(Db sql,long uid,LocalCharacter actor,IEnumerable<LocalActivityFact> facts)
+    private static void ApplyBladeFestival(Db sql,long uid,LocalCharacter actor,IEnumerable<LocalActivityFact> facts,bool requireMember=false)
     {
         var book=BladeBook(AdventureDoc(sql,uid,BladeFestivalDomain));
+        if(requireMember&&(!book.Member(actor)||!LocalFestivalCalendar.Active(368)))
+            throw new InvalidDataException("只有已报名的刃影可在活动期间分解专属装备。");
         if(!book.Member(actor))return;
         var changed=LocalBladeFestivalRules.Apply(book,facts);
         if(changed!=book)WriteAdventureDoc(sql,uid,BladeFestivalDomain,JsonSerializer.Serialize(changed));

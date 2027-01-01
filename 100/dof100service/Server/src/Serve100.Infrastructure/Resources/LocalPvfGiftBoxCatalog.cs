@@ -282,10 +282,10 @@ public sealed class LocalPvfGiftBoxCatalog
                 {Index=(byte)coordinates.ElementAtOrDefault(0),SubIndex=(byte)coordinates.ElementAtOrDefault(1)};
             // 分类里没有任何奖励时客户端不会显示它。
             if(category.Rewards.IsEmpty)continue;
-            int same=categories.FindIndex(c=>c.Index==category.Index&&c.SubIndex==category.SubIndex);
-            if(same<0)categories.Add(category);
-            else categories[same]=categories[same] with {Rewards=categories[same].Rewards.AddRange(category.Rewards)
-                .DistinctBy(r=>r.TemplateId).ToImmutableArray(),RequiredItems=categories[same].RequiredItems.Union(category.RequiredItems).ToImmutableArray()};
+            // 同一坐标可能对应多组不同奖励。整栏合并会跨组多发，保留各组供 C160 的物品列表匹配。
+            if(!categories.Any(c=>c.Index==category.Index&&c.SubIndex==category.SubIndex
+                &&c.Rewards.SequenceEqual(category.Rewards)&&c.RequiredItems.SequenceEqual(category.RequiredItems)))
+                categories.Add(category);
         }
         if(categories.Count==0)throw new InvalidDataException("Gift selection has no reward category");
         long choices=GiftResourceScript.Numbers(script.Last("booster selection num")).DefaultIfEmpty(1).First();

@@ -186,7 +186,7 @@ public sealed record LocalExpertResult(uint Item=0,uint Quantity=0,uint Successe
     /// <summary>分解件数与史诗碎片，和产物在同一事务入账。</summary>
     public LocalExpertDisassembly? Disassembly {get;init;}
 }
-public sealed record LocalExpertDisassembly(int Count,ImmutableDictionary<uint,uint> Pieces);
+public sealed record LocalExpertDisassembly(int Count,ImmutableDictionary<uint,uint> Pieces,int BladeCount=0);
 public sealed record LocalExtractionReplay(Guid Owner,long Epoch,ushort Character,ImmutableArray<ushort> Recent):IModuleState;
 public sealed record LocalExpertOutcome(string Status,LocalAccountSnapshot? Account=null,LocalAssetsSnapshot? Assets=null,LocalExpertResult? Result=null,
     string? Reason=null,ushort Error=19):IModuleOutcome
@@ -403,7 +403,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                     if(character.Level<definition.Level||rank<definition.Rank)throw new LocalExpertException($"需要角色 {definition.Level} 级、副职业 {definition.Rank} 级才能使用该提取器。");
                 }
                 int grade=LocalExpertJobRules.Grade(state,character.Level,table);
-                var work=Dismantle(before,request.Slots,table,grade,tool,part:self);
+                var work=Dismantle(character,before,request.Slots,table,grade,tool,part:self);
                 var progress=LocalExpertJobRules.Gain(state,character.Level,table,work.Experience);
                 if(self)progress=progress with {Grade=grade,Endurance=progress.Endurance-request.Slots.Length};
                 var next=With(progress,practice:self);
@@ -411,7 +411,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                 if(self)next=LocalTitleItemEvents.Disassembled(next,before,assets);
                 var rewards=self?Placed(assets,work.Grants):Extracted(before,assets);
                 return (next,assets,new(Experience:progress.Experience-state.Experience)
-                    {Rewards=rewards,Disassembly=self?new(request.Slots.Length,work.Pieces):null});
+                    {Rewards=rewards,Disassembly=self?new(request.Slots.Length,work.Pieces,work.BladeCount):null});
             }
         }
     }
@@ -431,12 +431,12 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
         if(job==3)
         {
             RequireMachine(state,request);
-            var work=Dismantle(customerAssets,request.Slots,table,grade,0,part:false);
+            var work=Dismantle(buyer,customerAssets,request.Slots,table,grade,0,part:false);
             total=(long)fee*request.Slots.Length;
             progress=LocalExpertJobRules.Gain(state,expert.Level,table,work.Experience) with {Grade=grade,Endurance=state.Endurance-request.Slots.Length};
             received=Change(customer,customerAssets,buyer,work.Debits,work.Grants,-total,19);
             buyer=LocalTitleItemEvents.Disassembled(buyer,customerAssets,received);
-            result=new(Experience:progress.Experience-state.Experience){Rewards=Placed(received,work.Grants),Disassembly=new(request.Slots.Length,work.Pieces)};
+            result=new(Experience:progress.Experience-state.Experience){Rewards=Placed(received,work.Grants),Disassembly=new(request.Slots.Length,work.Pieces,work.BladeCount)};
         }
         else
         {
@@ -465,13 +465,13 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             throw new LocalExpertException("提取产物无法放入背包。");
         return gains.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToImmutableArray();
     }
-    private sealed record DismantleWork(ImmutableArray<LocalAssetDebit> Debits,ImmutableArray<LocalAssetGrant> Grants,int Experience,ImmutableDictionary<uint,uint> Pieces);
+    private sealed record DismantleWork(ImmutableArray<LocalAssetDebit> Debits,ImmutableArray<LocalAssetGrant> Grants,int Experience,ImmutableDictionary<uint,uint> Pieces,int BladeCount);
     // tool 为 0 时使用 grade 级分解机，否则使用该提取器。
-    private DismantleWork Dismantle(LocalAssetsSnapshot before,ImmutableArray<ushort> slots,LocalExpertJobTable table,int grade,uint tool,bool part)
+    private DismantleWork Dismantle(LocalCharacter actor,LocalAssetsSnapshot before,ImmutableArray<ushort> slots,LocalExpertJobTable table,int grade,uint tool,bool part)
     {
         if(slots.IsDefaultOrEmpty||slots.Length>56||slots.Distinct().Count()!=slots.Length)throw new LocalExpertException("分解选择无效。");
         bool machine=tool==0;
-        int gain=0;
+        int gain=0,bladeCount=0;
         var rewards=new Dictionary<uint,uint>();
         void Add(uint item,uint count)=>rewards[item]=checked(rewards.GetValueOrDefault(item)+count);
         var fragments=ImmutableDictionary.CreateBuilder<uint,uint>();
@@ -488,6 +488,14 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
                 ||row.Attributes.Binding!=0||row.Attributes.Forge!=0||row.Attributes.AmplificationType!=0
                 ||row.Attributes.AmplificationValue!=0||row.Raw119.Length!=119||(row.Raw119[19]&128)!=0))
                 throw new LocalExpertException("提取器不能处理锁定、过期、封装、锻造或增幅装备。");
+            if(machine&&LocalBladeEquipment.Contains(row.Template.TemplateId)&&LocalBladeStory.IsBlade(actor)&&LocalFestivalCalendar.Active(368))
+            {
+                debits.Add(new(row.InstanceId,1,row));
+                bladeCount++;
+                Add(LocalBladeEquipment.Badge,1);
+                gain+=Next(table.DisassemblyExperience.Minimum,table.DisassemblyExperience.Maximum+1);
+                continue;
+            }
             var item=catalog.Equipment(row.Template.TemplateId);
             var rule=machine?table.Disassembly.GetValueOrDefault((Math.Min(grade,1+table.Disassembly.Keys.Max(x=>x.Grade))-1,item.Rarity))
                 :table.Extraction.GetValueOrDefault((tool,item.Rarity));
@@ -523,7 +531,7 @@ public sealed class LocalExpertJobPlanner(ILocalExpertJobCatalog catalog,ILocalE
             var experience=machine?table.DisassemblyExperience:table.ToolExperience.GetValueOrDefault(tool);
             gain+=Next(experience.Minimum,experience.Maximum+1);
         }
-        return new(debits.ToImmutable(),rewards.Select(x=>Grant(x.Key,x.Value)).ToImmutableArray(),gain,fragments.ToImmutable());
+        return new(debits.ToImmutable(),rewards.Select(x=>Grant(x.Key,x.Value)).ToImmutableArray(),gain,fragments.ToImmutable(),bladeCount);
     }
     private LocalExpertBonus? Pick(ImmutableArray<LocalExpertBonus> rows,int group,int level)
     {

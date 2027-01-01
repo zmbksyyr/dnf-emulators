@@ -23,6 +23,8 @@ internal static partial class LocalDungeonSettlementTests
             return;
         }
         await Run(false,false,[]);
+        await Run(false,false,[291100350,291100364],waveTimeout:false);
+        await Run(false,false,[291100350,291100364],waveTimeout:true);
         await Run(true,true,[]);
         await Run(false,true,[5350,5351,5352,5353,5354,5358,5356]);
         await Run(false,false,[291100350,291100353,291100361,291100362,291100363,291100364,291100339]);
@@ -32,10 +34,10 @@ internal static partial class LocalDungeonSettlementTests
         await Run(false,true,[5350,5351,5352,5357,5354,5355,5358,5356],1);
         await Run(true,true,[291100390,291100392,291100394,291100397],1);
 
-        async Task Run(bool prey,bool single,uint[] route,int branch=0,bool nativeOrder=false)
+        async Task Run(bool prey,bool single,uint[] route,int branch=0,bool nativeOrder=false,bool? waveTimeout=null)
         {
             var mode=new LocalClassicRaidRun(prey,single);
-            var f=await StormFixture($"classic-{prey}-{single}-{branch}-{route.Length}-{nativeOrder}");
+            var f=await StormFixture($"classic-{prey}-{single}-{branch}-{route.Length}-{nativeOrder}-{waveTimeout}");
             var pool=catalog.ClassicPrize(prey,single)!;
             Check.Equal(prey?9:8,pool.Boxes.Length);
             Check.Equal(10000,pool.Boxes.Sum(b=>b.Weight));
@@ -161,6 +163,35 @@ internal static partial class LocalDungeonSettlementTests
                 await Walk(new(57,16,89,355,5,57,11));
                 await Dungeon(new LocalDungeonEnterCommand(291100348,true,0){ClassicArrival=channel},LocalDungeonStatus.Rejected);
                 Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+                if(waveTimeout is {} timeout)
+                {
+                    await Dungeon(new LocalDungeonEnterCommand(291100350,true,0){ClassicArrival=channel},LocalDungeonStatus.EntryStarted);
+                    var fight=f.Run.FiendWave!;
+                    Check.Equal(210,fight.BattleSeconds);
+                    Check.Equal(f.Run.RunId,fight.Visit);
+                    Check.True(raid.Classic!.Forces.Contains(fight));
+                    await Dungeon(new LocalDungeonLoadedCommand(),LocalDungeonStatus.Loaded);
+                    LocalRaidCommand pulse=new(LocalRaidAction.Pulse,1,ch,raid.Key);
+                    raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-150*TimeProvider.System.TimestampFrequency,1,0)};
+                    await Team(pulse);
+                    Check.True(raid.Classic!.Forces.Contains(fight));
+                    if(timeout)
+                    {
+                        raid=raid with {Timer=new(TimeProvider.System.GetTimestamp()-(fight.End+5)*TimeProvider.System.TimestampFrequency,1,150)};
+                        Check.Equal("ReturnExpired",(await Team(pulse)).Status);
+                        Check.True(Apply(await combat.ExecuteAsync(Death(LocalDungeonNavigation.ActorBase(f.Run),actor.Id),Context(),default))
+                            is LocalDungeonCombatOutcome {Result:LocalDungeonCombatStatus.Rejected});
+                    }
+                    Check.True(Apply(await revival.ExecuteAsync(new LocalDungeonReturnCommand(true){FiendRun=Guid.NewGuid()},Context(),default))
+                        is LocalRevivalOutcome {Result:LocalRevivalStatus.Ignored});
+                    Check.True(Apply(await revival.ExecuteAsync(new LocalDungeonReturnCommand(timeout){FiendRun=timeout?fight.Visit:null},Context(),default))
+                        is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned});
+                    Check.True(raid.Classic!.Forces.Any(w=>w.Serial==fight.Serial&&w.Visit==Guid.Empty&&w.Area==11));
+                    Check.True(!f.Assets.Receipts.ContainsKey(LocalClassicRewards.Key(fight.Visit)));
+                    Check.True(Apply(await revival.ExecuteAsync(new LocalTownRecoveryConfirmedCommand(),Context(),default))
+                        is LocalTownRecoveryOutcome {Restored:true});
+                    return;
+                }
             }
             var mails=new HashSet<long>();
             uint defence=0;

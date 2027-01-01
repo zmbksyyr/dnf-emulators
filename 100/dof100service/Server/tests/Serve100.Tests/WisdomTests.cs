@@ -24,7 +24,32 @@ internal static partial class WisdomTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Wisdom prepares all native maps phases product epic mythology pools and fixed outcomes",Actual);
+     yield return("Actual Wisdom ticket scope checks three entrances and an unconsumed unlimited pass",GuidanceTickets);
      yield return("Actual Watcher of Crack prepares four weighted mazes passes boss loot and level100 admission",ActualWatcher);}
+    private static Task GuidanceTickets()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
+        var materials=LocalDungeonCatalog.ReadGuidanceMaterials(provider);
+        Check.Equal(new LocalWisdomPass(490022683,0),materials.Passes[0]);
+        var template=new LocalItemTemplate(490022683,LocalItemKind.Stackable,121,176,ushort.MaxValue,999999,0,1,ushort.MaxValue,new('A',64));
+        var slot=new LocalItemAsset(Guid.NewGuid(),template,1,0,121,new(0,0),new byte[119].ToImmutableArray(),[]);
+        LocalAssetsSnapshot Bag(params LocalItemAsset[] rows)=>new(Guid.NewGuid(),1,1,1,[]){Items=[..rows]};
+        var stone=slot with {InstanceId=Guid.NewGuid(),Template=template with {TemplateId=490705561},Count=27,Slot=122};
+        var ticket=slot with {InstanceId=Guid.NewGuid(),Template=template with {TemplateId=490014522},Slot=123};
+        Check.True(LocalWisdomRules.TryEntryDebits(Bag(ticket,slot,stone),18,materials.Passes,out var free,materials.Wisdom)&&free.IsEmpty);
+        foreach(var attributes in new[]{slot.Attributes with {Locked=true},slot.Attributes with {ExpiresAt=1}})
+        {
+            Check.True(LocalWisdomRules.TryEntryDebits(Bag(slot with {Attributes=attributes},stone),18,materials.Passes,out var debit,materials.Wisdom));
+            Check.Equal((stone.InstanceId,18u),(debit.Single().InstanceId,debit.Single().Count));
+        }
+        foreach(var stones in new[]{materials.Watcher,materials.EndGuide})
+        {
+            Check.True(!LocalWisdomRules.TryEntryDebits(Bag(stone,slot),27,[],out var denied,stones)&&denied.IsEmpty);
+            Check.True(stones.Contains(490706031u)&&!stones.Contains(10314145u));
+        }
+        Check.True(materials.Wisdom.Contains(490706031u)&&!materials.Wisdom.Contains(10314145u));
+        return Task.CompletedTask;
+    }
     private static Task Intervals()
     {
         foreach(var (draw,pool) in new (uint,byte)[]{(0,3),(599,3),(600,2),(100599,2),(100600,1),(101599,1),(101600,0),(999999,0)})
@@ -81,8 +106,7 @@ internal static partial class WisdomTests
         var maps=provider.ReadIndex("map",1048576);var mobs=provider.ReadIndex("monster",1048576);
         var definitions=LocalDungeonCatalog.BuildWisdom(provider.ReadText("worldmap/airship_public.wdm",1048576),
             provider.ReadText("dungeon/kcontents3/hell/hell.dgn",1048576),provider.ReadText("etc/hellparty.etc",1048576),
-            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,provider.ReadText("etc/freepassitem.etc",1048576),
-            provider.ReadText("etc/detectionstone.etc",1048576));
+            id=>provider.ReadDungeonMapText(maps.Entries[id],1048576),id=>mobs.Entries.ContainsKey(id),equipment.Hash,LocalDungeonCatalog.ReadGuidanceMaterials(provider));
         Check.Equal(32,definitions.Length);Check.Equal(4,definitions.Select(d=>d.Rooms.Single(r=>r.X==1).MapId).Distinct().Count());
         foreach(var definition in definitions)
         {

@@ -2,7 +2,11 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalWeeklyPanelCommand(ushort Opcode,ImmutableArray<string> Names,ImmutableArray<byte> Selection):SessionCommand;
+public sealed record LocalWeeklyPanelCommand(ushort Opcode,ImmutableArray<string> Names,ImmutableArray<byte> Selection):SessionCommand
+{
+    public bool RosterRead(LocalAccountSnapshot account)=>Opcode is 781 or 782
+        &&account is {Phase:LocalEntryPhase.CharacterList,Selected:null};
+}
 public sealed record LocalWeeklyColumn(byte Column,int Week,int Day);
 public sealed record LocalWeeklyCharacter(LocalCharacter Actor,bool Selected,ImmutableArray<LocalWeeklyColumn> Counts);
 public sealed record LocalWeeklyPanelResult(string Status,ImmutableArray<LocalWeeklyCharacter> Members=default,
@@ -80,7 +84,8 @@ public sealed class LocalWeeklyPanelExecutor(ILocalWeeklyPanelStore store,Lazy<I
         if(command is not LocalWeeklyPanelCommand request)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         CommandEffect Reject()=>new("WeeklyPanel",new LocalWeeklyPanelResult("Rejected"));
-        if(account?.Selected==null||!LocalEntryRules.Owns(account,context.SessionId))return Reject();
+        if(account==null||!LocalEntryRules.Owns(account,context.SessionId)
+            ||account.Selected==null&&!request.RosterRead(account))return Reject();
         try{return new("WeeklyPanel",await store.WeeklyPanelAsync(account,request,defaults.Value,token));}
         catch(LocalEntryLeaseException){return Reject();}
         catch(LocalEntryPersistenceException){return Reject();}

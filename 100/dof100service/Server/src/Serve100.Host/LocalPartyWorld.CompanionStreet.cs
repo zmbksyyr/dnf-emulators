@@ -26,7 +26,7 @@ public sealed partial class LocalPartyWorld
     private async ValueTask RefreshStreetAsync(Peer owner,CancellationToken token)
     {
         var account=owner.Session.Snapshot.Get<LocalAccountSnapshot>();
-        if(!LocalCompanionTeam.Available||owner.StreetPage==0||!CompanionUsable(owner)||!CompanionChannel(owner.ChannelId)
+        if(owner.StreetPage==0||!CompanionUsable(owner)||!CompanionChannel(owner.ChannelId)
             ||owner is {Town:38,Area:1}||owner.Town==LocalTownRules.GuildHall.Town
             ||account?.Selected is not {Gameplay.Initialized:true} c||c.Id!=owner.Actor)
         {
@@ -92,8 +92,9 @@ public sealed partial class LocalPartyWorld
             owner.Street=new(owner.Town,owner.Area,level,owner.StreetPage,spots,[..rows]);
             if(gate&&old==null&&rows.Count>0)
                 await CompanionNoticeAsync(owner,[CompanionRaidChannel(owner.ChannelId)
-                    ?"点“可邀”角色邀请随行。菜单没有邀请选项时，5 秒内再点同一人。":
-                    "副本门口可直接补人。点击带“可邀”的角色，选择邀请组队。"],token);
+                    ?"点“可邀”角色邀请随行。菜单没有邀请选项时，5 秒内再点同一人。"
+                    :LocalCompanionTeam.Available?"副本门口可直接补人。点击带“可邀”的角色，选择邀请组队。"
+                    :"点击带“可邀”的角色可邀请城镇随行，当前不进副本。"],token);
         }
     }
 
@@ -117,7 +118,7 @@ public sealed partial class LocalPartyWorld
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var peer)||!CompanionUsable(peer)||!LocalCompanionTeam.Available)return false;
+            if(!_peers.TryGetValue(session.Id,out var peer)||!CompanionUsable(peer))return false;
             var pending=peer.CompanionPrompt;
             peer.CompanionPrompt=null;
             if(_byActor.ContainsKey(request.Target))return false;
@@ -177,6 +178,8 @@ public sealed partial class LocalPartyWorld
                 ?peer.CompanionParty!=null?$"{StreetTitle(member.Id)}已加入队伍，可在队伍栏右键移出。"
                     :$"{StreetTitle(member.Id)}已随行，真人优先占用队伍位置。"
                 :$"已请离 {member.Name}。"):outcome?.Reason??"暂时无法调整智能队友。";
+            if(ok&&edit.Action==LocalCompanionAction.Invite&&!LocalCompanionTeam.Available)
+                line+="仅在城镇和营地随行，不进入副本。";
             await CompanionNoticeAsync(peer,[line],token);
             return true;
         }

@@ -46,6 +46,7 @@ public static class LocalFestivalAttendanceModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 46 or 1715}
                 ?new(route.Key,new RefreshHandler(route.Value,clock??TimeProvider.System)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1107),new StampHandler());
+        foreach(var route in LocalMayModule.Routes())yield return route;
     }
 
     private sealed class StampHandler:IFrameHandler
@@ -144,11 +145,12 @@ public static class LocalFestivalAttendanceModule
             long now=clock.GetUtcNow().ToUnixTimeSeconds();
             bool weekly=LocalFestivalCalendar.Active(2208,now),honey=LocalFestivalCalendar.Active(313,now);
             bool juice=LocalFestivalCalendar.Active(2347,now);
+            bool preview=LocalFestivalCalendar.Active(320,now),flower=LocalFestivalCalendar.Active(2370,now);
             // A newly opened fruit machine must wake even when honey time is capped until 06:00.
-            int active=(weekly?1:0)|(honey?2:0)|(juice?4:0);
+            int active=(weekly?1:0)|(honey?2:0)|(juice?4:0)|(preview?8:0)|(flower?16:0);
             if(!entry&&!clear&&actor.Id==last.Actor&&now<last.Next&&active==last.Active)return result;
             if(active!=last.Active){last.Next=0;last.Active=active;}
-            if(!weekly&&!honey&&!juice)return result;
+            if(!weekly&&!honey&&!juice&&!preview&&!flower)return result;
             var effect=await context.Session.SubmitAsync(new LocalFestivalAttendanceCommand(
                 juice?LocalFestivalAction.Fruit:LocalFestivalAction.Query),token);
             if(effect.Outcome is not LocalFestivalAttendanceOutcome {Status:"Unchanged" or "Changed",State:{} state} outcome
@@ -158,6 +160,8 @@ public static class LocalFestivalAttendanceModule
             byte[] body=Weekly(state,actor.Level>=17);
             if(weekly&&(entry||last.Last is null||!last.Last.AsSpan().SequenceEqual(body)))await Send(1084,body);
             last.Last=weekly?body:null;
+            if(flower&&(entry||clear||last.Next==0))await Send(1198,LocalMayModule.Flower(state));
+            if(preview&&(entry||last.Next==0))await Send(1340,[(byte)(state.Day==state.BladePreviewDay?1:0)]);
             if(!clear||now>=last.Next)
             {
                 if(honey)await Send(1294,Honey(state));

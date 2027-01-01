@@ -114,10 +114,28 @@ internal static partial class DuelTrainingPersistenceTests
             await LocalEntryTests.Send(socket,33,TcpTrigger(id,stage),++sequence);
             Check.Bytes(TcpQuestAck(id,remaining,false),(await LocalEntryTests.ReadExpected(socket,1,33,sequence)).Body);Sync();
         }
+        async Task<byte[]> RoomSkills()
+        {
+            var body=(await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body;
+            var actor=f.F.Account.Selected!;
+            var shown=f.Training is {} overlay&&overlay.Current(f.F.Account)
+                ?actor with {Gameplay=overlay.Profile}:LocalSkillBuilds.Display(actor,true);
+            Check.Bytes(LocalSkillsModule.SkillsBody(shown),body);
+            return body;
+        }
+        async Task RoomReady(byte[] before)
+        {
+            await LocalEntryTests.Send(socket,943,[],++sequence);
+            Check.Bytes(before,await RoomSkills());
+            await LocalEntryTests.Send(socket,943,[],++sequence);
+            // A second scene notification has no packet of its own.
+            Sync();Check.True(!f.Room!.SkillsPending);
+        }
         async Task Practice(ushort id,byte ordinal,bool leave)
         {
             Sync();var previous=f.Room;string before=f.F.Facts();
             await LocalEntryTests.Send(socket,50,[0,2,0,0,0,65,73,0,0,0,1,0],++sequence);
+            var skills=await RoomSkills();
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,50,sequence)).Body);
             var roomPacket=await LocalEntryTests.ReadExpected(socket,0,41,sequence);Sync();var practice=f.Room!;
             // Native037186D6 selects the combination UI only for mode6.
@@ -126,6 +144,7 @@ internal static partial class DuelTrainingPersistenceTests
             if(previous is {Closed:false})Check.Bytes(TcpRoomRemoval(previous.RoomId,previous.Mode),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);
             Check.Equal((byte)6,practice.Mode);Check.Equal(ordinal,practice.PracticeIndex);Check.Equal(id,practice.TrainingQuestId);
             Check.Equal((byte)1,practice.TrainingStage);Check.True(practice.TrainingQualified);Check.Equal(before,f.F.Facts());
+            await RoomReady(skills);
             if(leave)
             {
                 await LocalEntryTests.Send(socket,52,[0,254],++sequence);
@@ -135,6 +154,7 @@ internal static partial class DuelTrainingPersistenceTests
                 Check.Bytes(left,(await LocalEntryTests.ReadExpected(socket,0,43,sequence)).Body);
                 Check.Bytes(TcpRoomRemoval(practice.RoomId,6),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);Sync();
                 await LocalEntryTests.ReadArcadeLobby(socket,sequence,f.F.Account.Selected!.Id);
+                Check.Bytes(skills,await RoomSkills());
                 Check.True(f.Room!.Closed&&f.Room.TrainingQualified);Check.Equal(before,f.F.Facts());
             }
             await LocalEntryTests.Send(socket,33,TcpTrigger(id,1),++sequence);
@@ -145,11 +165,13 @@ internal static partial class DuelTrainingPersistenceTests
         {
             Sync();var previous=f.Room;
             await LocalEntryTests.Send(socket,50,[0,2,0,0,0,65,73,0,0,0,3,1],++sequence);
+            var skills=await RoomSkills();
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,50,sequence)).Body);
             var room=await LocalEntryTests.ReadExpected(socket,0,41,sequence);Sync();
             Check.Bytes(TcpRoom(f.Room!.RoomId,f.F.Account.Selected!.Id,10),room.Body);
             if(previous is {Closed:false})Check.Bytes(TcpRoomRemoval(previous.RoomId,previous.Mode),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);
             Check.True(!f.Room.TrainingQualified);
+            await RoomReady(skills);
             for(byte round=1;round<=2;round++)
             {
                 uint opponent=round==1?1201u:1202u;

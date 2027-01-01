@@ -3,7 +3,7 @@ function Get-RuntimeValue([string]$Root,[string]$Section,[string]$Key) {
     foreach($taskName in @('server.json','local.json')) {
         $taskFile=Join-Path $Root ('config/'+$taskName)
         if(Test-Path -LiteralPath $taskFile -PathType Leaf) {
-            $taskConfig=Get-Content -LiteralPath $taskFile -Raw | ConvertFrom-Json
+            $taskConfig=Get-Content -LiteralPath $taskFile -Raw -Encoding UTF8 | ConvertFrom-Json
             $taskGroup=$taskConfig.PSObject.Properties[$Section]
             if($taskGroup -and $taskGroup.Value.PSObject.Properties[$Key]){$taskValue=$taskGroup.Value.PSObject.Properties[$Key].Value}
         }

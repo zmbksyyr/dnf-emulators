@@ -157,8 +157,7 @@ public sealed class LocalLostLandChest(ImmutableArray<ImmutableArray<(uint Id,in
     }
 
     private static bool CanMail(LocalMailboxState mailbox,int attachments)
-        =>mailbox.Mails.Count(m=>!m.Deleted)<100
-            &&mailbox.Mails.Sum(m=>m.Deleted?0:Math.Max(1,m.Attachments.Count(a=>!a.Claimed)))+attachments<=255;
+        =>LocalMailboxRules.ActiveCount(mailbox)<100&&LocalMailboxRules.ActiveRows(mailbox)+attachments<=255;
 
     // The permanent mailbox delivery receipt is the completion marker. It
     // survives attachment claims and deletion, so no queue row is mutated.

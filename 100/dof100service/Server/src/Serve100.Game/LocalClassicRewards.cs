@@ -7,6 +7,7 @@ public sealed record LocalClassicPrize(bool Prey,bool Single,string Hash,
     ImmutableArray<LocalRaidRewards.Booster> Boxes,LocalItemTemplate Song)
 {
     public LocalRaidTrophyPool? TrophyPool {get;init;}
+    public ImmutableDictionary<uint,int> FieldSeconds {get;init;}=ImmutableDictionary<uint,int>.Empty;
     // 同队共用通关号，按收件人独立抽取。重放同一笔结算时仍是同一份奖励。
     public ImmutableArray<LocalAssetGrant> Draw(Guid run,uint dungeon,ushort recipient,DateTimeOffset now)
         =>LocalRaidRewards.Draw(Boxes,FormattableString.Invariant($"Classic/{recipient}"),run,dungeon,Hash,now);
@@ -63,6 +64,8 @@ public static class LocalClassicRewards
         if(current.LastRun==run.RunId&&assets.Receipts.ContainsKey(key))return (raid,actor,assets,0);
         var now=time.GetUtcNow();
         int elapsed=timer.Elapsed(time);
+        if(run.FiendWave is {} wave&&(elapsed>=wave.End||!current.Forces.Contains(wave)))
+            throw new InvalidDataException("Fiend War wave has left this encounter");
         if(!LocalRaid.CanClear(raid,assets,now)||assets.Receipts.ContainsKey(key)
             ||current.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(current.LastRun)))
             throw new InvalidDataException("Classic raid progress does not match the previous committed clear");

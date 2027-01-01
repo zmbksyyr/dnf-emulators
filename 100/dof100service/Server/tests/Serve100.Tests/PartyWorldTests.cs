@@ -22,7 +22,8 @@ internal static partial class PartyWorldTests
         yield return("Oculus world CH65 native roster cancels and clears once per account",()=>OculusWorld(65));
         yield return("Party world protocol vectors and N9 single/multi layout",ProtocolVectors);
         yield return("Party world town presence movement area change and disconnect",TownPresence);
-        yield return("Companion town private actors, movement, real players and departure",CompanionTown);
+        yield return("Companion town private actors, movement, real players and departure",()=>CompanionTown(true));
+        yield return("Companion town original PVF keeps street invitations and followers without custom outfits or room aliases",()=>CompanionTown(false));
         yield return("Party world slow peer never blocks other players or reorders N86",SlowPeer);
         yield return("Party world upgrade room C568 opens, streams reinforcement to spectators and closes",UpgradeRoom);
         yield return("N86 preserves known actors and temporarily projects strangers across channels",NativeEquipmentNotice);
@@ -849,7 +850,7 @@ internal static partial class PartyWorldTests
         var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance,catalog);
         foreach(var row in catalog.Entries.Where(row=>row.Type==22))Check.True(world.PartyChannel(row.Id));
-        Check.True(!world.PartyChannel(LocalChannelCatalog.FreeDuelId)&&!world.PartyChannel(LocalChannelCatalog.WeiyangId));
+        Check.True(!world.PartyChannel(LocalChannelCatalog.FreeDuelId)&&world.PartyChannel(LocalChannelCatalog.WeiyangId));
         var a=new Peer(1,"ALPHA",38,0);var b=new Peer(2,"BETA",38,0);var c=new Peer(3,"GAMMA",38,0);
         await Register(world,c,13,"acc3");await Enter(world,c);c.Clear();
         foreach(var peer in new[]{a,b})

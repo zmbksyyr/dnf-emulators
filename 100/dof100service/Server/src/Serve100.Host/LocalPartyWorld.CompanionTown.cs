@@ -80,7 +80,7 @@ public sealed partial class LocalPartyWorld
         var c=account?.Selected;
         var party=PartyOfCore(owner);
         if(c is null||c.Id!=owner.Actor||c.Gameplay.Companions is not {Enabled:true} settings||
-            !LocalCompanionTeam.Available||!CompanionUsable(owner)||party!=null&&party.Leader!=owner.Id)
+            !CompanionUsable(owner)||party!=null&&party.Leader!=owner.Id)
         {
             await ClearFollowersAsync(owner,token);
             return;
@@ -152,7 +152,8 @@ public sealed partial class LocalPartyWorld
     private static readonly byte[] CompanionDisplayStats=LocalEntryPackets.Stats(new(1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0));
     private static LocalEquipmentView[] CompanionTownEquipment(int id,int level)
     {
-        ReadOnlySpan<byte> slots=[0,1,2,6,3,7,4,5,8,10];
+        // 城镇按玩家外观投影。原版已有各职业的普通装备，只有专属时装来自队友资源包。
+        ReadOnlySpan<byte> slots=LocalCompanionTeam.Available?[0,1,2,6,3,7,4,5,8,10]:[];
         var gear=LocalCompanionRoster.Gear(id,level);
         var rows=new LocalEquipmentView[slots.Length+gear.Length];
         for(int i=0;i<slots.Length;i++)rows[i]=new(slots[i],CompanionLooks[id-1][i],1,0,new byte[119]);

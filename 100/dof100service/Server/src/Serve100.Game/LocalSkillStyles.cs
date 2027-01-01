@@ -14,7 +14,8 @@ public static class LocalSkillStyles
     public const string AlreadyPurchasedReason="Skill style is already purchased";
     public const string SourceHash="AD89AC933FCCD2B9A780019D9E185D532F4F7594EA32A7676538DF65F6616FA1";
     public static byte NativeIndex(LocalGameplayProfile profile)=>profile.SkillStyles?.Active??255;
-    public static LocalSkillBuild CapturePage(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp);
+    public static LocalSkillBuild CapturePage(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp)
+        {SkillSwitches=profile.SkillSwitches};
     public static void Validate(LocalGameplayProfile profile)
     {
         if(profile.SkillStyles is not {} state)return;
@@ -26,7 +27,8 @@ public static class LocalSkillStyles
     public static LocalGameplayProfile Other(LocalGameplayProfile profile)
     {
         Validate(profile);var other=profile.SkillStyles?.Other??throw new LocalSkillRuleException("Second skill style is locked",1);
-        return profile with {Skills=other.Skills,Progression=profile.Progression with {Sp=other.Sp,Tp=other.Tp},SkillStyles=null,DuelSkills=null};
+        return profile with {Skills=other.Skills,SkillSwitches=other.SkillSwitches,
+            Progression=profile.Progression with {Sp=other.Sp,Tp=other.Tp},SkillStyles=null,DuelSkills=null};
     }
     public static LocalSkillBuild Page(LocalGameplayProfile profile,byte page)
     {
@@ -84,7 +86,7 @@ public static class LocalSkillStyles
         // the existing saved balance and verified refundable ranks; never mint
         // lifetime points from level or replace the first page.
         var reset=LocalSkillResetRules.Reset(character.Job,character.Level,profile,0,catalog);
-        var baseline=profile with {Skills=catalog.Initial(character.Job),SkillStyles=null,DuelSkills=null,
+        var baseline=profile with {Skills=catalog.Initial(character.Job),SkillStyles=null,DuelSkills=null,SkillSwitches=null,
             Progression=profile.Progression with {Sp=reset.Sp,Tp=reset.Tp}};
         baseline=LocalSkillsRules.Advance(character.Job,character.Level,baseline,profile.Progression.GrowType,catalog);
         var result=profile with {SkillStyles=new(0,CapturePage(baseline))};

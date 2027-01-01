@@ -26,7 +26,10 @@ public static class LocalActivityFacts
     /// <summary>畅玩探索增益对应的史诗已落地，Amount 是本局入场选定的增益编号。</summary>
     public const byte ExplorationBuffUsed=201;
     public const byte MileageStones=202,MileageExp=203,MileageBags=204,MileageBoxes=205;
-    public const byte BladeMonster=206,BladeNormal=207,BladeGear=208;
+    public const byte BladeMonster=206,BladeNormal=207,BladeGear=208,BladeDisassembly=209;
+    public const byte DanjinGold=210,DanjinEpic=211;
+    public static ImmutableArray<LocalActivityFact> Disassembled(int count,int blade)
+        =>blade>0?[new(4,count),new(BladeDisassembly,blade)]:[new(4,count)];
     // 智慧的引导、裂缝注视者、终末的引导、暗黑神殿、痛苦地下室、黑鸦之境普通地下城。
     private static readonly ImmutableHashSet<uint> EpicDungeons=[100000151,100002511,100002512,100000178,100000179,100000180,100000181,
         100000522,100000523,100000524,100000525];
@@ -48,7 +51,7 @@ public static class LocalActivityFacts
         var facts=ImmutableArray.CreateBuilder<LocalActivityFact>();
         int fatigue=LocalBattlePassGameplayEvents.FatigueSpent(previous,character);
         if(fatigue>0)facts.Add(new(22,fatigue));
-        if(disassembly is not null)facts.Add(new(4,disassembly.Request.Slots.Length));
+        if(disassembly is not null)facts.AddRange(Disassembled(disassembly.Request.Slots.Length,disassembly.BladeCount));
         bool Recommended(uint dungeon)=>catalog?.Recommended(dungeon,previous.Level)==true;
         foreach(var key in additions)
         {
@@ -115,12 +118,20 @@ public static class LocalActivityFacts
             }
             else if(key.StartsWith("dungeon-pickup:",StringComparison.Ordinal))
             {
-                if(Read<LocalDungeonPickupReceiptInput>(receipt.Input) is not {Drop.Reward:{Template:{} item} reward} pickup)continue;
+                var pickup=Read<LocalDungeonPickupReceiptInput>(receipt.Input);
+                bool journey=LocalFestivalCalendar.Active(389);
+                if(journey&&pickup is {Drop.Reward.Gold:>0})facts.Add(new(DanjinGold));
+                if(pickup is not {Drop.Reward:{Template:{} item} reward})continue;
                 if(item.TemplateId==490020105)facts.Add(new(MileageStones,(int)Math.Min(300u,reward.ItemCount)));
                 if(item.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment))continue;
-                if(LocalBladeStory.IsBlade(previous)&&LocalBladeFestivalRules.Area(pickup.Dungeon))
+                if(LocalBladeStory.IsBlade(previous)&&LocalBladeFestivalRules.Area(pickup.Dungeon)&&LocalBladeEquipment.Contains(item.TemplateId))
                     facts.Add(new(BladeGear,1,pickup.Dungeon));
                 facts.Add(new(6));
+                if(journey)
+                {
+                    if(reward.Mythology!=null)facts.Add(new(DanjinEpic,10));
+                    else if(catalog?.Rarity(item.TemplateId)==4)facts.Add(new(DanjinEpic));
+                }
                 if(!EpicDungeons.Contains(pickup.Dungeon))continue;
                 if(reward.Mythology is not null)facts.Add(new(27,50));
                 else if(catalog?.Rarity(item.TemplateId)==4)facts.Add(new(27));

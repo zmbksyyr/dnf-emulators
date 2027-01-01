@@ -2,6 +2,12 @@
 
 协议见 [Guild 协议](../Protocols/Guild.md)。代码：`Serve100.Game/LocalGuild.cs`（模型与规则）、`Serve100.Game/LocalGuildHall.cs`（大厅设施、等级门槛、升级与契约成本）、`Serve100.Infrastructure/Storage/LocalGuildFileStore.cs`（持久化）、`Serve100.Host/LocalGuildModule.cs`（适配与通知）、`Serve100.Host/LocalPartyWorld.Guild.cs`（在线查询、定向发包、上下线回调）。
 
+## 成员捐款
+
+在普通城镇的普通聊天或公会聊天输入 `公会捐款 10000`，用个人金币等额增加本公会资金。指令由服务端处理，结果仅提示本人。普通会员可以捐款，交易中、金币不足、金额非正整数或会使资金超过守护石对应上限时拒绝整笔请求。资金上限按守护石 1 至 5 级依次为 100 万、120 万、150 万、200 万、300 万。
+
+背包扣款与 `s9a1_guild_donations` 中的本公会累计捐款共用玩家库事务。公会文件一起保存 `PublicFunds` 和 `DonationsApplied`。两次写入之间退出后，按公会编号及创建时间匹配，先补差额再签到或消费。公会已花费的金币不影响累计额。出现已扣款待恢复提示时请勿再次捐款。
+
 ## Owner 与持久化
 
 - 公会状态唯一 owner 是 `LocalGuildService`（单锁串行）。每次变更成功后立即整份写入 `runtime/data/guilds.json`（写临时文件后原子替换，旧版本留 `.bak`），重启/重登后保留。文件损坏时启动报错，不会静默清空。

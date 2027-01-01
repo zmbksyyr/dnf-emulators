@@ -88,8 +88,11 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
             IgnoreDamaged(()=>WriteFissure(sql,uid,LocalFissureWatcherRules.Apply(ReadFissure(sql,uid),facts)));
         if(LocalFestivalCalendar.Active(2615)&&facts.Any(LocalWeeklyMissionRules.Counts))
             IgnoreDamaged(()=>WriteWeekly(sql,uid,LocalWeeklyMissionRules.Apply(ReadWeekly(sql,uid),facts)));
-        if(current.Selected is {} actor&&LocalBladeStory.IsBlade(actor)&&LocalFestivalCalendar.Active(368)
-            &&facts.Any(f=>LocalBladeFestivalRules.Area(f.Dungeon)))
+        // 分解时替换了普通材料，须在发徽记的同一事务确认报名，不能仅忽略进度。
+        if(facts.Any(f=>f.Type==LocalActivityFacts.BladeDisassembly))
+            ApplyBladeFestival(sql,uid,current.Selected!,facts,requireMember:true);
+        else if(current.Selected is {} actor&&LocalBladeStory.IsBlade(actor)&&LocalFestivalCalendar.Active(368)
+            &&facts.Any(LocalBladeFestivalRules.Counts))
             IgnoreDamaged(()=>ApplyBladeFestival(sql,uid,actor,facts));
         int recommended=facts.Count(f=>f.Type==5);
         if(recommended>0&&current.Selected!=null&&LocalFestivalCalendar.Active(374))
@@ -97,11 +100,17 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         if(recommended>0&&current.Selected!=null&&LocalFestivalCalendar.Active(2532))
             IgnoreDamaged(()=>ApplyMockBattleClear(sql,uid,current,recommended));
         if(recommended>0)IgnoreDamaged(()=>ApplyAirshipClear(sql,uid,recommended));
-        if(recommended>0&&current.Selected?.Level>=17&&LocalFestivalCalendar.Active(2208))IgnoreDamaged(()=>
+        if(LocalFestivalCalendar.Active(4182)||LocalFestivalCalendar.Active(4181))
+            IgnoreDamaged(()=>ApplyElfFestival(sql,uid,facts));
+        if(LocalFestivalCalendar.Active(389)&&facts.Any(f=>f.Type is 4 or 5 or 6 or 8 or 20 or 22
+            or LocalActivityFacts.DungeonClear or LocalActivityFacts.DanjinGold or LocalActivityFacts.DanjinEpic))
+            IgnoreDamaged(()=>UpdateDanjin(sql,uid,current,facts));
+        if(recommended>0&&current.Selected?.Level>=17&&(LocalFestivalCalendar.Active(2208)
+            ||LocalFestivalCalendar.Active(2370)||LocalFestivalCalendar.Active(2637)))IgnoreDamaged(()=>
         {
             var (doc,state)=FestivalAttendance(sql,uid,current);
-            var next=state.Clear(recommended);
-            if(next.Proper!=state.Proper)WriteFestivalAttendance(sql,uid,doc,next);
+            var next=LocalFestivalAttendanceRules.Recommended(state,recommended,OnlineClock.GetUtcNow());
+            if(next!=state)WriteFestivalAttendance(sql,uid,doc,next);
         });
         // Type 5 来自推荐图首次通关的收据。同时结清在线整秒，跨周只带入本周时长。
         if(recommended>0&&LocalFestivalCalendar.Active(387))IgnoreDamaged(()=>
@@ -135,6 +144,7 @@ public sealed partial class SqliteStateStore:ILocalWiseDnfLifeStore,ILocalFissur
         long uid=AdventureUid(sql,account.Account);
         IgnoreDamaged(()=>ChangePcRoomSession(sql,uid,account,start));
         IgnoreDamaged(()=>ChangeFestivalAttendanceSession(sql,uid,account,start));
+        if(LocalFestivalCalendar.Active(389))IgnoreDamaged(()=>UpdateDanjin(sql,uid,account,[],start));
         if(_activityCatalog!=null)IgnoreDamaged(()=>UpdateMileageObjectives(sql,uid,account,[],start));
         IgnoreDamaged(()=>
         {

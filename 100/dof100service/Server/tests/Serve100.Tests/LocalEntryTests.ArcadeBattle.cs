@@ -155,7 +155,7 @@ internal static partial class LocalEntryTests
         ushort id=await SeedArcadeCharacter(f,"ARCADEREJECT");
         using(var ordinary=await Open(f))
         {
-            await EnterTown(ordinary,2,id);
+            await EnterTown(ordinary,2,id,equipmentSlotMask:0x13);
             var ordinaryOwner=f.GameSessions.Last();var ordinaryAccount=ordinaryOwner.Snapshot.Get<LocalAccountSnapshot>();
             string ordinaryRows=DatabaseRows(f.Database);int ordinaryWrites=observed!.PreparedWrites;
             await Send(ordinary,50,ArcadeCreateVector(0),30);

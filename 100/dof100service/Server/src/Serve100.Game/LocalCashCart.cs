@@ -30,6 +30,9 @@ public static class LocalCashCartRules
         {var t=Template(id);return new(t,count,new(t.Kind==LocalItemKind.Stackable?0u:Seed(),t.MaximumDurability));}
         var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
         var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+        if(cashOffers.Any(x=>x is {Commodity:102401,TemplateId:2683401})&&
+            (cashLines.Length!=1||cashLines[0].CouponTemplate!=0||cashLines[0].CouponSlot!=0))
+            throw LocalGiftBoxRules.Refusal("优惠豪华婚礼订制函每角色限购一张，请单独购买。");
         LocalAvatarPresetRules.RequirePurchase(character,before,
             cashOffers.Where(x=>x.TemplateId==LocalAvatarPresetRules.TicketId).Sum(x=>(long)x.Count));
         // Native basket validation admits at most one character-slot service per checkout.

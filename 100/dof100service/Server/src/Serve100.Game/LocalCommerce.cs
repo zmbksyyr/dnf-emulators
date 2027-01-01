@@ -12,6 +12,10 @@ public sealed record LocalMail(long MailId,string DeliveryKey,string Fingerprint
     ImmutableArray<LocalMailAttachment> Attachments,bool Read=false,bool Saved=false,bool Deleted=false,bool GoldClaimed=false)
 {
     public bool FullyClaimed=>(Gold==0 || GoldClaimed) && Attachments.All(a=>a.Claimed);
+    // 到期的是邮件领取权。附件领出后只受道具自己的有效期约束。
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpiresAt {get;init;}
+    public bool Visible(long now)=>!Deleted&&(ExpiresAt is not {} until||now<until);
 }
 public sealed record LocalMailDeliveryReceipt(string Fingerprint,long MailId);
 public sealed record LocalMailboxState(ImmutableArray<LocalMail> Mails,ImmutableDictionary<string,LocalMailDeliveryReceipt> DeliveryReceipts)
@@ -95,7 +99,7 @@ public static partial class LocalMailboxRules
         }
         if(before.Mails.Any(m=>m.MailId==mailId||m.DeliveryKey==key)||before.DeliveryReceipts.Any(p=>p.Value.MailId==mailId))
             throw new InvalidDataException("System mail identity collision");
-        if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
+        if(ActiveCount(before)>=100)throw new InvalidDataException("Visible mailbox is full");
         var attachment=new LocalMailAttachment(StableId($"mail:{recipient}:{key}:attachment:0"),asset);
         var identities=before.Mails.SelectMany(m=>m.Attachments.Select(a=>a.ClaimId).Append(m.MailId)).Concat(new long[]{attachment.ClaimId,mailId}).ToArray();
         if(identities.Distinct().Count()!=identities.Length)throw new InvalidDataException("Mail or claim identity collision");
@@ -108,7 +112,7 @@ public static partial class LocalMailboxRules
     private static LocalMailDeliveryReceipt DeliveryProof(ushort recipient,string key,LocalSystemMailDraft frozenDraft)
         =>new(Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozenDraft))),StableId($"mail:{recipient}:{key}"));
     private static (LocalMailboxState Next,long MailId,bool Created) DeliverCore(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created,
-        bool allowUpgrades,bool timedGift)
+        bool allowUpgrades,bool timedGift,int lifetimeDays=0)
     {
         if(string.IsNullOrWhiteSpace(key) || key.Length>200 || key!=key.Trim() || key.Any(char.IsControl)
             || draft.Attachments.IsDefault || draft.Attachments.Length>100)throw new InvalidDataException("System mail identity or attachment capacity is invalid");
@@ -119,7 +123,7 @@ public static partial class LocalMailboxRules
         {if(receipt.Fingerprint!=fingerprint || receipt.MailId!=mailId)throw new InvalidDataException("Delivery key already identifies a different payload");return(before,mailId,false);}
         if(before.Mails.Any(m=>m.MailId==mailId || m.DeliveryKey==key) || before.DeliveryReceipts.Any(p=>p.Value.MailId==mailId))
             throw new InvalidDataException("System mail identity collision");
-        if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
+        if(ActiveCount(before)>=100)throw new InvalidDataException("Visible mailbox is full");
         var attachments=frozenDraft.Attachments.Select((grant,index)=>
         {
             bool upgraded=grant.Attributes.Reinforcement!=0||grant.Attributes.Forge!=0||grant.Attributes.AmplificationType!=0;
@@ -151,12 +155,13 @@ public static partial class LocalMailboxRules
         }).ToImmutableArray();
         var identities=before.Mails.SelectMany(m=>m.Attachments.Select(a=>a.ClaimId).Append(m.MailId)).Concat(attachments.Select(a=>a.ClaimId).Append(mailId)).ToArray();
         if(identities.Distinct().Count()!=identities.Length)throw new InvalidDataException("Mail or claim identity collision");
-        var mail=new LocalMail(mailId,key,fingerprint,draft.Sender,draft.Title,draft.Body,draft.Gold,created,attachments);
+        var mail=new LocalMail(mailId,key,fingerprint,draft.Sender,draft.Title,draft.Body,draft.Gold,created,attachments)
+            {ExpiresAt=lifetimeDays>0?checked(created+86400L*lifetimeDays):null};
         var next=before with {Mails=before.Mails.Add(mail),DeliveryReceipts=before.DeliveryReceipts.Add(key,new(fingerprint,mailId))};Validate(next);return(next,mailId,true);
     }
-    public static LocalMailClaimPlan Claim(LocalMailboxState before,ImmutableArray<long> ids)
+    public static LocalMailClaimPlan Claim(LocalMailboxState before,ImmutableArray<long> ids,DateTimeOffset? now=null)
     {
-        Batch(ids);var allowed=Project(before).ClaimToMail;
+        Batch(ids);var allowed=Project(before,now).ClaimToMail;
         if(ids.Any(id=>!allowed.ContainsKey(id)))throw new InvalidDataException("Mail claim is outside the published mailbox page");
         var mails=before.Mails.ToArray();var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var claims=ImmutableArray.CreateBuilder<(long,long)>();long gold=0;
         foreach(long id in ids)
@@ -182,7 +187,7 @@ public static partial class LocalMailboxRules
         =>ChangeVisible(before,ids,state);
     public static void Validate(LocalMailboxState mailbox)
     {
-        if(mailbox.Mails.IsDefault || mailbox.Mails.Count(m=>!m.Deleted)>100 || mailbox.Mails.Sum(m=>!m.Deleted?Math.Max(1,m.Attachments.Count(a=>!a.Claimed)):0)>255)
+        if(mailbox.Mails.IsDefault || ActiveCount(mailbox)>100 || ActiveRows(mailbox)>255)
             throw new InvalidDataException("Mail visible/summary capacity exceeded");
         if(mailbox.DeliveryReceipts is null)throw new InvalidDataException("Mail delivery history is absent");
         // Mail and claim IDs share one namespace. Keep each attachment in the

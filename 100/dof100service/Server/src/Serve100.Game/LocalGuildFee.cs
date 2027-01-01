@@ -32,6 +32,7 @@ public sealed class LocalGuildFeeExecutor(ILocalAssetsStore store,ICommandExecut
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGuildDonationCommand donation)return await donation.PrepareAsync(store,context,token);
         if(command is not LocalGuildFeeCommand fee)return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()!;
         var before=context.Snapshot.Get<LocalAssetsSnapshot>()!;

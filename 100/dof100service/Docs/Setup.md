@@ -1,12 +1,12 @@
 # 服务端构建、配置与运行
 
-Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提供Script.pvf。运行前需要自行提供与客户端一致的PVF作为本地只读输入，支持自行编辑；补齐后服务端可以在没有DNF.exe或游戏启动器的机器上独立运行。客户端启动另见[ClientStartup](ClientStartup.md)。
+Git 仓库自带频道脚本、sk.dat、解码配置、智能队友地图映射及指纹，不提供 Script.pvf。运行前需要自行提供与客户端一致的PVF作为本地只读输入，支持自行编辑；补齐后服务端可以在没有DNF.exe或游戏启动器的机器上独立运行。客户端启动另见[ClientStartup](ClientStartup.md)。
 
 ## 首次准备与启动
 
 1. 安装 .NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。Git 可选：不装 Git 也能直接编译和启动（构建身份改用源码文件内容摘要）；有 Git 仓库时记录提交/树身份。
 2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动准备非空文件的本地副本，不限制固定大小或SHA256。仅启动服务端时也可自行将Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认文件存在且非空。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
-3. 日常使用双击[一键启动.bat](../一键启动.bat)打开新版登录器，选择客户端后点击“启动游戏”；首次使用需要 WebView2 Runtime。使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
+3. 完整成品用 [BUILD.bat](../BUILD.bat) 编译，需要 Visual Studio 或 Build Tools 的「使用 C++ 的桌面开发」组件。运行 `dist\DNF控制台.exe`，选择客户端并点击「进入游戏」。使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP在机器装有Git时会建立本地源码导入快照并检查Git对象完整性，没有Git时直接按源码文件内容摘要构建；随后自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF不纳入构建身份。
 5. 等实际日志出现ResourceReady和FoundationReady，服务端监听目录7001、普通游戏10019、自由决斗10501和排位10252；后两者可按[入口合同](Modules/Entry-01.md#决斗场选择入口)配置。停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
 
@@ -24,9 +24,11 @@ Data/
     Script.pvf
     sk.dat
     Client100Profile.json
+    CompanionMaps.json
+    CompanionMaps.json.sha256
 ```
 
-上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets-02.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中 Script.pvf 由用户在本地补齐，其余五项资源及清单随 Git 提供。城镇假人可沿用原版 PVF。启用自定义队友副本出战时，客户端和服务端须使用与 `CompanionMaps.json.sha256` 匹配的 [PVF](BundledResources.md)。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets-02.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 

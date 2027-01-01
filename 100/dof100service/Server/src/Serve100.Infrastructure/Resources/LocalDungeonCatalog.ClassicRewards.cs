@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Serve100.Game;
 using PvfText=Serve100.Infrastructure.Resources.LocalGameplayResourceText;
 
@@ -30,8 +31,13 @@ public sealed partial class LocalDungeonCatalog
             var pool=ReadRaidBoosters(table,rows,classic:true);
             var path=resources.ReadCommerceIndex("stackable").Entries[LocalNormalFiend.Song];
             var song=LocalPvfGiftItemTemplates.Parse(LocalNormalFiend.Song,false,resources.ReadText(path,Budget),resources.Probe(path).Sha256);
+            var limits=ImmutableDictionary<uint,int>.Empty;
+            if(!prey&&!single)
+                limits=PvfText.Blocks(raid,"AREA INFO")
+                    .Select(row=>(Id:PvfText.Scalar(row,"DUNGEON INDEX",0),Seconds:PvfText.Scalar(row,"DUNGEON LIMIT TIME",0)))
+                    .Where(row=>row.Id>0&&row.Seconds>0).ToImmutableDictionary(row=>(uint)row.Id,row=>row.Seconds);
             return _classicRewards[(prey,single)]=new(prey,single,pool.Hash,pool.Boxes,song)
-                {TrophyPool=single?null:Trophies.Pools[new LocalClassicRaidRun(prey,false).Ticket]};
+                {FieldSeconds=limits,TrophyPool=single?null:Trophies.Pools[new LocalClassicRaidRun(prey,false).Ticket]};
         }
     }
 }

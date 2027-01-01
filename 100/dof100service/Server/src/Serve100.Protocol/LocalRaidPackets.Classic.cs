@@ -3,7 +3,8 @@ namespace Serve100.Protocol;
 public sealed record LocalClassicProgress(bool Prey,bool Single,byte Phase,bool Finished,int Limit,
     uint[] Cleared,int Health,(int From,int To,int Arrival,int Duration) Flight,int PhaseStarted,
     int ShieldUntil,Func<int,uint> Map,int Area,int Branch=0,
-    (int Area,int End,int Serial,int Kind)[]? Enemies=null,int[]? Restores=null);
+    (int Area,int End,int Serial,int Kind)[]? Enemies=null,int[]? Restores=null,
+    (int Area,int End,int Seconds)[]? Battles=null,(int Area,int End,int Serial,int Kind)[]? PreviousEnemies=null);
 
 public static partial class LocalRaidPackets
 {
@@ -141,6 +142,15 @@ public static partial class LocalRaidPackets
             timers.U8((byte)area).U8((byte)kind).U32(end==0?0:clock.StartedAt+(uint)end).I32(duration);
             t++;
         }
+        // 0 为敌军移动，12 为交战时限。旧格撤销按上次实发的位置判断，撤退可能发生在任意一秒。
+        if(refresh&&p.PreviousEnemies!=null)
+            foreach(var old in p.PreviousEnemies)
+            {
+                if(p.Enemies!.Any(w=>w.Area==old.Area&&w.Serial==old.Serial))continue;
+                units.U8((byte)old.Area).I32(old.Serial).U8((byte)(radar?old.Kind:0)).U32(2).U32(2);
+                Timer(old.Area,old.End==0?12:0,0,0);
+                n++;
+            }
         foreach(var (area,end,serial,kind) in p.Enemies!)
         {
             int duration=area is 7 or 11 or 16?130:100;
@@ -153,16 +163,18 @@ public static partial class LocalRaidPackets
                 w++;
             }
             if(!refresh&&now!=end-duration)continue;
-            if(prior!=0&&now==end-duration&&now>0)
+            if(p.PreviousEnemies==null&&prior!=0&&now==end-duration&&now>0)
             {
                 units.U8((byte)prior).I32(serial).U8((byte)(radar?kind:0)).U32(2).U32(2);
                 Timer(prior,0,0,0);
                 n++;
             }
             units.U8((byte)area).I32(serial).U8((byte)(radar?kind:0)).U32(1).U32(2);
-            Timer(area,0,end,duration);
+            Timer(area,0,end,end==0?0:duration);
             n++;
         }
+        if(refresh&&p.Battles!=null)
+            foreach(var battle in p.Battles)Timer(battle.Area,12,battle.End,battle.Seconds);
         if(p.Restores is {} restores)
             for(int i=0;i<restores.Length;i++)
                 if(refresh||restores[i]-720==now)
@@ -228,6 +240,13 @@ public static partial class LocalRaidPackets
         {
             rows.Add((105,1));
             rows.Add((129,p.Branch));
+        }
+        if(!p.Single&&p.Enemies!=null)
+        {
+            if(p.PreviousEnemies!=null)
+                foreach(var old in p.PreviousEnemies.Where(old=>!p.Enemies.Any(w=>w.Area==old.Area)))
+                    rows.Add((old.Area+48,0));
+            foreach(var wave in p.Enemies)rows.Add((wave.Area+48,wave.End==0?3:1));
         }
         notices.Add((1514,new PacketWriter().U8(count).Raw(monsters.Bytes()).Bytes()));
         notices.Add((1515,new PacketWriter().U8((byte)(units.Length-count)).Raw(enemies.Bytes()).Bytes()));

@@ -129,7 +129,8 @@ internal static partial class LocalGameplayRulesTests
         var previous=Profile(40) with {
             Skills=[new(15,3,2)],ClassReplacementCount=7,
             Progression=Profile(40).Progression with {Experience=9834,GrowType=0x22},
-            DuelSkills=new([new(15,2,3)],8,1),SkillStyles=new(1,new([new(15,1,4)],20,2))
+            DuelSkills=new([new(15,2,3)],8,1),SkillSwitches=ImmutableDictionary<ushort,bool>.Empty.Add(10,true),
+            SkillStyles=new(1,new([new(15,1,4)],20,2){SkillSwitches=ImmutableDictionary<ushort,bool>.Empty.Add(10,false)})
         };
         ImmutableArray<LocalAdvancementBranch> branches=[new(1,"A",[0,1,2,3]),new(2,"B",[0,2])];
         LocalGameplayProfile Change(byte level,long branch,long stage,int bonusSp=107)=>
@@ -145,6 +146,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(previous.Progression with {GrowType=0x31,Sp=10205,Tp=13},changed.Progression);
         Check.Equal((byte)7,changed.ClassReplacementCount);
         Check.Equal((byte)1,changed.SkillStyles!.Active);
+        Check.True(changed.SkillSwitches![10]&&!changed.SkillStyles.Other.SkillSwitches![10]&&changed.DuelSkills!.SkillSwitches is null);
         foreach(var page in new[]{LocalSkillStyles.CapturePage(changed),changed.SkillStyles.Other,changed.DuelSkills!})
         {
             Check.True(page.Skills.Select(s=>(int)s.Id).SequenceEqual([10,11,12,13,14]));

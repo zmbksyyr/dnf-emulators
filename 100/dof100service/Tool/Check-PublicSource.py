@@ -19,13 +19,15 @@ approved_resources = {
     "Server/Data/channel_info.etc",
     "Server/Data/Pvf/sk.dat",
     "Server/Data/Pvf/Client100Profile.json",
+    "Server/Data/Pvf/CompanionMaps.json",
+    "Server/Data/Pvf/CompanionMaps.json.sha256",
 }
 external_resources = {"Server/Data/Pvf/Script.pvf"}
 manifest = json.loads((root / "Server/Data/resource-manifest.json").read_text(encoding="utf-8"))
 resource_rows = {"Server/Data/" + row["Path"]: row for row in manifest["Files"]}
 if (manifest.get("Schema") != 1
         or manifest.get("Distribution") != "SourceRepositoryWithExternalPvf"
-        or len(manifest["Files"]) != 4
+        or len(manifest["Files"]) != len(approved_resources | external_resources)
         or set(resource_rows) != approved_resources | external_resources
         or any(row.get("IncludedInGit") is not (relative in approved_resources)
                for relative, row in resource_rows.items())
@@ -41,10 +43,11 @@ for relative, row in resource_rows.items():
     if relative not in paths or not path.is_file():
         findings.append({"Path": relative, "Rule": "Required bundled resource missing or not included by Git"})
         continue
-    with path.open("rb") as stream:
-        actual_hash = hashlib.file_digest(stream, "sha256").hexdigest().upper()
+    actual_hash = hashlib.sha256(path.read_bytes()).hexdigest().upper()
     if path.stat().st_size != row["Bytes"] or actual_hash != row["SHA256"]:
         findings.append({"Path": relative, "Rule": "Bundled resource size/SHA256 mismatch"})
+    if relative == "Server/Data/Pvf/CompanionMaps.json.sha256" and path.read_bytes() != resource_rows["Server/Data/Pvf/Script.pvf"]["SHA256"].encode("ascii"):
+        findings.append({"Path": relative, "Rule": "Companion PVF fingerprint differs from distribution reference"})
 blocked_suffixes = {".exe", ".dll", ".pvf", ".npk", ".pcap", ".pcapng", ".dmp", ".dump", ".etl", ".db", ".sqlite", ".sqlite3", ".bundle", ".zip", ".7z", ".pem", ".key"}
 blocked_segments = {".git", "artifacts", "runtime", "Work", "LegacyEntries", "private-inputs", "private-client", "private-launcher", "private-evidence", "Handoff"}
 blocked_names = {"Client100Profile.json", "local.json", "PRIVATE_HANDOFF.md"}
@@ -59,7 +62,7 @@ for relative in paths:
         findings.append({"Path": relative, "Rule": "Tracked file is missing"})
         continue
     if relative in approved_resources:
-        continue  # Only the maintainer-designated three files; never print profile contents.
+        continue  # Only the designated resources; never print profile contents.
     if relative.startswith("Server/Data/") and relative not in {
         "Server/Data/README.md", "Server/Data/resource-manifest.json"
     }:

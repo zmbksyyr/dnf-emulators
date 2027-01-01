@@ -49,11 +49,23 @@ internal static partial class PartyWorldTests
         }
     }
 
+    private sealed class DuelStore:ILocalDuelRecordStore
+    {
+        public readonly List<IReadOnlyList<LocalDuelResult>> Rounds=[];
+        public Task RecordDuelAsync(IReadOnlyList<LocalDuelResult> results,CancellationToken token)
+        {
+            Rounds.Add(results);
+            return Task.CompletedTask;
+        }
+        public Task<LocalDuelRecord?> ReadDuelRecordAsync(ushort actor,CancellationToken token)=>throw new NotSupportedException();
+    }
+
     private static async Task FreeDuelRound()
     {
         int port=46000+100*Random.Shared.Next(20);
+        var store=new DuelStore();
         await using var world=new LocalPartyWorld(Options(udp:true,relayBase:port,probe1:port+90,probe2:port+91),
-            Server(),NullLogger.Instance);
+            Server(),NullLogger.Instance){DuelRecords=store};
         var directory=world.RelayDirectory!;
         const uint firstKey=0x11112222,secondKey=0x33334444;
         var host=new Peer(101,"Host",10,0,474,234,new DuelSelection("Host"));
@@ -136,6 +148,7 @@ internal static partial class PartyWorldTests
         await Send(host,55,death);
         Check.True(!Has(host,46)&&!Has(guest,46)&&!Has(host,49)&&!Has(guest,49));
         await Send(guest,55,death);
+        await Send(guest,55,death);
         foreach(var p in new[]{host,guest})
         {
             Check.Bytes([1,0],Notice(p,46));
@@ -183,6 +196,54 @@ internal static partial class PartyWorldTests
         Clear();
         await Send(host,54,[1]);
         Check.Equal((byte)1,Notice(guest,42)[6]);
+        Clear();
+        // 混战按座位判胜。C56 提前结束且无胜者时不记胜负。
+        await Send(guest,53,[1]);await Send(host,53,[1]);
+        await Send(host,55,new PacketWriter().U16(host.Actor).Bytes());
+        await Send(host,58,new byte[70]);await Send(guest,58,new byte[78]);
+        await Send(host,57,[]);await Send(guest,57,[]);Clear();
+        await Send(guest,53,[1]);await Send(host,53,[1]);
+        await Send(host,56,new byte[32]);
+        await world.FlushDuelRecordsAsync(default);
+        Check.Equal(4,store.Rounds.Count);
+        for(int i=0;i<4;i++)
+        {
+            var round=store.Rounds[i];
+            Check.Equal(2,round.Count);
+            Check.Equal(i==3?guest.Actor:host.Actor,round.Single(r=>r.Won).Account.Selected!.Id);
+            Check.Equal(i==3?host.Actor:guest.Actor,round.Single(r=>!r.Won).Account.Selected!.Id);
+        }
+        await Send(host,58,new byte[70]);await Send(guest,58,new byte[78]);
+        await Send(host,57,[]);await Send(guest,57,[]);Clear();
+        var ally=new Peer(303,"Ally",10,0,474,234,new DuelSelection("Ally"));
+        var rival=new Peer(404,"Rival",10,0,474,234,new DuelSelection("Rival"));
+        await using var third=ally.Session;await using var fourth=rival.Session;
+        await Lobby(ally,0x33333333);await Send(ally,51,join);
+        await Send(ally,52,[2,4]);
+        await Send(guest,53,[1]);await Send(host,53,[1]);
+        await Send(guest,55,death);
+        await Send(host,58,new byte[70]);await Send(guest,58,new byte[78]);
+        await Send(host,57,[]);await Send(guest,57,[]);
+        await world.FlushDuelRecordsAsync(default);
+        Check.Equal(5,store.Rounds.Count);
+        Check.Equal(2,store.Rounds[4].Count);
+        Check.True(store.Rounds[4].All(r=>r.Account.Selected!.Id!=ally.Actor));
+
+        // 2v2 中即使队友先倒下，整队仍可获胜。
+        await Send(ally,52,[2,0]);await Lobby(rival,0x44444444);
+        await Send(rival,51,join);await Send(host,54,[2]);
+        var fighters=new[]{guest,ally,rival,host};
+        foreach(var p in fighters)await Send(p,53,[1]);
+        foreach(var p in new[]{ally,guest,rival})await Send(p,55,new PacketWriter().U16(p.Actor).Bytes());
+        foreach(var p in fighters)await Send(p,58,new byte[70]);
+        foreach(var p in fighters)await Send(p,57,[]);
+        await world.FlushDuelRecordsAsync(default);
+        Check.Equal(6,store.Rounds.Count);
+        Check.Equal(4,store.Rounds[5].Count);
+        foreach(var p in fighters)
+            Check.Equal(p==host||p==ally,store.Rounds[5].Single(r=>r.Account.Selected!.Id==p.Actor).Won);
+        await world.DisconnectAsync(fourth,default);
+        await world.DisconnectAsync(third,default);
         Clear();
         await world.DisconnectAsync(first,default);
         Check.Equal((byte)1,Notice(guest,42)[3]);

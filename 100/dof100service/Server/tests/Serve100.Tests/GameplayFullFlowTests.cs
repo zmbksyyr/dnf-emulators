@@ -739,8 +739,10 @@ internal static partial class GameplayFullFlowTests
     }
     private static async Task CompleteQuest(Fixture f,Socket socket,ushort seq,uint coin=2,bool inDungeon=false)
     {
+        bool replay=f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest);
         await LocalEntryTests.Send(socket,34,Complete(),seq);
-        Check.Bytes(Convert.FromHexString("01490C00FA000000000000"),(await LocalEntryTests.ReadExpected(socket,1,34,seq)).Body);
+        Check.Bytes(Convert.FromHexString(replay?"01490C00FA000000000000":"01490C00FA00000000000109003F1B9B0001000000000000000000000000"),
+            (await LocalEntryTests.ReadExpected(socket,1,34,seq)).Body);
         await QuestProjection(socket,seq,0,0,true);
         if(inDungeon)
         {

@@ -14,10 +14,21 @@ public static partial class LocalMailboxRules
     // 100 版邮件详情窗口只有十个附件控件，按拆堆后的格数计算。
     public const int AttachmentSlots=10;
 
-    public static LocalMailboxPage Project(LocalMailboxState mailbox)
+    public static int ActiveCount(LocalMailboxState mailbox)
+    {
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return mailbox.Mails.Count(mail=>mail.Visible(now));
+    }
+    public static int ActiveRows(LocalMailboxState mailbox)
+    {
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return mailbox.Mails.Sum(m=>m.Visible(now)?Math.Max(1,m.Attachments.Count(a=>!a.Claimed)):0);
+    }
+    public static LocalMailboxPage Project(LocalMailboxState mailbox,DateTimeOffset? at=null)
     {
         Validate(mailbox);
-        var active=mailbox.Mails.Where(mail=>!mail.Deleted).ToArray();
+        long now=(at??DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        var active=mailbox.Mails.Where(mail=>mail.Visible(now)).ToArray();
         // The native list carries every active letter in creation order, saved ones included.
         // The same projection bounds what may be claimed or have its state changed.
         var mails=active.OrderBy(mail=>mail.Created).ThenBy(mail=>mail.MailId).ToImmutableArray();
@@ -69,7 +80,7 @@ public static partial class LocalMailboxRules
         if(state is not (0 or 2 or 3))throw new InvalidDataException("Unsupported mail state");
         var page=Project(before);
         if(ids.Any(id=>!page.AllowedMessages.Contains(id)))throw new InvalidDataException("Mail state identity is outside the current page");
-        var next=before.Mails.ToArray();int saved=next.Count(mail=>!mail.Deleted && mail.Saved);bool changed=false;
+        var next=before.Mails.ToArray();int saved=page.Mails.Count(mail=>mail.Saved);bool changed=false;
         foreach(long id in ids)
         {
             int index=Array.FindIndex(next,mail=>mail.MailId==id);var mail=next[index];

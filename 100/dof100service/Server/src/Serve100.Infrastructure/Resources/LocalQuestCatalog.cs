@@ -54,7 +54,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         // The full directory depends only on this provider's immutable resources.
         // Explicit subsets still read just their own rows and title rewards.
         var prepared=selected is null
-            ?resources.Cached("quest-catalog","town-quest-guides-v23",()=>new CachedRows(PrepareRows(index,null))).Value
+            ?resources.Cached("quest-catalog","town-quest-guides-v24",()=>new CachedRows(PrepareRows(index,null))).Value
             :PrepareRows(index,selected);
         _quests=prepared.Quests;_experience=prepared.Experience;PastQuests=prepared.Past;TicketQuests=prepared.Tickets;
         SceneParents=PastQuests.Where(q=>!q.SceneFlags.IsEmpty).ToImmutableArray();
@@ -155,7 +155,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
     {
         // Archived activity introduction is reopened for already level100 characters.
         // The matching archive ends its EXP table at90; no level100 EXP is fabricated.
-        if(quest.FateIntroduction||quest.FateDungeon)return 0;
+        if(quest.FateIntroduction||quest.FateDungeon||quest.RoadMeeting!=0)return 0;
         if(quest.LevelExperiencePercent>0)
         {
             if(level>=LocalProgressionRules.MaximumLevel)return 0;
@@ -175,6 +175,15 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         int Scalar(string name,int fallback)=>LocalGameplayResourceText.Scalar(text,name,fallback);
         bool legacyUpper=IsLegacyUpperAwakening(id,text);
+        // dpl-road-2021-v1 的两份 [synchronization account quest] 只有真实会面，
+        // 没有 [show quest on event]。核实艾伦的起止 NPC 和前置，其他活动仍走原准入。
+        int roadMeeting=Scalar("event",0)==1&&Scalar("synchronization account quest",0)==1
+            &&Tag("grade")=="special"&&Tag("type")=="meet npc"&&Scalar("npc index",0)==400001348
+            &&Data("level") is [100,10000]&&Tag("reward type")=="item"&&Data("reward int data") is [0,100]
+            &&Data("int data") is [400001348 or 400001349]&&Scalar("complete npc index",0)==Data("int data")[0]
+            &&LocalGameplayResourceText.Section(text,"attribute").Contains("not give exp quest",StringComparison.Ordinal)
+            &&(id,Data("int data")[0],Data("pre required quest")) is (LocalRoad.Introduction,400001348,[])
+                or (LocalRoad.Invitation,400001349,[LocalRoad.Introduction])?Data("int data")[0]:0;
         bool fateIntroduction=id is 8884 or 8885 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
             && Tag("grade")=="special" && Tag("type")=="meet npc" && Scalar("npc index",0)==400001285
             && Scalar("complete npc index",0)==(id==8884?400001285:400001287)
@@ -199,7 +208,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             &&Scalar("npc index",0)==157&&Scalar("complete npc index",0)==157
             &&(Scalar("sub type",-1),Data("int data")) is (1,[15,0] or [10,1] or [10,2]) or (0,[15,3]);
         bool hiddenStory=id is 4740 or 12463 or 12829||solo;
-        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction && !fateDungeon
+        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction && !fateDungeon && roadMeeting==0
             || Scalar("creature kind",-1)>=0&&pet is null || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper&&!hiddenStory)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
         // Native grade24 is mission, distinct from repeat4 and daily mission26.
@@ -229,7 +238,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         bool autoDaily=grade=="daily mission"&&(id==6117&&Tag("type")=="hunt monster"||id==8926&&Tag("type")=="condition under clear"
             ||id==8746&&Tag("type")=="raid phase clear");
         if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "episode" or "mission" or "achievement" or "common unique" or "realization" or "system")
-            &&!fateIntroduction&&!fateDungeon&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily&&!hopeMission&&!wedding&&pet is null)
+            &&!fateIntroduction&&!fateDungeon&&roadMeeting==0&&!dailyCollection&&!autoClear&&!districtHunt&&!autoDaily&&!hopeMission&&!wedding&&pet is null)
             throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=fateDungeon?6:Scalar("sub type",-1);var data=Data("int data");
         bool production=id is 10024 or 10026;
@@ -495,7 +504,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                         or (8709,400001083,50) or (8710,400001081,50) or (8734,400001083,96)=>true,
                     _=>false
                 };
-                if((fateIntroduction||fateDungeon||WeiyangIntroduction(id,text)||isysIntroduction||goldDialogue||towerClear&&id==6400)
+                if((fateIntroduction||fateDungeon||roadMeeting!=0||WeiyangIntroduction(id,text)||isysIntroduction||goldDialogue||towerClear&&id==6400)
                     &&LocalGameplayResourceText.Integers(rewardText) is [0,100])goldAward=100;
                 else (rewards,rewardRows)=ItemRewards(rewardText);
             }
@@ -540,7 +549,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {Name=LocalGameplayResourceText.Blocks(text,"name").FirstOrDefault()?.Trim('`').Trim()??"",
-                LevelExperiencePercent=levelPercent,MinimumDirectClears=minimumDirectClears,PetQuest=pet,
+                LevelExperiencePercent=levelPercent,MinimumDirectClears=minimumDirectClears,PetQuest=pet,RoadMeeting=roadMeeting,
                 // 通信器指向米娅，交付对象是另一名远程 NPC。接取 NPC 可以与两者都不同。
                 VideoCallNpc=kind==LocalQuestKind.MeetNpc&&grade=="epic"&&subtype==-1&&data is [>0 and not 78]
                     &&LocalGameplayResourceText.Blocks(text,"go guide") is [var videoGuide]

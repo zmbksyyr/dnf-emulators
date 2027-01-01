@@ -17,6 +17,7 @@ public sealed partial class LocalGuildService
 {
     private readonly ILocalGuildStore _store;
     public ILocalGuildCargoStore? CargoStore {get;init;}
+    public ILocalGuildDonationStore? DonationStore {get;init;}
     public bool CargoTransfersEnabled {get;init;}
     // 自动入会需要用存档里的角色名单；网页 GM 和测试环境可分别提供数据库路径或名单。
     public string? DatabasePath {get;init;}
@@ -92,6 +93,7 @@ public sealed partial class LocalGuildService
         public PendingPermit? Permit;
         public uint? OpenCargo;
         public (uint Guild,ushort Sequence)? LastCargoUpgrade;
+        public Queue<ushort> RecentDonations {get;}=new();
     }
     private sealed class CreateDraft(string name,string? promotion=null)
     {
@@ -1267,6 +1269,7 @@ public sealed partial class LocalGuildService
         await _gate.WaitAsync(token);
         try
         {
+            if(online)await RecoverDonationsAsync(token);
             if(!online&&_selections.TryGetValue(peer.Session,out var state)&&state.Key.Actor==peer.Actor)
                 _selections.Remove(peer.Session);
             guild=_registry.Of(peer.Actor);

@@ -23,6 +23,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box source lock expiry level job full bag and consumed-slot capacity guards",GiftBoxGuards);
         yield return("Gift box PVF plain-item expiry is part of the complete119 core",GiftBoxCore);
         yield return("Gift box synthetic PVF keeps required and unknown rewards and rejects malformed source categories",GiftBoxResources);
+        yield return("Gift box repeated category coordinates select one group without combining rewards",GiftRepeatedCategories);
+        yield return("Gift random avatar third model keeps original duration without overriding timed rewards",GiftRandomAvatarModel);
         yield return("Gift-only nested pet eggs prepare hatching before ownership without admitting unsupported outputs",GiftOnlyHatchPreparation);
         yield return("Gift-only avatar rewards prepare dye targets before ownership without scanning unrelated equipment",GiftOnlyDyePreparation);
         yield return("Gift owner prepares a single post-startup row on demand then reuses it",GiftOnlyOnDemandPreparation);
@@ -123,7 +125,45 @@ internal static partial class CommerceIntegrationTests
         var unsupported=GiftDefinition(-1) with {Categories=[new([new(999,1,null,"unsupported detail")],[])]};
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[],unsupported,GiftNow));
         var ambiguous=selectable with {Categories=[required,required with {Rewards=required.Rewards.SetItem(0,required.Rewards[0] with {Count=8})}]};
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[new(GiftStackId,0),new(20,0)],ambiguous,GiftNow,2,3));
 
+        return Task.CompletedTask;
+    }
+
+    private static Task GiftRepeatedCategories()
+    {
+        const string source="[stackable type]\n`[booster selection]` 0\n[booster selection num]\n0\n";
+        static string Group(string rows)=>"[booster select category]\n1 0\n[etc]\n"+rows+"\n[/etc]\n[/booster select category]\n";
+        string one=Group("700002 3 20 1"),two=Group("700003 4 20 1");
+        var definition=LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),source+Group("")+one+one+two,
+            (id,count,reason)=>new(id,count,GiftTemplate(id),reason));
+        Check.Equal(2,definition.Categories.Length);
+        var (account,before)=GiftState();
+        var second=LocalGiftBoxRules.Plan(account,before,65,[new(GiftMaterialId,0)],definition,GiftNow,1,0);
+        Check.True(second.Rewards.Select(r=>r.TemplateId).SequenceEqual(new uint[]{GiftMaterialId,20}));
+        Check.Equal(4u,second.Rewards[0].Count);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(20,0)],definition,GiftNow,1,0));
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Plan(account,before,65,[new(GiftStackId,0),new(GiftMaterialId,0)],definition,GiftNow,1,0));
+        Check.Equal(GiftBoxId,before.Items.Single().Template.TemplateId);
+        return Task.CompletedTask;
+    }
+
+    private static Task GiftRandomAvatarModel()
+    {
+        var (account,before)=GiftState();
+        foreach(var (value,days) in new (int,uint)[]{(0,0),(3,0),(10,10),(15,15),(30,30)})
+        {
+            var text=$"[stackable type]\n`[booster]` 0\n[booster info]\n[avatar]\n1 60100 10000 1 {value} 0\n[/avatar]\n[/booster info]\n";
+            var definition=LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),text,
+                (_,_,_)=>throw new InvalidDataException("Unexpected ordinary reward"),
+                (id,count,model,period)=>new(id,count,null){SpecialProduct=LocalPvfGiftSpecialResources.Parse(id,BoxEquipment(id).Definition,Hash,model,period)});
+            var plan=LocalGiftBoxRules.Plan(account,before,65,[],definition,GiftNow);
+            var product=plan.Rewards.Single().SpecialProduct!;
+            Check.Equal(3u,product.Model);
+            Check.Equal(days*86400,product.Template.RelativeLifetimeSeconds);
+            Check.Equal(1,plan.Character.Gameplay.SpecialAssets.Items.Length);
+            Check.True(plan.Assets.Items.IsEmpty);
+        }
         return Task.CompletedTask;
     }
 

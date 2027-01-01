@@ -34,6 +34,11 @@ internal static partial class BuildMockBattle
             return File.Exists(file)?System.Runtime.InteropServices.NativeLibrary.Load(file):IntPtr.Zero;
         };
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if(args is [_,_,_,_,"--festival17" or "--festival17-items",var archive])
+        {
+            BuildFestival17(Path.Combine(work,"Festival17"),source,output,profile,archive,args[4]=="--festival17-items");
+            return;
+        }
         if(args is [_,_,_,_,"--blade-towns"])
         {
             AddBladeTowns(Path.Combine(work,"BladeTowns"),source,output,profile);

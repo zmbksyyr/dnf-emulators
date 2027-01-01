@@ -26,7 +26,8 @@ internal static partial class GameplayFullFlowTests
         using(var write=await f.Store.PrepareGameplayChangeAsync(seed,assets,character,assets,default))
         {write.Commit();seed=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,default);
-        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,6);
+        // Lv100 角色在觉醒前后均已开放辅助装备、魔法石和耳环。
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,6,equipmentSlotMask:0x13);
         await LocalEntryTests.Send(socket,31,[0x17,0x19],10);
         await LocalEntryTests.ReadExpected(socket,1,31,10);await Tasks(10);
         await LocalEntryTests.Send(socket,33,[33,0,0x17,0x19,0,0],11);
@@ -42,7 +43,7 @@ internal static partial class GameplayFullFlowTests
         Check.Equal(facts,CharacterFacts(f.Database));Check.Equal(revision,f.Character.Revision);
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);
-        await SelectTown(f,reconnect,id,20,new Dictionary<ushort,byte>{{6413,1},{6423,1}});
+        await SelectTown(f,reconnect,id,20,new Dictionary<ushort,byte>{{6413,1},{6423,1}},equipmentSlotMask:0x13);
         Check.Equal((byte)0x31,f.Character.Gameplay.Progression.GrowType);Check.Equal((ushort)112,f.Character.Gameplay.Progression.Sp);
         async Task Tasks(ushort sequence)
         {foreach(ushort opcode in new ushort[]{561,21,356})await LocalEntryTests.ReadExpected(socket,0,opcode,opcode==356?(ushort)0:sequence);}

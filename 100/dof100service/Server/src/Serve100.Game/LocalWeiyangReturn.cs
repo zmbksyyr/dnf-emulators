@@ -15,7 +15,7 @@ public static class LocalWeiyangReturn
     public static readonly ImmutableArray<uint> Fragments=[490017334,490017335,490017336,490017337];
     private const string EntryPrefix="weiyang-entry:";
     public static string Key(Guid run)=>$"weiyang-return:{run:N}";
-    public sealed record Admission(string Source,ushort Character,Guid RunId,uint Template,string Core);
+    public sealed record Admission(string Source,ushort Character,Guid RunId,uint Template,string Core,bool Follower=false);
 
     public static ImmutableArray<Admission> Open(LocalAssetsSnapshot assets,ushort character,Guid active)
     {
@@ -47,7 +47,7 @@ public static class LocalWeiyangReturn
             // 藏宝房自带的宝箱怪不占普通怪名额。
             else if(input is {Type:0,Code:<407001240}&&common>0)common--;
         }
-        if(info.Returned==0)return (false,null);
+        if(admission.Follower||info.Returned==0)return (false,null);
         // 被恶兽占掉的祭坛不会在退回的票上补成随从。
         if(beasts>0)follower=(byte)Math.Min(follower,Math.Max(0,info.Altars-beasts));
         ulong lines=0;

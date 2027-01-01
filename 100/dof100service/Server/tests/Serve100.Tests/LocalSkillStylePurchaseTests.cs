@@ -228,7 +228,7 @@ internal static class LocalSkillStylePurchaseTests
         await SqliteStateStore.CreatePlayersAsync(path,f.Path,null,default);
         async Task Login()
         {
-            f.Store=SqliteStateStore.OpenPlayers(path,Path.GetDirectoryName(path)!);
+            f.Store=SqliteStateStore.OpenPlayers(path,Program.Root);
             await f.Store.InitializeLocalEntryAsync(default);
             using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default))
             {login.Commit();f.Account=login.Proposed;}
@@ -260,14 +260,48 @@ internal static class LocalSkillStylePurchaseTests
         Check.Equal((byte)0,f.Account.Selected!.Gameplay.SkillStyles!.Active);
         Check.True(f.Account.Selected.Gameplay.Skills.SequenceEqual(baseline));
         var switching=new LocalSkillsExecutor(f.Store,skills,new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
+        ushort id=baseline.First().Id;
+        async Task Toggle(bool? value)
+        {
+            var switches=ImmutableDictionary<ushort,bool>.Empty;
+            if(value.HasValue)switches=switches.Add(id,value.Value);
+            var result=(LocalGameplayOutcome)f.Apply(await switching.ExecuteAsync(new LocalSkillSwitchSaveCommand(switches),f.Context,default)).Outcome!;
+            Check.Equal(LocalGameplayStatus.SkillSwitchesSaved,result.Result);
+        }
+        async Task CheckNativeSwitches(bool? active,bool? other)
+        {
+            await using var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+                {DataSource=path,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,Pooling=false}.ToString());
+            await db.OpenAsync();using var query=db.CreateCommand();
+            query.CommandText="SELECT local_extra_json FROM s9a1_skill_points_v1 JOIN native_skills USING(character_id) WHERE skills_json=state_json";
+            using var json=System.Text.Json.JsonDocument.Parse((string)(await query.ExecuteScalarAsync())!);
+            bool? Read(string key)=>json.RootElement.GetProperty(key) is {ValueKind:System.Text.Json.JsonValueKind.Object} map
+                ?map.GetProperty(id.ToString(System.Globalization.CultureInfo.InvariantCulture)).GetBoolean():null;
+            Check.True(Read("SkillSwitches")==active&&Read("OtherSkillSwitches")==other);
+        }
+        await Toggle(true);await CheckNativeSwitches(true,null);
         var switched=(LocalGameplayOutcome)f.Apply(await switching.ExecuteAsync(new LocalSkillStyleSwitchCommand(0),f.Context,default)).Outcome!;
         Check.Equal(LocalGameplayStatus.SkillStyleSwitched,switched.Result);
         Check.Equal((byte)1,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        await Toggle(false);await CheckNativeSwitches(false,true);
         var duplicate=await Buy(2);
         Check.Equal(LocalCommerceStatus.Rejected,duplicate.Result);Check.Equal((ushort)20,duplicate.Error);
         Check.Equal(LocalSkillStyles.AlreadyPurchasedReason,duplicate.Reason);Wallet(14200);
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
         await Login();Wallet(14200);Check.Equal((byte)1,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        Check.True(f.Account.Selected.Gameplay.SkillSwitches![id]==false&&f.Account.Selected.Gameplay.SkillStyles.Other.SkillSwitches![id]);
+        await Toggle(null);await CheckNativeSwitches(null,true);
+        await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        // 原生服切回第一页，技能快照改变后本服仍按页保留偏好。
+        await using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            {DataSource=path,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite,Pooling=false}.ToString()))
+        {
+            await db.OpenAsync();using var query=db.CreateCommand();
+            query.CommandText="UPDATE native_skills SET state_json=json_set(state_json,'$.Style',0)";
+            Check.Equal(1,await query.ExecuteNonQueryAsync());
+        }
+        await Login();Wallet(14200);Check.Equal((byte)0,f.Account.Selected!.Gameplay.SkillStyles!.Active);
+        Check.True(f.Account.Selected.Gameplay.SkillSwitches![id]&&f.Account.Selected.Gameplay.SkillStyles.Other.SkillSwitches is null);
         await f.Store.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
     }
     private static Task Actual()

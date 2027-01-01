@@ -59,7 +59,7 @@ public sealed partial class LocalDungeonCatalog
         Read("etc/raid/fiendwar_kr/fiendwar.etc",10306760,[291100339,291100364]);
         Read("etc/raid/siroco/siroco.etc",LocalSirocoRun.NormalTicket,[100000269,100000270,100000271]);
         Read("etc/raid/siroco/siroco.etc",LocalSirocoRun.HardTicket,[100000367,100000368,100000369],"HARD ENTRY COST","RAID PHASE OF HARDMODE");
-        Read("contents/2021/ozma_raid/etc/ozma.etc",LocalOzmaGuide.Ticket,[100000612]);
+        Read("contents/2021/ozma_raid/etc/ozma.etc",LocalOzmaGuide.Ticket,LocalOzmaRun.NormalThrones);
         return new(pools.ToImmutable(),offers.ToImmutable());
     }
 }

@@ -11,7 +11,21 @@ internal sealed class LocalNpcPurchaseExecutor(ILocalAssetsStore store,ILocalCom
         LocalNpcBuyCommand request,CommandContext context,CancellationToken token,LocalDungeonState? dungeon=null)
     {
         var now=clock?.Invoke()??DateTimeOffset.UtcNow;
-        if(request.Shop is 101262 or 400000158 or 400000187 or 400000188 or 400000189||request.Npc==20325)
+        if(request.Shop is >=100000381 and <=100000383)
+        {
+            var actor=account.Selected!;
+            bool matching=(request.Npc,request.Shop) switch
+            {
+                // 132 区域 SHP 使用原店主 775，场景 NPC 是 824。
+                (100000775 or 100000824,100000381)=>actor.Town==132&&actor.Area==0,
+                (100000819,100000382)=>actor.Town==133&&actor.Area==0,
+                (100000820,100000383)=>actor.Town is 38 or 138 or 133&&actor.Area==1,
+                _=>false
+            };
+            if(!matching||dungeon!=null||context.Snapshot.Get<LocalBladeRegistration>()?.Active(account)!=true)
+                throw LocalUseItemRules.Refuse("请使用已报名的刃影在福莎处兑换。");
+        }
+        if(request.Shop is 101262 or 400000158 or 400000187 or 400000188 or 400000189 or 400000238||request.Npc is 20325 or 400001417)
         {
             if(dungeon!=null)throw LocalUseItemRules.Refuse("活动商店只在赛丽亚旅馆开放。");
             string? state=request.Shop is 400000187 or 400000188&&store is ILocalSideEventsStore events

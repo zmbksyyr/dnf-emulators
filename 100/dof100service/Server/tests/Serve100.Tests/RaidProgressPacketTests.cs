@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -15,6 +16,123 @@ internal static class RaidProgressPacketTests
         yield return("Ozma guide progress restarts the tower timer and rejects unavailable routes",Auxiliary);
         yield return("Ozma guide C1898 and N2066 match CH78 reports and keep current sanity across board updates",Sanity);
         yield return("Ozma normal N570 restores Khazan locks, chaos stages and team sanity separately from N2066",NormalSymbols);
+        yield return("Ozma normal C654 shared throne damage, squad assignment and support unlock",SharedThrone);
+        yield return("Ozma normal throne patterns validate emblem squads, counters and deadlines",ThronePatterns);
+        yield return("Ozma normal throne withdrawal recovers HP and garden reopens on its own clock",ThroneRecovery);
+    }
+
+    private static Task SharedThrone()
+    {
+        var room=new LocalDungeonRoom(1,0,100002924,[new(109010898,100,3)]);
+        var run=LocalDungeonState.Empty with {RunId=Guid.NewGuid(),Gate=LocalOzmaGuide.Gate,Phase=LocalDungeonPhase.Ready,
+            Definition=new(100000610,100,0,1,0,room),Room=room,InitializedRooms=[(1,0)]};
+        var stage=new LocalOzmaRun{Normal=true,Cleared=[100000601]};
+        Check.True(stage.ReportThrone(run,2,234,3000)==null);
+        Check.True(stage.ReportThrone(run with {InitializedRooms=[]},1,234,3000)==null);
+        Check.True(stage.ReportThrone(run with {Definition=run.Definition! with {Id=100000608}},1,234,3000)==null);
+        var report=LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(3000).U8(0).Bytes());
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(10001).U8(0).Bytes()));
+        Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(234).U32(2).U8(1).Bytes()));
+        var first=stage.ReportThrone(run,1,report.Symbol,report.Damage)!;
+        Check.True(!first.Deathless&&first.PatternHp==7000);
+        Check.True(!stage.ReportThrone(run,1,234,2999)!.Open(100000608,10)&&first.Open(100000608,10));
+        Check.True(ReferenceEquals(first,first.ReportThrone(run,1,234,2000)));
+        var second=first.ReportThrone(run,2,235,2000)!;
+        Check.True(second.Deathless&&second.PatternHp==5000);
+        var state=Progress(1,100000601) with {ThroneDamage=second.ThroneDamage};
+        Symbols(LocalRaidPackets.NormalOzmaNotices(new(Start,5),Leader,state,ImmutableHashSet<uint>.Empty,status:true)
+            .Single(p=>p.Opcode==570).Body,(105,1),(106,1),(107,1),(216,1),(234,3000),(235,2000),(237,10000),
+            (239,1),(242,1),(302,5000),(303,10000),(305,100));
+        var unlocked=second with {Cleared=second.Cleared.Add(100000608)};
+        Check.True(!unlocked.Deathless);
+        var final=unlocked.ReportThrone(run,3,236,10000)!;
+        Check.True(final.ThroneDamage is [3000,2000,5000]&&final.PatternHp==1&&!final.Finished);
+        return Task.CompletedTask;
+    }
+
+    private static LocalDungeonState ThroneRoom()
+    {
+        var room=new LocalDungeonRoom(1,0,100002924,[new(109010898,100,3)]);
+        return LocalDungeonState.Empty with {RunId=Guid.NewGuid(),Gate=LocalOzmaGuide.Gate,Phase=LocalDungeonPhase.Ready,
+            Definition=new(100000610,100,0,1,0,room),Room=room,InitializedRooms=[(1,0)]};
+    }
+
+    private static Task ThronePatterns()
+    {
+        var run=ThroneRoom();
+        var outside=run with {Room=new LocalDungeonRoom(0,0,1,[])};
+        Check.True(!LocalOzmaRun.OccupiesThrone(outside)&&LocalOzmaRun.OccupiesThrone(run));
+        Check.True(LocalOzmaRun.OccupiesThrone(outside with {OzmaEgoOrigin=(1,0)}));
+        Check.True(!LocalOzmaRun.OccupiesThrone(run with {DungeonCleared=true}));
+        var stage=new LocalOzmaRun{Normal=true,Cleared=[100000601,100000608]};
+        var fight=stage.AdvanceThrone(1,5,3,false).ReportThrone(run,1,234,7000,2)!;
+        Check.True(fight.AdvanceThrone(60,5,3,false).Battle is {Timer:21,Due:61});
+        var emblem=fight.AdvanceThrone(61,5,3,false);
+        Check.True(emblem.Battle is {Timer:25,Pattern:249,Remaining:1,Due:96,EmblemSquad:1 or 3});
+        int chosen=emblem.Battle.EmblemSquad,other=4-chosen;
+        Check.True(emblem.AdvanceThrone(62,5,3,false).Battle.EmblemSquad==chosen);
+        Check.True(emblem.ReportThrone(run,other,(uint)(249+other),1,62)==null&&emblem.ReportThrone(run,2,251,1,62)==null);
+        Check.True(emblem.ReportThrone(run,chosen,(uint)(249+other),1,62)==null);
+        var completed=emblem.ReportThrone(run,chosen,(uint)(249+chosen),1,95)!;
+        Check.True(completed.Battle is {Timer:21,Due:185,Result:253,Remaining:0,EmblemSquad:0}
+            &&completed.Battle.Emblems==1<<(chosen-1)&&completed.ReportThrone(run,chosen,(uint)(249+chosen),1,95)==null);
+        Check.True(emblem.ReportThrone(run,chosen,(uint)(249+chosen),1,96)==null&&emblem.AdvanceThrone(96,5,3,false).Battle.Result==254);
+        var boundary=stage.AdvanceThrone(0,4,1,false).ReportThrone(run,3,236,4000,1)!;
+        var third=boundary.AdvanceThrone(60,4,1,false);
+        Check.True(third.Battle is {Pattern:249,EmblemSquad:3,Remaining:1}&&third.ReportThrone(run,3,252,1,61)!.Battle.Result==253);
+        var progress=Serve100.Host.LocalRaidModule.OzmaProgress(new LocalRaidState(1,null){Guide=third});
+        var packet=LocalRaidPackets.NormalOzmaNotices(new(Start,60),Leader,progress,third.Available(60).ToHashSet(),changed:true)
+            .Single(p=>p.Opcode==570).Body;
+        Symbols(packet,(105,1),(106,1),(107,1),(229,1),(230,1),(231,1),(236,4000),(237,10000),(239,1),(240,1),
+            (249,3),(300,249),(301,1),(302,6000),(303,10000),(304,25),(305,100));
+        Check.True(stage.AdvanceThrone(0,1,1,true).ReportThrone(run,1,234,4000,1)!.AdvanceThrone(60,1,1,true).Battle.Pattern==248);
+        var solo=stage.AdvanceThrone(0,1,1,true).ReportThrone(run,1,234,8000,1)!.AdvanceThrone(60,1,1,true);
+        Check.True(solo.Battle is {Timer:26,Pattern:255,Remaining:5,Due:90});
+        Check.True(solo.ReportThrone(run,1,250,1,61)==null&&solo.AdvanceThrone(90,1,1,true).Battle.Result==259);
+        for(int i=0;i<5;i++)solo=solo.ReportThrone(run,1,257,1,61+i)!;
+        Check.True(solo.Battle is {Timer:21,Result:258,Remaining:0}&&solo.ReportThrone(run,1,257,1,66)==null);
+        var chaos=stage with {Cleared=[100000595,100000600,100000606,100000601,100000608]};
+        var counter=chaos.AdvanceThrone(0,1,1,false).ReportThrone(run,1,234,8500,1)!.AdvanceThrone(60,1,1,false);
+        Check.True(counter.Battle.Remaining==45);
+        var player=run with {CharacterId=17};
+        var hit=counter.ReportThrone(player,1,257,1,61,1000)!;
+        Check.True(hit.ReportThrone(player,1,257,1,61,1299)==null);
+        Check.True(hit.ReportThrone(player,1,257,1,61,1300)!.Battle.Remaining==43);
+        Check.True(hit.ReportThrone(run with {CharacterId=18},1,257,1,61,1000)!.Battle.Remaining==43);
+        var next=hit.AdvanceThrone(90,1,1,false).AdvanceThrone(180,1,1,false);
+        Check.True(next.ReportThrone(player,1,257,1,181,1001)!.Battle.Remaining==44);
+        foreach(uint id in new uint[]{250,251,252,257})
+        {
+            Check.Equal(id,LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(id).U32(1).U8(0).Bytes()).Symbol);
+            Check.Throws<ProtocolException>(()=>LocalRaidPackets.ReadRaidDamage(new PacketWriter().U32(id).U32(2).U8(0).Bytes()));
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task ThroneRecovery()
+    {
+        var run=ThroneRoom();
+        var stage=new LocalOzmaRun{Normal=true,Cleared=[100000601]};
+        var active=stage.AdvanceThrone(0,3,3,false).ReportThrone(run,1,234,3000,1)!;
+        var one=active.AdvanceThrone(5,2,2,false).AdvanceThrone(25,2,2,false);
+        Check.True(one.PatternHp==7000&&one.Battle.Timer==21);
+        var empty=one.AdvanceThrone(26,0,0,false);
+        Check.True(empty.ThroneDamage is [0,0,0]&&empty.Battle is {Timer:11,InitialHp:7000,Due:31});
+        Check.True(empty.AdvanceThrone(30,0,0,false).PatternHp==7000&&empty.AdvanceThrone(226,0,0,false).PatternHp==10000);
+        var again=empty.AdvanceThrone(38,1,1,false);
+        Check.True(again.Open(100000608,38)&&again.PatternHp==7200&&again.Battle.Due==98);
+        Check.True(again.ReportThrone(run,1,234,50,39)!.PatternHp==7150);
+        var garden=again with {Cleared=[100000601,100000609],GardenAt=40,GardenBuff=true};
+        Check.True(!garden.Open(100000609,159)&&garden.Open(100000609,160));
+        Check.True(garden.AdvanceThrone(339,0,0,false).GardenBuff&&!garden.AdvanceThrone(340,0,0,false).GardenBuff);
+        var state=Progress(1,100000601,100000609) with {GardenOpens=160,GardenUntil=340,Started=true,
+            Timer=25,Due=100,Pattern=249,Remaining=1,EmblemSquad=1,InitialHp=7200,Rooms=3,Parties=2};
+        var notices=LocalRaidPackets.NormalOzmaNotices(new(Start,60),Leader,state,ImmutableHashSet<uint>.Empty,status:true).ToArray();
+        Symbols(notices.Single(p=>p.Opcode==570).Body,(105,1),(106,1),(107,1),(228,1),(229,2),(230,1),(231,1),(232,1),
+            (237,7200),(239,1),(249,1),(300,249),(301,1),(302,7200),(303,7200),(304,25),(305,100));
+        Check.True(notices.Where(p=>p.Opcode==583).Select(p=>p.Body[0]).SequenceEqual(new byte[]{1,3,25}));
+        Check.Equal((byte)1,notices.Single(p=>p.Opcode==572).Body[11]);
+        return Task.CompletedTask;
     }
 
     private static LocalOzmaProgress Progress(byte phase,params uint[] ids)=>new(phase,ids.ToImmutableHashSet());

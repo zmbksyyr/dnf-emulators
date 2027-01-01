@@ -22,11 +22,13 @@ try {
     if(![IO.File]::Exists($resourceManifestPath)){throw 'Missing Data/resource-manifest.json. Download the complete repository, including Server/Data.'}
     $resourceManifest=[IO.File]::ReadAllText($resourceManifestPath)|ConvertFrom-Json
     $resourceNames=@('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json')
-    if($resourceManifest.Schema -ne 1 -or @($resourceManifest.Files).Count -ne 4){throw 'Invalid runtime resource manifest.'}
+    $companionNames=@('Pvf/CompanionMaps.json','Pvf/CompanionMaps.json.sha256')
+    $manifestNames=$resourceNames+$companionNames
+    if($resourceManifest.Schema -ne 1 -or @($resourceManifest.Files).Count -ne $manifestNames.Count){throw 'Invalid runtime resource manifest.'}
     $resourceRows=@{}
     foreach($resourceRow in $resourceManifest.Files) {
         $resourceName=[string]$resourceRow.Path
-        if($resourceName -notin $resourceNames -or $resourceRows.ContainsKey($resourceName) -or [long]$resourceRow.Bytes -le 0 -or [string]$resourceRow.SHA256 -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Invalid runtime resource manifest entry.'}
+        if($resourceName -notin $manifestNames -or $resourceRows.ContainsKey($resourceName) -or [long]$resourceRow.Bytes -le 0 -or [string]$resourceRow.SHA256 -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Invalid runtime resource manifest entry.'}
         $resourceRows[$resourceName]=$resourceRow
     }
     $resourcePvf=Resolve-Resource ([string](Get-RuntimeValue $resourceNext 'Resources' 'Pvf'))
@@ -72,6 +74,27 @@ try {
             }
             Write-Host ('Resource OK: '+$resourceName+' ('+$resourceFile.Length+' bytes)')
         } else {Write-Host ('Custom resource present: '+$resourceName+'; Host will validate its format and required content.')}
+    }
+    # The Host reads both files beside the active PVF. A custom PVF can have its
+    # own generated pair, or no companion data at all.
+    $companionMap=Join-Path ([IO.Path]::GetDirectoryName($resourcePvf)) 'CompanionMaps.json'
+    $companionPin=$companionMap+'.sha256'
+    if(![IO.File]::Exists($companionMap) -or ![IO.File]::Exists($companionPin)) {
+        Write-Warning 'Missing CompanionMaps.json or CompanionMaps.json.sha256 beside the active PVF. Companion combat is unavailable.'
+    } elseif([IO.File]::ReadAllText($companionPin).Trim() -ne $resourcePvfHash) {
+        Write-Warning 'CompanionMaps.json.sha256 does not match the active PVF. Companion combat is unavailable. Install the matching PVF and map pair together.'
+    } else {
+        if(([IO.FileInfo]::new($companionMap)).Length -eq 0){throw ('Empty companion map: '+$companionMap)}
+        if($resourcePvfHash -eq $resourceRows['Pvf/Script.pvf'].SHA256) {
+            foreach($name in $companionNames) {
+                $path=Join-Path ([IO.Path]::GetDirectoryName($resourcePvf)) ([IO.Path]::GetFileName($name))
+                $expected=$resourceRows[$name]
+                if(([IO.FileInfo]::new($path)).Length -ne $expected.Bytes -or (Resource-SHA256 $path) -ne $expected.SHA256) {
+                    throw ('Resource size/SHA256 mismatch: '+$name+'. Restore the matching files from the repository.')
+                }
+            }
+        }
+        Write-Host 'Companion PVF fingerprint matched. Host will validate the map entries.'
     }
     Write-Host 'Required server resources are present. Resource profile contents were not printed.'
     exit 0

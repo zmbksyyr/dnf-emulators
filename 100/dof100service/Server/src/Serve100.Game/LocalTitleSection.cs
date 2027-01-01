@@ -33,7 +33,7 @@ public sealed record LocalTitleSection(ushort Legacy,ImmutableArray<uint> Member
                 continue;
             if(!mailbox.DeliveryReceipts.ContainsKey(page.Key)&&!profile.Quests.Cleared.ContainsKey(id))
             {
-                if(!page.Complete(profile)||mailbox.Mails.Count(m=>!m.Deleted)>=100)continue;
+                if(!page.Complete(profile)||LocalMailboxRules.ActiveCount(mailbox)>=100)continue;
                 var grant=LocalGiftBoxRules.Grant(page.Item,1,now);
                 mailbox=LocalMailboxRules.Deliver(hero.Id,mailbox,page.Key,
                     new(page.Sender,page.Subject,page.Body,0,[grant]),checked((uint)now.ToUnixTimeSeconds())).Next;

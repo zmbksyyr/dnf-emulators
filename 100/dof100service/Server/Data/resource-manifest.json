@@ -12,8 +12,8 @@
     {
       "Path": "Pvf/Script.pvf",
       "IncludedInGit": false,
-      "Bytes": 300546005,
-      "SHA256": "4CA336BC122863B9FB17214243D11396AB28D59760ED286411A7A3A4F8962F7C"
+      "Bytes": 303665221,
+      "SHA256": "7AC73C9FE50AA5D80E50B4C52D39AAD457EC0E7C54CCFCD86E5C7493D6FBF671"
     },
     {
       "Path": "Pvf/sk.dat",
@@ -26,6 +26,18 @@
       "IncludedInGit": true,
       "Bytes": 1025,
       "SHA256": "24DA3749BF8802C52B6E31CEE01EDF4C34459133BA8D915982010D92CD56ACAE"
+    },
+    {
+      "Path": "Pvf/CompanionMaps.json",
+      "IncludedInGit": true,
+      "Bytes": 215853,
+      "SHA256": "862ACEAA3230476C5D6F2B473AD1A07C722B9B3A36FA77F6526E8EF137D9AE99"
+    },
+    {
+      "Path": "Pvf/CompanionMaps.json.sha256",
+      "IncludedInGit": true,
+      "Bytes": 64,
+      "SHA256": "ED326022750D261D65C0D60C36F15A4394F124DE2866579AFE06CB3D699C23AE"
     }
   ]
 }

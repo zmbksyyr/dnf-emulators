@@ -8,7 +8,7 @@ public static partial class LocalRaidModule
 {
     private sealed record WingSeat(Guid Instance,ushort Area,int Boarded);
     private static readonly ConditionalWeakTable<GameSession,WingSeat> Wings=new();
-    private sealed record FiendView(Guid Instance,uint[] Cleared);
+    private sealed record FiendView(Guid Instance,uint[] Cleared,(int Area,int End,int Serial,int Kind)[] Enemies);
     private static readonly ConditionalWeakTable<GameSession,FiendView> FiendViews=new();
 
     // Fiendwar_Town00..11.map 的出口方向。只在首战前顺路经过拐点时提示。

@@ -82,7 +82,7 @@ public sealed partial class LocalPartyWorld
         var settings=LocalCompanionSettings.For(c);
         string picked=settings.Members.IsEmpty?"自动补位":string.Join("、",settings.Members.Select(id=>$"{id}.{settings.DisplayName(id)}"));
         if(settings.IsAutomatic&&!settings.Members.IsEmpty)picked+="，余位自动补齐";
-        string state=!settings.Enabled?"已关闭":LocalCompanionTeam.Available?"已开启":"已设置开启，缺少配套资源，暂不出战";
+        string state=!settings.Enabled?"已关闭":LocalCompanionTeam.Available?"已开启":"已开启城镇随行，副本不出战";
         return $"{state}。{picked}。当前最多可带 {LocalCompanionRoster.Capacity(c.Level)} 人，真人优先，以队长设定为准。";
     }
 
@@ -95,7 +95,7 @@ public sealed partial class LocalPartyWorld
         "攻坚营地没有邀请按钮时，5 秒内点同一位候选两次。ai street 1 到 11 换页，ai street off 隐藏候选。",
         "ai street random 恢复随机街景，副本门口和团本营地优先摆放可邀请的队友。",
         "ai set 6 1 3 或 ai 6 1 3 指定队友并开启。1、30、60 级分别解锁 1、2、3 位。",
-        "ai rename 6 小雨 改名，ai 改名 6 - 恢复默认名。在城镇或营地调整，下次进图生效。"
+        "ai rename 6 小雨 改名，ai 改名 6 - 恢复默认名。在城镇或营地调整，输入 ai status 查看随行状态。"
     ];
 
     private async ValueTask<string[]> CompanionMessages(GameSession session,LocalCharacter owner,string[] args,CancellationToken token)
@@ -142,7 +142,7 @@ public sealed partial class LocalPartyWorld
                 await _gate.WaitAsync(token);
                 try
                 {
-                    if(!_peers.TryGetValue(session.Id,out var peer)||peer.Actor!=owner.Id||!CompanionUsable(peer)||!LocalCompanionTeam.Available)
+                    if(!_peers.TryGetValue(session.Id,out var peer)||peer.Actor!=owner.Id||!CompanionUsable(peer))
                         return ["请在可使用智能队友的城镇或攻坚营地操作。"];
                     var action=cmd is "邀请" or "invite"?LocalCompanionAction.Invite:LocalCompanionAction.Dismiss;
                     if(CompanionEdit(peer,action,id) is not {} change)return ["请由当前小队队长调整智能队友。"];
@@ -193,7 +193,7 @@ public sealed partial class LocalPartyWorld
         {
             var skills=LocalCompanionRoster.Skills(id,level,_companionSkills,_companionProgression,new(0,1,0,false,false));
             var active=skills.Where(s=>s.Slot<14).OrderBy(s=>s.Slot);
-            lines.Add($"技能共 {skills.Length} 项。下列为出战前预选的技能编号和等级，按房间情况调整。");
+            lines.Add($"技能共 {skills.Length} 项。"+(LocalCompanionTeam.Available?"下列为出战前预选的技能编号和等级，按房间情况调整。":"当前仅城镇随行，下列为职业技能预览。"));
             foreach(var group in active.Chunk(6))
                 lines.Add(string.Join("  ",group.Select(s=>$"{s.Id} Lv.{s.Level}")));
         }

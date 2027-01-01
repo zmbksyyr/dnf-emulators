@@ -32,12 +32,17 @@ internal static class LocalPvfCashCommunityMaterialCatalog
             uint sku=Number(1),id=Number(2),price=Number(5);
             if(sku is 0 or >int.MaxValue || !seen.Add(sku))throw new InvalidDataException("Community material cash SKU is invalid or duplicated");
             if(existing.Contains(sku))continue;
+            // 典藏 1.7 CharStore.WeddingLetter。101 是优惠行标志，79 是按角色保存的永久限购键。
+            var limits=restrictions.Chunk(5).Where(r=>r[1]==sku).ToArray();
+            bool firstLetter=sku==102401&&id==2683401&&price==14888&&Number(6)==101
+                &&limits is [[79,102401,0,1,0]];
+            if(sku==102401&&!firstLetter)continue;
             // AF044 native05ABD8F0 category22 reads these eleven columns and sets count=1 at05ABD98B.
             // Extra modes, event groups, level/job predicates and limit owners need their own consumer proof.
-            if(id is 0 or >int.MaxValue || price is 0 or >int.MaxValue || Number(3)!=0 || Number(4)!=0 || Number(6)!=0 || Number(7)!=0
+            if(id is 0 or >int.MaxValue || price is 0 or >int.MaxValue || Number(3)!=0 || Number(4)!=0 || Number(7)!=0
                 || row.Groups[8].Value!="-1" || row.Groups[9].Value!="-1" || Number(10)!=255
                 || points.Contains(id) || bonuses.Contains(sku) || nonstackable.Contains(sku)
-                || Enumerable.Range(0,restrictions.Length/5).Any(i=>restrictions[i*5+1]==sku)
+                || !firstLetter&&(Number(6)!=0||limits.Length!=0)
                 || Enumerable.Range(0,discounts.Length/2).Any(i=>discounts[i*2]==sku)
                 || Enumerable.Range(0,coupons.Length/3).Any(i=>coupons[i*3+2]==sku))continue;
             string? path=resources.TryResolve("stackable",id);if(path is null)continue;
@@ -54,7 +59,8 @@ internal static class LocalPvfCashCommunityMaterialCatalog
             gifts.Prepare([id]);
             if(!gifts.Templates.TryGetValue(id,out var prepared) || !LocalItemRules.SameBoxSourceTemplate(source,prepared))
                 throw new InvalidDataException("Community material prepared source differs from its complete acquisition template");
-            result.Add(new(sku,id,1,price));
+            var offer=new LocalCashOffer(sku,id,1,price);
+            result.Add(firstLetter?offer with {CharacterRestriction=79,CharacterDailyLimit=1,CharacterPeriod=LocalCashPurchasePeriod.Lifetime}:offer);
         }
         return result.ToImmutable();
     }

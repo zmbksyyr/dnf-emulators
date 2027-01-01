@@ -37,7 +37,8 @@ public sealed partial class SqliteStateStore
     }
 
     private static LocalGameplayProfile RestoreSkills(LocalGameplayProfile profile,string json,bool unlocked,SkillPoints? exact,
-        LocalProgressionCatalog growth,LocalSkillCatalog catalog,byte job,byte level,ushort id,List<string> warnings,string? bonusJson)
+        LocalProgressionCatalog growth,LocalSkillCatalog catalog,byte job,byte level,ushort id,List<string> warnings,string? bonusJson,
+        ImmutableDictionary<ushort,bool>? otherSwitches)
     {
         var state=JsonSerializer.Deserialize<SkillSave>(json)??throw new InvalidDataException("技能记录无效。");
         var bonus=bonusJson==null?new SkillBonus(0,0):JsonSerializer.Deserialize<SkillBonus>(bonusJson)!;
@@ -77,7 +78,7 @@ public sealed partial class SqliteStateStore
         var build=Page(current,exact?.Sp,exact?.Tp);
         var restored=profile with {
             Skills=build.Skills,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},
-            SkillStyles=unlocked?new(state.Style,Page(other,exact?.OtherSp,exact?.OtherTp)):null,
+            SkillStyles=unlocked?new(state.Style,Page(other,exact?.OtherSp,exact?.OtherTp) with {SkillSwitches=otherSwitches}):null,
             CommandLocks=state.Configuration?.ToImmutableArray(),
             SkillCommands=state.Commands?.ToImmutableDictionary(entry=>entry.Key,entry=>entry.Value.ToImmutableArray())
         };
