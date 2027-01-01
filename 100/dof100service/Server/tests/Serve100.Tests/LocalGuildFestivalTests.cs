@@ -148,13 +148,13 @@ internal static class LocalGuildFestivalTests
         foreach(bool fillRows in new[]{false,true})
         {
             var box=LocalMailboxState.Empty;
-            var grant=new LocalAssetGrant(templates.Get(QuestBox)!,1,new(0,0));
+            var grant=LocalGiftBoxRules.Grant(templates.Get(QuestBox)! with {ResourceExpiration=null},1,now);
             for(int i=0;i<(fillRows?27:100);i++)
             {
                 // 第一封空信供清理，另 25 × 10 + 4 个附件占满剩余 254 行。
                 int count=!fillRows||i==0?0:i==26?4:10;
                 box=LocalMailboxRules.Deliver(actor.Id,box,"festival-capacity:"+i,
-                    new("系统","容量","容量",0,[..Enumerable.Repeat(grant,count)]),1).Next;
+                    new("系统","容量","容量",0,[..Enumerable.Repeat(grant,count)]),checked((uint)now.ToUnixTimeSeconds())).Next;
             }
             Check.Equal(fillRows?255:100,LocalMailboxRules.ActiveRows(box));
             var full=actor with {Gameplay=actor.Gameplay with {Mailbox=box}};
