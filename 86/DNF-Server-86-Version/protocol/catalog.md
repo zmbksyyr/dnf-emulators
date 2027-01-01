@@ -1,5 +1,11 @@
 # 协议清单
 
+2026-12-31 · #41 ClientStatic 复核[共享特效城镇请求](game/client-to-server/0x00FB.md)、[成功回执](game/server-to-client/CMD-0x00FB.md)与[随机播放选择器](game/server-to-client/NOTI-0x00DB.md#random41)。第五批修订后两端各收到 9 条 00DB。第七批强化、增幅及锻造的扣券与保护结果见[分批验收记录](../Document/tasks/consumable-use-41/README.md)。
+
+2026-12-31 · #41 [答题开题](game/client-to-server/0x03AA.md)与[提交](game/client-to-server/0x03AB.md)已有三档实机样本，75ddc88 初级答对、中高级答错均已实机核对扣盒、发奖和库存。
+
+2026-12-31 · #41 第三批。A21 [抽奖重置](game/client-to-server/0x0453.md)已捕获请求，[进度通知](game/server-to-client/NOTI-0x0442.md)已确认读取长度。[开盒](game/client-to-server/0x001B.md)增加账号分池去重，[升级券](game/client-to-server/0x01A2.md)接受可选等级上限。服务端候选待 A21 回归，未改婚房 0x03D8。
+
 ## 消耗品、活动券与商城材料（2026-12-30）
 
 **ClientStatic / ContentStatic / CurrentImplementation**。本轮补充[恢复与药剂](game/client-to-server/0x002C.md)、[调级与封装](game/client-to-server/0x0051.md)、[装备开孔](game/client-to-server/0x037A.md)、[宠物换名](game/client-to-server/0x0064.md)、[宠物封印](game/client-to-server/0x03DC.md)、[合成器窗口](game/client-to-server/0x019E.md)、[单开](game/client-to-server/0x00D0.md)和[批量开盒](game/client-to-server/0x0450.md)的内置分派依据。[退点支付](game/client-to-server/0x00D2.md)和[公会改名凭证](game/client-to-server/0x00B3.md)区分场景入口与实际消耗。证据均记录于各页人工区。
@@ -1271,7 +1277,7 @@ worldmap98及任务20720–20735为用户授权的本服资源恢复。当前规
 
 ## 守护者祭坛实现与实机范围
 
-CurrentImplementation / ClientStatic / 70Reference：入口4／10、0392–039A请求与响应、035B/C/D/0360/1/2通知已注册，独立玩法接入执行器、事务、持久化与结果回城。035E没有虚构推送，035F为原生测试路径，不作为常规流程依赖。没有完整WireCaptured；入口／大厅、首关简单／中等出怪与已测召唤已有有限ClientVerified，升级／设置初步正常和复活币显示正常有总体反馈，玩家接受原生死亡倒计时。分支、深层／生存、完整奖励与恢复等未逐项实测条件保留在[验收记录](../Document/tasks/guardian-altar/acceptance.md)。[流程](patterns/flow-guardian-altar.md)、[实现及验证](../Document/tasks/guardian-altar/README.md)。
+CurrentImplementation / ClientStatic / 70Reference：入口4／10、0392–039A请求与响应、035B/C/D/0360/1/2通知已注册，独立玩法接入执行器、事务、持久化与结果回城。035E没有虚构推送，035F为原生测试路径，不作为常规流程依赖。没有完整WireCaptured；入口／大厅、首关简单／中等出怪与已测召唤已有有限ClientVerified，升级／设置初步正常。守护者祭坛确认 [0028](game/client-to-server/0x0028.md) 时省略 [0020](game/server-to-client/NOTI-0x0020.md)，玩家确认角色死亡和基地被毁均未再弹出复活币界面。分支、深层／生存、完整奖励与恢复等未逐项实测条件保留在[验收记录](../Document/tasks/guardian-altar/acceptance.md)。[流程](patterns/flow-guardian-altar.md)、[实现及验证](../Document/tasks/guardian-altar/README.md)。
 
 | 族 | Type | 实现 | 边界 | 文档 |
 |---|---|---|---|---|
@@ -1548,7 +1554,7 @@ DGN120／121／122以独立大会领域服务复用统一门禁、单Cell四轮�
 
 ## 2026-10-09 普通/黄金装扮合成（CurrentImplementation，实机待测）
 
-[CMD0063请求](game/client-to-server/0x0063.md)固定22B，点击合成器仅本地打开UI，确认才结算；独立领域/规则服务按职业、同部位、普通/高级档、合法目标/属性和实际合成器配置校验。普通、黄金与钻石共用三档概率，后两者从 PVF 读取各自加成。钻石类别 5 的 10008512 已实机确认单产物成功。主高级产物+概率稀有赠送为本次兼容策略，不称原生概率。永久、未镶嵌材料的消费与新实例同事务；[成功响应](game/server-to-client/CMD-0x0063.md)含扣量与两结果，空模板不带附加块；首次不重复NOTI增量，重放先零扣量恢复ACK再权威库存快照。客户端/PVF未变更。钻石双产物显示和另一钻石模板尚待实测。
+[CMD0063请求](game/client-to-server/0x0063.md)固定22B，点击合成器仅本地打开UI，确认才结算；独立领域/规则服务按职业、同部位、普通/高级档、合法目标/属性和实际合成器配置校验。普通、黄金与钻石共用三档概率，后两者从 PVF 读取各自加成。钻石类别 5 的 10008512 已实机确认单产物成功。追忆 2683630 与普通 21 同为类别 0，按实际模板选择独立职业表。追忆拒绝请求已有实帧，修复后成功待实测。主高级产物+概率稀有赠送为本次兼容策略，不称原生概率。永久、未镶嵌材料的消费与新实例同事务；[成功响应](game/server-to-client/CMD-0x0063.md)含扣量与两结果，空模板不带附加块；首次不重复NOTI增量，重放先零扣量恢复ACK再权威库存快照。客户端/PVF未变更。钻石双产物显示和另一钻石模板尚待实测。
 
 [CMD0013](game/client-to-server/0x0013.md) 已实机验证任务完成券 10003230 可存入个人金库，多段限制合并后未再触发断线。
 ## 2026-10-09 魔法封印词条品级（CurrentImplementation，实机待测）
@@ -1866,7 +1872,7 @@ CMD `0x01DE` / NOTI `0x01A1` = Primary；CMD `0x01F8` / NOTI `0x01B9` = Secondar
 | `0x01` | `0x0016` | `SELL_ITEM` | Mutation / 有响应 | ClientVerified（A21 普通装备）；堆叠物自动化通过；特殊装备基础价/零价兜底已实现，实机待验 | [0x0016.md](game/client-to-server/0x0016.md) |
 | `0x01` | `0x0017` | `REPAIR_EQUIPMENT` | Mutation / 有响应 | 普通修理及契约自动修理已实现。装备修复剂 `10015551` 的 8B 请求已抓包，收费全修的取消、报价和成功路径已实机验证 | [0x0017.md](game/client-to-server/0x0017.md) |
 | `0x01` | `0x001A` | `DISJOINT_ITEM` | Mutation / 有响应 | ClientVerified（A21 系统/便携分解成功流程；便携 providerId=0、工具槽分档、批量逐件请求；`0x000E` 修复后当前角色刷新与同账号换角余额一致；成功 S2C body 未归档） | [0x001A.md](game/client-to-server/0x001A.md) |
-| `0x01` | `0x001D` | `BUY_SKILL` | Mutation / 有响应 | 实现服务端功能（A21 普通加点，待实机） | [0x001D.md](game/client-to-server/0x001D.md) |
+| `0x01` | `0x001D` | `BUY_SKILL` | Mutation / 有响应 | ClientVerified（常规加点、减级和全部初始化） | [0x001D.md](game/client-to-server/0x001D.md) |
 | `0x01` | `0x001E` | `INCREASE_STATUS` | Mutation / 有响应 | 已实现经验兵书；C2S有实帧、S2C静态补证；修复后实机待验 | [0x001E.md](game/client-to-server/0x001E.md) |
 | `0x01` | `0x001F` | `ACCEPT_QUEST` | Mutation / 有响应 | ClientVerified（protocol3 接取及重复请求改回 00 12 后无崩溃、无弹窗；有服务端日志对照，特殊任务后续行为仍待实机） | [0x001F.md](game/client-to-server/0x001F.md) |
 | `0x01` | `0x0020` | `GIVEUP_QUEST` | Mutation / 有响应 | 实现服务端功能；A21 静态证实 `0x0020+questId` 请求及成功回包读法，实帧/UI 待验证 | [0x0020.md](game/client-to-server/0x0020.md) |
@@ -2868,7 +2874,11 @@ CMD036F category1/slot3（BUFF）、slot4（HP/MP恢复）使用上报已接入�
 
 CMD001B mode1双倍显示/发奖、CMD0040购买后036F slot1刷新、每日累计30次后续购不恢复已ClientVerified。只读数据库最终累计30/本轮8；跨日与事务回滚由154项相关自动化测试覆盖。普通开罐与双倍仍使用62B成功应答。NOTI0353比较提示经0/30及29/30普通开罐差分验证，维持0/0兼容部署，文案语义问题留#122；不把0353解释为实际额度校验。上述30次业务为用户确认的本服规则。
 
-> 2026-09-23 技能配置：领域支持N套及Reset/ResetAll，首次转职重置；CMD001D遗忘河之水退点与CMD0104双页切换候选实现完成，实机验收待执行。参见Document/技能配置与重置实施.md。
+### A21 常规技能配置
+
+**ClientVerified**。[技能窗加点与退点 0x001D](game/client-to-server/0x001D.md#a21-常规技能窗退点)、[快捷栏换槽 0x001C](game/client-to-server/0x001C.md) 和 [普通频道切页 0x0104](game/client-to-server/0x0104.md) 已实测。[双页验收步骤 9–14](../Document/tasks/cera-shop-rejected-purchases/user-test.md)确认两页加点互不影响，退出重登后配置保留。
+
+[独立退点 0x01AB](game/client-to-server/0x01AB.md) 仅有静态证据，实际入口未知。疑似历史遗留，保留为 Hypothesis。
 
 ### 2026-09-24 技能槽位调整
 
