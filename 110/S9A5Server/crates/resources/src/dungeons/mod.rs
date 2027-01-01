@@ -9,7 +9,7 @@ mod loot;
 mod pvf;
 
 pub use experience::{ClearExperience, MonsterExperience};
-pub use pvf::{DungeonLoader, advanced, arbitrator, death_movies, harlem, library, scriptorium, stage, storm};
+pub use pvf::{DungeonLoader, advanced, arbitrator, death_movies, harlem, library, lost_land, scriptorium, stage, storm};
 pub(crate) use pvf::decode_door_grid;
 
 use crate::{items::ItemCatalog, quests::milestones::RewardItem};

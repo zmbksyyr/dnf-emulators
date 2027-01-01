@@ -204,7 +204,8 @@ fn handbook_channel_conditions_require_a_single_closed_matching_range() -> Resul
     let row = "[channel]\n[type] 82\n[quest index] 5\n[limit level] 110\n[open event] 7\n[is follow channel enable]\n[/channel]";
     let other = row.replace("[type] 82", "[type] 83").replace("index] 5", "index] 6");
     let read = |s: &str| channel_requirements(&text_fields(s)?, 82);
-    assert_eq!(read(&format!("{other}\n{row}"))?, (110, 5));
+    assert_eq!(read(&format!("{other}\n{row}"))?, (110, 5, Some(7)));
+    assert_eq!(read(&row.replace("[open event] 7\n", ""))?, (110, 5, None));
     assert!(read(&other).is_err());
     assert!(read(&format!("{row}\n{row}")).is_err());
     for bad in [

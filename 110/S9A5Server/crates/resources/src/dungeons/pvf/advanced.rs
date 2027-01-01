@@ -145,7 +145,7 @@ fn scalar(data: &[(String, String)], tag: &str) -> Result<u32> {
 const CHANNELS: &str = "etc/enterablespecialchannel.cos";
 
 /// 专用入口的等级与任务条件。活动和跟随标记不构成开服、换线或建队授权。
-fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8, u32)> {
+fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8, u32, Option<u32>)> {
     let mut found = None;
     let mut blocks = fields
         .iter()
@@ -169,11 +169,13 @@ fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8
             "专用频道资格范围无效"
         );
         let mut seen = BTreeSet::new();
+        let mut open_event = None;
         for (tag, row) in body {
             ensure!(seen.insert(tag), "专用频道资格字段重复");
             match tag.as_str() {
                 "[type]" | "[limit level]" | "[quest index]" => {}
-                "[open event]" | "[enter quest bit position]" => {
+                "[open event]" => open_event = Some(scalar(body, tag)?),
+                "[enter quest bit position]" => {
                     scalar(body, tag)?;
                 }
                 "[is follow channel enable]" if row.trim().is_empty() => {}
@@ -182,13 +184,14 @@ fn channel_requirements(fields: &[(String, String)], channel: u32) -> Result<(u8
         }
         let level = u8::try_from(scalar(body, "[limit level]")?)?;
         let quest = scalar(body, "[quest index]")?;
-        ensure!(found.replace((level, quest)).is_none(), "专用频道资格重复");
+        ensure!(found.replace((level, quest, open_event)).is_none(), "专用频道资格重复");
     }
     found.context("缺少专用频道资格")
 }
 
 pub(crate) fn entry_requirements(archive: &mut Archive, channel: u32) -> Result<(u8, u32)> {
-    channel_requirements(&text_fields(&archive.read_text(CHANNELS)?)?, channel)
+    let (level, quest, _) = channel_requirements(&text_fields(&archive.read_text(CHANNELS)?)?, channel)?;
+    Ok((level, quest))
 }
 
 fn location(data: &[(String, String)], tag: &str) -> Result<TownSpawn> {

@@ -297,9 +297,190 @@ fn v50_seon_six_dungeons_keep_five_native_difficulties_and_gate_identity() -> Re
     Ok(())
 }
 
+fn resume_seon_route(
+    app: &App, area: u8, entry: &[u8; 25], saved: &game::dungeons::Run, now: u64,
+) -> Result<Session> {
+    let (mut session, _) = rain_region(app, area, now)?;
+    let character = session.selected.unwrap();
+    app.dispatch(&mut session, 15, &[0; 4], now)?;
+    let mut wrong = *entry;
+    wrong[4] = (saved.difficulty + 1) % 5;
+    assert!(app.dispatch(&mut session, 16, &wrong, now).is_err());
+    assert_eq!(app.db.solo_run(character, saved.dungeon_id())?.as_ref(), Some(saved));
+    let entered = app.dispatch(&mut session, 16, entry, now)?;
+    assert!(entered.contains(&a(16, [1])));
+    let map = entered.iter().find(|packet| packet.id == 29).context("恢复缺少 N29")?;
+    assert_eq!(u32at(&map.body, 32)?, saved.current_map());
+    let loaded = app.dispatch(&mut session, 37, &[0; 8], now)?;
+    assert!(loaded.contains(&a(37, [1])));
+    if saved.cleared.is_some() {
+        assert!(loaded.contains(&n(31, [0])));
+    }
+    let current = session.solo.as_ref().context("恢复缺少原局")?;
+    assert_eq!((current.id, current.maze(), current.difficulty, current.room),
+        (saved.id, saved.maze(), saved.difficulty, saved.room));
+    assert_eq!(current.current_map(), saved.current_map());
+    assert_eq!(current.keys(), saved.keys());
+    assert_eq!(current.cleared, saved.cleared);
+    for &key in current.keys() {
+        assert_eq!(current.defeated_actor(key), saved.defeated_actor(key));
+    }
+    Ok(session)
+}
+
+#[test]
+#[ignore = "需要本版原始资源"]
+fn v50_seon_six_dungeons_clear_native_routes_and_resume_original_difficulty() -> Result<()> {
+    use crate::tests::mainline::path;
+    use game::Repository;
+
+    let mut app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
+        ..Config::default()
+    })?;
+    let completed = [21166u32, 21185, 21191, 21192, 21194, 21221, 21237];
+    let history = app.wire.characters[1].town.iter_mut().find(|packet| packet.id == 342).unwrap();
+    let count = u32at(&history.body, 0)? + completed.len() as u32;
+    history.body[..4].copy_from_slice(&count.to_le_bytes());
+    history.body.extend(completed.into_iter().flat_map(u32::to_le_bytes));
+    app.resources.catalog.fame = 42821;
+    let mut now = 1000;
+    for (dungeon, area) in [(CLOUD, 5), (RAIN, 5), (100003308, 6),
+        (100003309, 6), (100003310, 7), (100003311, 7)] {
+        for difficulty in 0..5u8 {
+            let route = app.resources.routes_in((168, area.into())).find(|route| {
+                route.id == dungeon && route.designated_difficulty() == Some(difficulty)
+            }).with_context(|| format!("缺少神界普通图 {dungeon} 的 {difficulty} 档"))?;
+            assert!(route.story_quest().is_none());
+            assert_eq!(route.maze, 0);
+            let path = path(route)?;
+            assert_eq!(path.last().copied(), Some(route.rooms.len() - 1));
+            let (mut session, _) = rain_region(&app, area, now)?;
+            let character = session.selected.unwrap();
+            app.dispatch(&mut session, 15, &[0; 4], now)?;
+            let mut entry = [0; 25];
+            entry[..4].copy_from_slice(&dungeon.to_le_bytes());
+            entry[4] = difficulty;
+            let entered = app.dispatch(&mut session, 16, &entry, now)?;
+            assert!(entered.contains(&a(16, [1])));
+            let run_id = session.solo.as_ref().unwrap().id;
+            let mut resumed = false;
+            for (ordinal, &room_index) in path.iter().enumerate() {
+                let room = &route.rooms[room_index];
+                assert!(room.battle_layers().is_empty() && !room.return_to_original);
+                now += 1;
+                let packets = if ordinal == 0 {
+                    entered.clone()
+                } else {
+                    let mut request = [0; 118];
+                    request[..2].copy_from_slice(&room.cell);
+                    let packets = app.dispatch(&mut session, 45, &request, now)?;
+                    assert!(packets.contains(&a(45, [1])));
+                    packets
+                };
+                let map = packets.iter().find(|packet| packet.id == 29).context("进房缺少 N29")?;
+                assert_eq!(u32at(&map.body, 32)?, room.map);
+                assert!(app.dispatch(&mut session, 37, &[0; 8], now)?.contains(&a(37, [1])));
+                let run = session.solo.as_ref().unwrap();
+                assert_eq!((run.id, run.room, run.difficulty), (run_id, room_index, difficulty));
+                if ordinal == 0 {
+                    let saved = run.clone();
+                    let mut skip = [0; 118];
+                    skip[..2].copy_from_slice(&route.rooms.last().unwrap().cell);
+                    assert!(app.dispatch(&mut session, 45, &skip, now).is_err());
+                    assert!(app.dispatch(&mut session, 46, &[], now).is_err());
+                    assert_eq!(app.db.solo_run(character, dungeon)?.as_ref(), Some(&saved));
+                }
+                let run = session.solo.as_ref().unwrap();
+                let keys = run.keys().to_vec();
+                let actors = run.current_monsters(room);
+                let mut last_report = None;
+                let mut clear_notified = false;
+                for (key, actor) in keys.into_iter().zip(actors) {
+                    if actor.nonblocking || session.solo.as_ref().unwrap().defeated_actor(key) {
+                        continue;
+                    }
+                    let mut report = u32::from(key).to_le_bytes().to_vec();
+                    if actor.cinematic_retirement {
+                        report.extend([255, 255]);
+                        report.resize(70, 0);
+                        report[68] = 7;
+                    } else {
+                        report.extend(character.to_le_bytes());
+                    }
+                    let killed = app.dispatch(&mut session, 39, &report, now)?;
+                    assert!(killed.contains(&a(39, [1])));
+                    assert!(session.solo.as_ref().unwrap().defeated_actor(key));
+                    clear_notified |= killed.contains(&n(31, [0]));
+                    last_report = Some(report);
+                }
+                let final_room = room_index == route.rooms.len() - 1;
+                assert_eq!(clear_notified, final_room);
+                let saved = app.db.solo_run(character, dungeon)?.context("缺少房间检查点")?;
+                assert_eq!((saved.id, saved.room, saved.difficulty), (run_id, room_index, difficulty));
+                assert_eq!(saved.cleared.is_some(), final_room, "{dungeon}/{difficulty} 末房清场不符");
+                if difficulty != 0 && !resumed && last_report.is_some() {
+                    session = resume_seon_route(&app, area, &entry, &saved, now + 1)?;
+                    resumed = true;
+                }
+                if final_room {
+                    // 已完成的最终对象重复到达不能追加击杀或奖励。
+                    let before = app.db.solo_run(character, dungeon)?.unwrap();
+                    let assets = app.db.assets(character)?;
+                    let last = last_report.as_ref().context("末房缺少最终击杀")?;
+                    let repeated = app.dispatch(&mut session, 39, last, now + 1)?;
+                    assert!(repeated.contains(&a(39, [1])));
+                    assert!(!repeated.contains(&n(31, [0])));
+                    assert_eq!(app.db.solo_run(character, dungeon)?.as_ref(), Some(&before));
+                    assert_eq!(app.db.assets(character)?, assets);
+                }
+            }
+            if difficulty == 0 {
+                let cleared = app.db.solo_run(character, dungeon)?.context("缺少末房检查点")?;
+                session = resume_seon_route(&app, area, &entry, &cleared, now + 2)?;
+            } else {
+                assert!(resumed, "{dungeon}/{difficulty} 缺少战斗中途原局复核");
+            }
+            let first = app.dispatch(&mut session, 46, &[], now + 3)?;
+            let result = first.iter().find(|packet| packet.id == 35).context("缺少普通结算结果")?;
+            let settled = app.db.solo_run(character, dungeon)?.context("缺少结算检查点")?;
+            assert!(settled.can_confirm_result());
+            assert_eq!((settled.id, settled.difficulty), (run_id, difficulty));
+            let assets = app.db.assets(character)?;
+            let role = serde_json::to_value(app.db.get(character)?)?;
+            let repeated = app.dispatch(&mut session, 46, &[], now + 4)?;
+            assert_eq!(repeated.iter().find(|packet| packet.id == 35), Some(result));
+            assert_eq!(app.db.solo_run(character, dungeon)?.as_ref(), Some(&settled));
+            assert_eq!(app.db.assets(character)?, assets);
+            assert_eq!(serde_json::to_value(app.db.get(character)?)?, role);
+            let retry = dungeon == RAIN && difficulty == 2;
+            let exited = app.dispatch(&mut session, 72, &[1, u8::from(!retry), 1], now + 5)?;
+            assert_eq!(session.town_region(), Some((168, area.into())));
+            assert_eq!(permission_level(&exited, dungeon), Some(4));
+            assert!(app.db.solo_run(character, dungeon)?.is_none());
+            if retry {
+                app.dispatch(&mut session, 15, &dungeon.to_le_bytes(), now + 6)?;
+                let mut wrong = entry;
+                wrong[4] = 3;
+                assert!(app.dispatch(&mut session, 16, &wrong, now + 6).is_err());
+                app.dispatch(&mut session, 16, &entry, now + 7)?;
+                let next = session.solo.as_ref().unwrap();
+                assert_ne!(next.id, run_id);
+                assert_eq!((next.difficulty, next.maze()), (difficulty, Some(0)));
+                app.dispatch(&mut session, 42, &[], now + 8)?;
+                assert!(app.db.solo_run(character, dungeon)?.is_none());
+            }
+            now += 10;
+        }
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本原始 PVF"]
 fn v50_seon_each_fame_threshold_is_rechecked_on_entry_and_resume() -> Result<()> {
+    use game::Repository;
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
         pvf: Some(crate::PvfConfig { path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into() }),
@@ -323,6 +504,25 @@ fn v50_seon_each_fame_threshold_is_rechecked_on_entry_and_resume() -> Result<()>
         app.resources.catalog.fame = required;
         let (mut session, exact) = rain_region(&app, 5, now + 1)?;
         assert_eq!(permission_level(&exact, RAIN), Some(4));
+        let character = session.selected.unwrap();
+        if difficulty == 0 {
+            app.db.change(character, |role| { role.level = 109; Ok(()) })?;
+            assert_eq!(session.level(), Some(110));
+            let permissions = app.solo_permissions(&session)?;
+            assert_eq!(permission_level(&[permissions], RAIN), None);
+            if let Ok(opened) = app.dispatch(&mut session, 15, &[0; 4], now + 2) {
+                assert_eq!(permission_level(&opened, RAIN), None);
+                assert!(!session.solo_choices().contains(&RAIN));
+                app.dispatch(&mut session, 132, &[], now + 2)?;
+            }
+            assert_eq!(session.scene, Scene::Town);
+            session.refresh_role(app.db.get(character)?);
+            app.db.change(character, |role| { role.level = 110; Ok(()) })?;
+            assert_eq!(session.level(), Some(109));
+            let permissions = app.solo_permissions(&session)?;
+            assert_eq!(permission_level(&[permissions], RAIN), Some(4));
+            session.refresh_role(app.db.get(character)?);
+        }
         let opened = app.dispatch(&mut session, 15, &[0; 4], now + 2)?;
         assert_eq!(permission_level(&opened, RAIN), Some(4));
         let choices = session.solo_choices().to_vec();
@@ -332,6 +532,16 @@ fn v50_seon_each_fame_threshold_is_rechecked_on_entry_and_resume() -> Result<()>
         assert_eq!(session.solo_choices(), choices);
         assert!(app.db.solo_run(2, RAIN)?.is_none());
         app.resources.catalog.fame = required;
+        if difficulty == 0 {
+            app.db.change(character, |role| { role.level = 109; Ok(()) })?;
+            assert_eq!(session.level(), Some(110));
+            assert!(app.dispatch(&mut session, 16, &entry, now + 3).is_err());
+            assert_eq!(session.scene, Scene::SoloSelection);
+            assert!(app.db.solo_run(character, RAIN)?.is_none());
+            session.refresh_role(app.db.get(character)?);
+            app.db.change(character, |role| { role.level = 110; Ok(()) })?;
+            assert_eq!(session.level(), Some(109));
+        }
         app.dispatch(&mut session, 16, &entry, now + 4)?;
         let saved = app.db.solo_run(2, RAIN)?.context("缺少神界原局")?;
         assert_eq!((saved.maze(), saved.difficulty), (Some(0), difficulty));
@@ -342,6 +552,13 @@ fn v50_seon_each_fame_threshold_is_rechecked_on_entry_and_resume() -> Result<()>
         assert!(app.dispatch(&mut resumed, 16, &entry, now + 7).is_err());
         assert_eq!(app.db.solo_run(2, RAIN)?.as_ref(), Some(&saved));
         app.resources.catalog.fame = required;
+        if difficulty == 0 {
+            app.db.change(character, |role| { role.level = 109; Ok(()) })?;
+            assert_eq!(resumed.level(), Some(110));
+            assert!(app.dispatch(&mut resumed, 16, &entry, now + 7).is_err());
+            assert_eq!(app.db.solo_run(character, RAIN)?.as_ref(), Some(&saved));
+            app.db.change(character, |role| { role.level = 110; Ok(()) })?;
+        }
         let mut wrong = entry;
         wrong[4] = difficulty.checked_sub(1).unwrap_or(1);
         assert!(app.dispatch(&mut resumed, 16, &wrong, now + 8).is_err());

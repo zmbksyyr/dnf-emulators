@@ -21,6 +21,13 @@ pub enum Difficulty {
     Expert,
 }
 
+/// 原生次数上限，与当前角色本周已用或剩余次数独立。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WeeklyLimits {
+    pub maximum_entries: u32,
+    pub maximum_rewards: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoleQualification {
     pub area: Area,
@@ -28,6 +35,9 @@ pub struct RoleQualification {
     pub expert: bool,
     /// 原生人数上限，不代表实际队伍已成立或满足完整条件。
     pub maximum_party_members: Option<u8>,
+    pub weekly_limits: Option<WeeklyLimits>,
+    /// 频道声明的开放事件编号，不包含当前活动开放状态。
+    pub open_event: Option<u32>,
 }
 
 impl RoleQualification {
@@ -98,6 +108,8 @@ pub struct Entrance {
     pub normal_fame: u32,
     pub expert_fame: u32,
     pub maximum_party_members: Option<u8>,
+    pub weekly_limits: Option<WeeklyLimits>,
+    pub open_event: Option<u32>,
     pub layout: Layout,
     pub weekly_order: Vec<Weather>,
     pub monster_positions: Vec<[u8; 2]>,
@@ -158,6 +170,8 @@ impl Entrance {
             normal: fame >= self.normal_fame,
             expert: fame >= self.expert_fame,
             maximum_party_members: self.maximum_party_members,
+            weekly_limits: self.weekly_limits,
+            open_event: self.open_event,
         })
     }
 
@@ -254,6 +268,14 @@ fn party_limit(guide: TextFields<'_>, dungeon: Fields<'_>) -> Result<u8> {
     let dungeon_limit = u8::try_from(number(dungeon, "[limit party count]")?)?;
     ensure!(client_limit > 0 && client_limit == dungeon_limit, "雾之幕队伍人数上限不一致");
     Ok(client_limit)
+}
+
+fn weekly_limits(guide: TextFields<'_>, dungeon: u32) -> Result<WeeklyLimits> {
+    ensure!(scalar(guide, "[incount dungeon index]")? == dungeon, "雾之幕周次数原生图号不符");
+    Ok(WeeklyLimits {
+        maximum_entries: scalar(guide, "[weekly max dungeon incount]")?,
+        maximum_rewards: scalar(guide, "[weekly max reward count]")?,
+    })
 }
 
 fn recommendation(fields: TextFields<'_>, dungeon: u32, recruiting: TownSpawn, fame: u32) -> Result<(u8, u32)> {
@@ -423,6 +445,7 @@ impl DungeonLoader<'_> {
         let level = u8::try_from(number(&fields, "[minimum required level]")?)?;
         ensure!(level > 0 && recruiting_level > 0, "雾之幕最低等级无效");
         let maximum_party_members = party_limit(&data, &fields).ok();
+        let weekly_limits = weekly_limits(&data, dungeon).ok();
         let layout = layout(&fields)?;
         let (weekly_order, beasts, targets) = weather_rules(&data)?;
         let monster_positions = positions(&data, "[monster positions]", "[/monster positions]")?;
@@ -442,7 +465,8 @@ impl DungeonLoader<'_> {
         }
         let (channel_fame, normal_fame, expert_fame) = fame(
             &self.archive.read_tokens("etc/dungeonetc/antievilinfo.etc")?, dungeon)?;
-        let (channel_level, channel_quest) = entry_requirements(self.archive, CHANNEL)?;
+        let (channel_level, channel_quest, open_event) =
+            channel_requirements(&text_fields(&self.archive.read_text(CHANNELS)?)?, CHANNEL)?;
         let guide = text_fields(&self.archive.read_text(RECOMMENDATIONS)?)?;
         let (guide_level, guide_quest) = recommendation(&guide, dungeon, recruiting, channel_fame)?;
         let quests = self.archive.shared_list("list/quest.lst")?;
@@ -453,7 +477,8 @@ impl DungeonLoader<'_> {
             minimum_level: level.max(recommended).max(recruiting_level).max(rules.minimum_level).max(guide_level),
             channel_minimum_level: level.max(recruiting_level).max(rules.minimum_level).max(channel_level),
             channel_quest, guide_quest,
-            channel_fame, normal_fame, expert_fame, maximum_party_members, layout, weekly_order,
+            channel_fame, normal_fame, expert_fame, maximum_party_members, weekly_limits, open_event,
+            layout, weekly_order,
             monster_positions, linked_positions, beasts, targets, rules,
         })
     }

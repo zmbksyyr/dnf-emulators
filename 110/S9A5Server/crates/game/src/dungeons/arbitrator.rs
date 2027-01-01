@@ -175,7 +175,7 @@ impl Progress {
     }
 
     // run_id 由调用方的原局回执提供，防止上一局的加载和清场动作落到下一局。
-    fn checked(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<&mut Visit> {
+    fn checked(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, now: u64) -> Result<&mut Visit> {
         let rule = dungeon.arbitrator().context("缺少仲裁者专用入口")?;
         let visit = self.visit.as_mut().context("缺少原战局")?;
         let run = &visit.run;
@@ -184,6 +184,9 @@ impl Progress {
                 && character == self.character
                 && run_id != 0
                 && run.id == run_id
+                && run.started <= run.checkpoint_at
+                && now >= run.checkpoint_at
+                && run.cleared.is_none_or(|at| (run.started..=now).contains(&at))
                 && visit.origin == Some((dungeon.town, dungeon.area))
                 && run.maze() == Some(dungeon.maze)
                 && (visit.leader, visit.target) == (rule.pillar.leader, rule.pillar.target)
@@ -194,7 +197,7 @@ impl Progress {
                     } else {
                         visit.result.before
                     },
-            "仲裁者角色、入口、天平或原战局不符"
+            "仲裁者角色、入口、时间、天平或原战局不符"
         );
         run.validate_route(dungeon)?;
         let room = &dungeon.rooms[run.room];
@@ -219,16 +222,23 @@ impl Progress {
     }
 
     pub fn resume(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, now: u64) -> Result<()> {
-        self.checked(dungeon, character, run_id)?.run.resume(dungeon, now)
+        self.checked(dungeon, character, run_id, now)?.run.resume(dungeon, now)
     }
 
-    pub fn confirm_loaded(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<bool> {
-        let visit = self.checked(dungeon, character, run_id)?;
-        Ok(visit.run.confirm_loaded())
+    pub fn confirm_loaded(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, now: u64) -> Result<bool> {
+        let run = &mut self.checked(dungeon, character, run_id, now)?.run;
+        let loaded = run.confirm_loaded();
+        if loaded {
+            run.mark_checkpoint(now);
+        }
+        Ok(loaded)
     }
 
-    pub fn walk(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, cell: [u8; 2]) -> Result<()> {
-        self.checked(dungeon, character, run_id)?.run.walk(dungeon, cell)
+    pub fn walk(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, cell: [u8; 2], now: u64) -> Result<()> {
+        let run = &mut self.checked(dungeon, character, run_id, now)?.run;
+        run.walk(dungeon, cell)?;
+        run.mark_checkpoint(now);
+        Ok(())
     }
 
     pub fn kill(
@@ -239,7 +249,7 @@ impl Progress {
         key: u16,
         now: u64,
     ) -> Result<Option<Defeat>> {
-        let visit = self.checked(dungeon, character, run_id)?;
+        let visit = self.checked(dungeon, character, run_id, now)?;
         let run = &mut visit.run;
         let room = &dungeon.rooms[run.room];
         let actors = run.current_monsters(room);
@@ -257,11 +267,15 @@ impl Progress {
                 "仲裁者首领尚未击败"
             );
         }
-        run.kill(dungeon, key, now, false, false)
+        let result = run.kill(dungeon, key, now, false, false)?;
+        if result.is_some() {
+            run.mark_checkpoint(now);
+        }
+        Ok(result)
     }
 
-    pub fn finish(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<Advance> {
-        let visit = self.checked(dungeon, character, run_id)?;
+    pub fn finish(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, now: u64) -> Result<Advance> {
+        let visit = self.checked(dungeon, character, run_id, now)?;
         let run = &mut visit.run;
         ensure!(
             !run.dead
@@ -271,6 +285,7 @@ impl Progress {
             "仲裁者末房未完成或重复结算"
         );
         run.settle(dungeon)?;
+        run.mark_checkpoint(now);
         let result = visit.result;
         self.gauge = result.after;
         Ok(result)

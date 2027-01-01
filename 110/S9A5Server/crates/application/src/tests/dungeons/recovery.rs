@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn sequential_dungeon_query_preserves_selection_and_saved_run() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("solo-sequential-{}.json", std::process::id()));
+    std::fs::write(&path, br#"{"id":990,"town":39,"area":0,"rooms":[
+        {"cell":[0,0],"map":991,"monsters":[{"ordinal":1,"template":993,"level":1,"boss":true}]}]}"#)?;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        solo_dungeon: Some(SoloConfig::File(path.clone())),
+        ..Config::default()
+    })?;
+    std::fs::remove_file(path)?;
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&990u32.to_le_bytes());
+    let (mut first, _) = login(&app, 11, 1);
+    app.dispatch(&mut first, 15, &[0; 4], 1)?;
+    app.dispatch(&mut first, 16, &entry, 2)?;
+    app.dispatch(&mut first, 37, &[], 3)?;
+    let saved = app.db.solo_run(2, 990)?;
+    let wallet = app.assets(2)?;
+
+    let (mut s, _) = login(&app, 11, 1);
+    for phase in [Scene::Town, Scene::SoloSelection] {
+        assert_eq!(s.scene, phase);
+        let choices = s.solo_choices().to_vec();
+        for map in [28u32, 42, 194] {
+            let (result, facts) = crate::diagnostics::observe(|| {
+                app.dispatch(&mut s, 863, &map.to_le_bytes(), 4)
+            });
+            assert!(result?.is_empty());
+            assert_eq!(facts.operation, Some("sequential_dungeon_query"));
+            assert_eq!(facts.commits, 0);
+        }
+        assert!(app.dispatch(&mut s, 863, &[0; 3], 4).is_err());
+        assert!(wire::rejected(863, &[0; 3]).is_empty());
+        assert_eq!(s.scene, phase);
+        assert_eq!(s.solo_choices(), choices);
+        assert_eq!(app.db.solo_run(2, 990)?, saved);
+        assert_eq!(app.assets(2)?, wallet);
+        if phase == Scene::Town {
+            app.dispatch(&mut s, 15, &[0; 4], 5)?;
+        }
+    }
+    app.dispatch(&mut s, 16, &entry, 6)?;
+    app.dispatch(&mut s, 37, &[], 7)?;
+    assert_eq!(s.solo.as_ref().unwrap().id, saved.as_ref().unwrap().id);
+    assert_eq!(app.assets(2)?, wallet);
+    Ok(())
+}
+
+#[test]
 fn solo_walk_replays_only_an_unconfirmed_move_on_this_connection() -> anyhow::Result<()> {
     let path = std::env::temp_dir().join(format!("solo-walk-{}.json", std::process::id()));
     std::fs::write(
@@ -83,8 +132,29 @@ fn solo_walk_replays_only_an_unconfirmed_move_on_this_connection() -> anyhow::Re
     let last = death(&client);
     drop(client);
 
+    // 断线后可以独立练习，不能清除原副本的待加载房间或改变资产。
+    let checkpoint = app.db.solo_run(2, 990)?;
+    let wallet = app.assets(2)?;
+    let (mut practice, _) = login(&app, 11, 1);
+    let mut training = [0; 25];
+    training[..4].copy_from_slice(&5000u32.to_le_bytes());
+    app.dispatch(&mut practice, 15, &5000u32.to_le_bytes(), 24)?;
+    app.dispatch(&mut practice, 16, &training, 25)?;
+    assert_eq!(practice.scene, Scene::Loading);
+    assert!(practice.solo.is_none());
+    app.dispatch(&mut practice, 37, &[], 26)?;
+    assert_eq!(practice.scene, Scene::Training);
+    assert_eq!(app.dispatch(&mut practice, 37, &[], 26)?, [a(37, [1])]);
+    assert!(app.dispatch(&mut practice, 38, &[0; 15], 27)?.is_empty());
+    assert_eq!(app.db.solo_run(2, 990)?, checkpoint);
+    app.dispatch(&mut practice, 42, &[], 28)?;
+    assert_eq!(practice.scene, Scene::Town);
+    assert_eq!(app.db.solo_run(2, 990)?, checkpoint);
+    assert_eq!(app.assets(2)?, wallet);
+
     // 重登从检查点恢复第三格，但新连接没有旧移动的成功回执。
     let mut client = enter(30)?;
+    assert_eq!(client.session.solo.as_ref().unwrap().id, checkpoint.as_ref().unwrap().id);
     assert_eq!(client.session.solo.as_ref().unwrap().room, 2);
     assert_eq!(death(&client), last);
     assert!(client.dispatch(&app, 45, 21, &end, 30).is_err());

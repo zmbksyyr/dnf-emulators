@@ -17,6 +17,7 @@ mod sudden;
 pub mod advanced;
 pub mod arbitrator;
 pub mod harlem;
+pub mod lost_land;
 pub mod library;
 pub mod scriptorium;
 pub mod stage;
@@ -271,6 +272,8 @@ impl SoloDungeon {
         if advanced::dedicated(sections) {
             bail!("高级图需要专用入口，不能按普通迷宫装配");
         }
+        ensure!(!sections.iter().any(|(tag, row)| *tag == "[dungeon type]"
+            && row.iter().any(|v| word(v) == Some("lost land"))), "遗忘之地需要专用入口");
         let mut mazes = sections.split(|(tag, _)| *tag == "[maze info]");
         let header = mazes.next().unwrap();
         let minimum = level(field(header, "[minimum required level]"), 1)?;

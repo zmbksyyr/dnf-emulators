@@ -6,6 +6,7 @@ mod entrance;
 mod experience;
 mod gaebolg;
 mod library;
+mod lost_land;
 mod mist;
 #[cfg(test)]
 mod quest_chain;
@@ -214,6 +215,12 @@ impl App {
         request.packets = match op {
             15 if next.scene == Scene::Town && body.len() == 4 => {
                 self.open_solo_gate(next, wire::u32at(body, 0)?)?
+            }
+            863 if matches!(next.scene, Scene::Town | Scene::SoloSelection) => {
+                wire::checked(body, 4)?;
+                // 连续副本信息查询可以指向其他世界地图，本次普通流程没有返回数据。
+                crate::diagnostics::route("sequential_dungeon_query");
+                Some(vec![])
             }
             16 if next.scene == Scene::SoloSelection => {
                 if EntryRequest::is_training(body) {

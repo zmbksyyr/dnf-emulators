@@ -128,7 +128,7 @@ impl App {
         routes: &[&SoloDungeon],
         selected_quest: u32,
     ) -> Result<(Vec<u32>, Vec<u32>, u32, Option<u8>)> {
-        // 选图和实际入场分别读取。专用菜单采用同一存档快照的等级、任务和装备名望。
+        // 有名望要求的入口使用同一存档快照的等级、任务和实际装备名望。
         if self.arbitrator_menu_here(session, None).is_some()
             || routes.iter().any(|route| route.minimum_fame != 0) {
             let entry = self.town_entry(session.selected.context("缺少普通副本角色")?)?;
@@ -161,8 +161,8 @@ impl App {
             // 再次挑战已选定原迷宫，同编号的其他路线不参与剧情优先和歧义判断。
             .filter(|route| session.solo_retry.is_none_or(|retry| route.maze == retry.maze))
             .collect();
-        let level = session.level().context("缺少普通副本角色等级")?;
-        let (completed, active, fame, _) = self.route_admission(session, &routes, request.quest)?;
+        let (completed, active, fame, level) = self.route_admission(session, &routes, request.quest)?;
+        let level = level.context("缺少普通副本角色等级")?;
         let mut allowed = routes.into_iter().filter(|route| {
             (route.allows_entry_with_fame(level, &completed, &active, fame)
                 || saved.is_some_and(|run| {
@@ -269,12 +269,12 @@ impl App {
         completed: &[u32],
         active: &[u32],
         fame: u32,
-        menu_level: Option<u8>,
+        level: Option<u8>,
     ) -> Result<Packet> {
         let routes = self.solo_routes_here(session, None);
-        let rows = Self::permission_rows(session.level(), &routes, completed, active, fame)?;
+        let rows = Self::permission_rows(level, &routes, completed, active, fame)?;
         let menu = self.arbitrator_menu_here(session, None).and_then(|menu| {
-            menu.permission_at(session.town_region()?, menu_level?, completed, active, fame)
+            menu.permission_at(session.town_region()?, level?, completed, active, fame)
         });
         Ok(Session::standard_solo_permissions(&self.resources.catalog, rows, menu))
     }
@@ -330,7 +330,7 @@ impl App {
                     return Ok(None);
                 }
                 let (completed, active, fame, level) = self.route_admission(next, &routes, 0)?;
-                let allowed = Self::permission_rows(next.level(), &routes, &completed, &active, fame)?;
+                let allowed = Self::permission_rows(level, &routes, &completed, &active, fame)?;
                 let menu = menu.and_then(|menu| {
                     menu.permission_at(next.town_region()?, level?, &completed, &active, fame)
                 });

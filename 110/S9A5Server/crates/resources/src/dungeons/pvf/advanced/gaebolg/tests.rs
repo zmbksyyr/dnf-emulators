@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn gaebolg_channel_requirements_and_stage_directory_reject_conflicting_fields() -> Result<()> {
     let channel = "[channel]\n[type] 88\n[quest index] 9\n[limit level] 110\n[/channel]";
-    assert_eq!(channel_requirements(&text_fields(channel)?, 88)?, (110, 9));
+    assert_eq!(channel_requirements(&text_fields(channel)?, 88)?, (110, 9, None));
     assert!(channel_requirements(&text_fields(channel)?, 89).is_err());
     assert!(channel_requirements(&text_fields(&channel.replace("[/channel]", ""))?, 88).is_err());
     assert!(channel_requirements(&text_fields(&format!("{channel}\n{channel}"))?, 88).is_err());
