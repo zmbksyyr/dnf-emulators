@@ -88,6 +88,11 @@ internal static class Client110ContentPhaseTests
         Assert(idsFull.Contains(54) && idsFull.Contains(82) && idsFull.Contains(87) && idsFull.Contains(91),
             "Cap110Full must retain EvildomWar(54) and unlock Bakal/UnknownForest/Dusky");
         Assert(cap110Full.Entries.Count <= 32, $"Cap110Full channel count {cap110Full.Entries.Count} must stay <= 32");
+
+        var srvOptions = new ServerOptions { Client110BridgeEnabled = true, GamePort = 28019 };
+        srvOptions.ConfigureLocalGameChannels(includeSpecialLobbies: true, includeRaids: true);
+        Assert(srvOptions.AdditionalGameChannels.Count <= 31 && srvOptions.AdditionalGameChannels.ContainsKey(54),
+            "ConfigureLocalGameChannels must stay <= 31 and include ch54");
         return Task.CompletedTask;
     }
 
