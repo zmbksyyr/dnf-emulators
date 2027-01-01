@@ -27,7 +27,7 @@ impl App {
             return Ok(None);
         }
         match admission {
-            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame),
+            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame, next.level()),
             None => self.solo_permissions(next),
         }.map(Some)
     }

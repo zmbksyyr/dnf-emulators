@@ -38,7 +38,11 @@ impl Run {
     }
 
     pub fn revive(&mut self, dungeon: &SoloDungeon, now: u64, deadline: Option<u64>) -> Result<()> {
-        self.check_borderline_route(dungeon)?;
+        if dungeon.borderline().is_some() {
+            self.validate_route(dungeon)?;
+        } else {
+            self.check_borderline_route(dungeon)?;
+        }
         ensure!(self.loaded && self.cleared.is_none(), "当前不在战斗");
         ensure!(self.dead, "角色尚未死亡");
         if dungeon.tutorial.is_none() {
@@ -65,6 +69,12 @@ impl Run {
                 && self.map == next.map,
             "单人副本复活状态无效"
         );
+        if self.borderline_route.is_some() {
+            let mut expected = self.clone();
+            expected.dead = false;
+            expected.mark_checkpoint(next.checkpoint_at);
+            ensure!(&expected == next, "异面边界复活前后原局不符");
+        }
         wallet.revival_coins = wallet
             .revival_coins
             .checked_sub(1)

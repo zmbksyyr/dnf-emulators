@@ -470,6 +470,7 @@ impl App {
                     &quests.completed,
                     &quests.active,
                     fame,
+                    Some(role.level),
                 )?);
             }
             if matches!(op, 31 | 32 | 34) {

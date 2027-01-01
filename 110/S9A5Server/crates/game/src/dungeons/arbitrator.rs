@@ -174,14 +174,16 @@ impl Progress {
         Ok(())
     }
 
-    fn checked(&mut self, dungeon: &SoloDungeon, character: u16) -> Result<&mut Visit> {
+    // run_id 由调用方的原局回执提供，防止上一局的加载和清场动作落到下一局。
+    fn checked(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<&mut Visit> {
         let rule = dungeon.arbitrator().context("缺少仲裁者专用入口")?;
         let visit = self.visit.as_mut().context("缺少原战局")?;
         let run = &visit.run;
         ensure!(
             character != 0
                 && character == self.character
-                && run.id != 0
+                && run_id != 0
+                && run.id == run_id
                 && visit.origin == Some((dungeon.town, dungeon.area))
                 && run.maze() == Some(dungeon.maze)
                 && (visit.leader, visit.target) == (rule.pillar.leader, rule.pillar.target)
@@ -216,28 +218,28 @@ impl Progress {
         Ok(visit)
     }
 
-    pub fn resume(&mut self, dungeon: &SoloDungeon, character: u16, now: u64) -> Result<()> {
-        self.checked(dungeon, character)?.run.resume(dungeon, now)
+    pub fn resume(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, now: u64) -> Result<()> {
+        self.checked(dungeon, character, run_id)?.run.resume(dungeon, now)
     }
 
-    pub fn confirm_loaded(&mut self) -> Result<bool> {
-        let visit = self.visit.as_mut().context("缺少原战局")?;
-        ensure!(visit.origin.is_some(), "仲裁者缺少原入口");
+    pub fn confirm_loaded(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<bool> {
+        let visit = self.checked(dungeon, character, run_id)?;
         Ok(visit.run.confirm_loaded())
     }
 
-    pub fn walk(&mut self, dungeon: &SoloDungeon, character: u16, cell: [u8; 2]) -> Result<()> {
-        self.checked(dungeon, character)?.run.walk(dungeon, cell)
+    pub fn walk(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64, cell: [u8; 2]) -> Result<()> {
+        self.checked(dungeon, character, run_id)?.run.walk(dungeon, cell)
     }
 
     pub fn kill(
         &mut self,
         dungeon: &SoloDungeon,
         character: u16,
+        run_id: u64,
         key: u16,
         now: u64,
     ) -> Result<Option<Defeat>> {
-        let visit = self.checked(dungeon, character)?;
+        let visit = self.checked(dungeon, character, run_id)?;
         let run = &mut visit.run;
         let room = &dungeon.rooms[run.room];
         let actors = run.current_monsters(room);
@@ -258,8 +260,8 @@ impl Progress {
         run.kill(dungeon, key, now, false, false)
     }
 
-    pub fn finish(&mut self, dungeon: &SoloDungeon, character: u16) -> Result<Advance> {
-        let visit = self.checked(dungeon, character)?;
+    pub fn finish(&mut self, dungeon: &SoloDungeon, character: u16, run_id: u64) -> Result<Advance> {
+        let visit = self.checked(dungeon, character, run_id)?;
         let run = &mut visit.run;
         ensure!(
             !run.dead

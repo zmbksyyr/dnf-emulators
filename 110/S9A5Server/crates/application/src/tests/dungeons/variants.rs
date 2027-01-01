@@ -7,6 +7,7 @@ use anyhow::Result;
 fn v50_arbitrator_menu_permission_reject_cancel_reopen() -> Result<()> {
     const ARBITRATOR: u32 = 100003305;
     const STORY: u32 = 100003395;
+    use game::Repository;
     use resources::quests::quest_progress_id;
     let mut app = App::fixture_from_config(&Config {
         database: ":memory:".into(),
@@ -103,6 +104,44 @@ fn v50_arbitrator_menu_permission_reject_cancel_reopen() -> Result<()> {
     assert_eq!(s.town_region(), Some((78, 0)));
     assert!(s.solo.is_none() && app.db.solo_run(id, ARBITRATOR)?.is_none());
     assert_eq!(app.db.progress(id, quest_progress_id(21117))?, active);
+    assert_eq!(app.db.assets(id)?, assets);
+
+    // 菜单打开后存档角色状态改变，取消和下次预览须读取同一份最新资格快照。
+    assert_eq!(row(&menu_packet(&app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 109)?)), Some(1));
+    app.db.change(id, |role| {
+        role.level = 109;
+        Ok(())
+    })?;
+    assert_eq!(s.level(), Some(110));
+    let canceled = app.dispatch(&mut s, 132, &[], 110)?;
+    assert!(canceled.contains(&a(132, [1])));
+    assert_eq!(row(&menu_packet(&canceled)), None);
+    assert_eq!(row(&app.solo_permissions(&s)?), None);
+    if let Ok(opened) = app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 111) {
+        assert_eq!(row(&menu_packet(&opened)), None);
+        assert_eq!(row(&menu_packet(&app.dispatch(&mut s, 132, &[], 112)?)), None);
+    }
+    assert_eq!(s.scene, Scene::Town);
+    s.refresh_role(app.db.get(id)?);
+    app.db.change(id, |role| {
+        role.level = 110;
+        Ok(())
+    })?;
+    assert_eq!(s.level(), Some(109));
+    assert_eq!(row(&app.solo_permissions(&s)?), Some(1));
+    let current = app.town_entry(id)?;
+    assert_eq!(row(&app.solo_permissions_with_state(
+        &s, &current.quests.completed, &current.quests.active, current.fame, Some(current.role.level),
+    )?), Some(1));
+    let mut unbound = s.clone();
+    unbound.selected = None;
+    assert!(app.arbitrator_menu_here(&unbound, None).is_none());
+    let reopened = app.dispatch(&mut s, 15, &0u32.to_le_bytes(), 113)?;
+    assert!(reopened.contains(&a(15, [1])));
+    assert_eq!(row(&menu_packet(&reopened)), Some(1));
+    let canceled = app.dispatch(&mut s, 132, &[], 114)?;
+    assert_eq!(row(&menu_packet(&canceled)), Some(1));
+    assert!(s.solo.is_none() && app.db.solo_run(id, ARBITRATOR)?.is_none());
     assert_eq!(app.db.assets(id)?, assets);
     Ok(())
 }
@@ -217,6 +256,17 @@ fn arbitrator_menu_second_region_keeps_original_rows_rejects_entry_and_reopens()
     assert_eq!(serde_json::to_value(app.db.get(id)?)?, role);
     assert_eq!(app.db.quest_progress(id, app.quest_progress_ids())?, quests);
     assert!(app.db.solo_run(id, arbitrator::MENU_DUNGEON)?.is_none());
+    app.db.change(id, |role| {
+        role.level = 109;
+        Ok(())
+    })?;
+    assert_eq!(s.level(), Some(110));
+    assert_eq!(shown(&app.solo_permissions(&s)?), None);
+    app.db.change(id, |role| {
+        role.level = 110;
+        Ok(())
+    })?;
+    assert_eq!(shown(&app.solo_permissions(&s)?), expected);
     destination[4..8].copy_from_slice(&0u32.to_le_bytes());
     let moved = app.dispatch(&mut s, 36, &destination, 105)?;
     assert_eq!(shown(&menu_packet(&moved)), None);

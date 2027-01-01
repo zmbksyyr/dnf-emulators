@@ -306,7 +306,7 @@ impl App {
                 // 放在返城位置之后、技能书之前。
                 town.splice(town.len() - 1..town.len() - 1, updates);
                 town.push(self.solo_permissions_with_state(
-                    next, &entry.quests.completed, &entry.quests.active, fame,
+                    next, &entry.quests.completed, &entry.quests.active, fame, Some(role.level),
                 )?);
                 packets.extend(town);
                 Ok(())
