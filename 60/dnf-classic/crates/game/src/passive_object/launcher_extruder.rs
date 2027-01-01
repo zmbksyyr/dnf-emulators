@@ -1,4 +1,7 @@
 //! 600230 → D7D114。CNExtruder 的出生、蓄力、牵引、发射与爆炸共用一个身份。
+use crate::global::animation::SetAnimationCurrentTimeByFrame;
+use crate::global::attack::SetCurrentAttackPower;
+use crate::global::skill::GetSkill;
 use super::*;
 use crate::{
     character::{
@@ -48,7 +51,7 @@ impl Definition {
                 &a.read(&relative(owner, "Particle/Extruder.ptl")?)?,
             )?,
             velocity: sd.int("etd exp velocity")?,
-            plume: GraphicSource::load(a, &relative(owner, "Particle/ExtruderStone.ptl")?)?,
+            plume: crate::global::particle::CreateParticleCreater(a, &relative(owner, "Particle/ExtruderStone.ptl")?)?,
             start: [ani!("startcharge"), ani!("startfullcharge")],
             stone: [ani!("stone1"), ani!("stone2")],
         }))
@@ -80,7 +83,7 @@ impl State {
         let [radius, height, vx, vy] = [r.u16()?, r.u16()?, r.u16()?, r.u16()?].map(i32::from);
         Ok(Box::new(Self {
             size,
-            field: PullField::new(radius, [vx, vy], height),
+            field: crate::global::motion::AttractToMe(radius, [vx, vy], height),
             targets: BTreeMap::new(),
             started: 0,
             quality: 0,
@@ -98,17 +101,17 @@ impl State {
     }
 
     /// 667640…6678CE 的缩放只改变可见尺寸，球和爆炸的判交框另由 ADDAC0 改一次。
-    fn size(&self, phase: i32, t: i32, limit: i32) -> f32 {
+    fn size(&self, phase: u8, t: i32, limit: i32) -> f32 {
         let turn = (t / 50) as usize;
         match phase {
-            2 if t < 50 => interpolate_range(0.3, self.size[0], t, 50) as f32,
-            2 if t < limit => {
+            PassiveObject::EXTRUDER_CHARGE if t < 50 => interpolate_range(0.3, self.size[0], t, 50) as f32,
+            PassiveObject::EXTRUDER_CHARGE if t < limit => {
                 interpolate_range(self.size[0], self.size[1], t, limit) as f32
                     * [1., 1.05, 0.95, 1.05][turn % 4]
             }
-            2 if t - limit <= 100 => 1.2,
-            2 => self.size[1] * [0.9, 1.][((t - limit) / 50) as usize % 2],
-            3 => self.scale[0] * [1., 0.9][turn % 2],
+            PassiveObject::EXTRUDER_CHARGE if t - limit <= 100 => 1.2,
+            PassiveObject::EXTRUDER_CHARGE => self.size[1] * [0.9, 1.][((t - limit) / 50) as usize % 2],
+            PassiveObject::EXTRUDER_FLY => self.scale[0] * [1., 0.9][turn % 2],
             _ => {
                 interpolate_range(self.scale[0], self.scale[0] * 0.3, t, 330) as f32
                     * [1., 0.9, 1.1, 0.9][(t/40) as usize % 4]
@@ -118,6 +121,12 @@ impl State {
 }
 
 impl PassiveObject {
+    /// 600230 发射后保持同一球体和牵引目标列表，爆炸后才释放。
+    const EXTRUDER_CHARGE: u8 = crate::passive_object::state::FIRST_CUSTOM;
+    pub(crate) const EXTRUDER_FLY: u8 = 3;
+    const EXTRUDER_EXPLODE: u8 = 4;
+
+
     /// 666DCA…666E7D 在实例安装后覆写 ANI 的所有帧和当前缓存。
     fn extruder_layer(&mut self, d: &Definition, i: usize, order: i32, now: i32) -> Result<()> {
         self.launcher_layer(&d.clips[i], order, 0, now)?;
@@ -128,7 +137,7 @@ impl PassiveObject {
             12 | 13 => clock.set_flip_type(3),
             17 | 18 => clock.set_flip_type(1),
             6..=9 => {
-                clock.seek_to_frame((self.random.next_value() % 8) as i32, now)?;
+                SetAnimationCurrentTimeByFrame(clock, (self.random.next_value() % 8) as i32, now)?;
             }
             _ => {}
         }
@@ -156,7 +165,7 @@ impl PassiveObject {
         s.local_owner = local_owner;
         self.attack_enabled = false;
         self.vanish_on_collision = false;
-        self.received_state = Some(2);
+        self.received_state = Some(PassiveObject::EXTRUDER_CHARGE);
         self.launcher_motion(&d.clips[0], now)?;
         self.animation.as_mut().unwrap().set_flip_type(5);
         for i in 1..=4 {
@@ -181,7 +190,7 @@ impl PassiveObject {
             return Ok(());
         }
         s.full = true;
-        self.attached.retain(|l| l.layer != 5);
+        AttachedAnimation::removeLayerAnimation(&mut self.attached, 5);
         if s.quality == 2 {
             self.extruder_layer(d, 10, 7, now)?;
             self.extruder_layer(d, 11, 8, now)?;
@@ -192,15 +201,15 @@ impl PassiveObject {
     /// 7124F3…7126DB 的发射带七个值和可选的第八项命中修正。666100 按前一阶段切换。
     /// 非压缩量子炮和通用受击状态一交回公共分派。其余状态越段或重发时不改变物件。
     pub(crate) fn accepts_extruder_state(&self, state: u8, args: &[i32]) -> Option<bool> {
-        if state == 1 || self.additional.extruder.is_none() {
+        if state == crate::passive_object::state::DAMAGE || self.additional.extruder.is_none() {
             return None;
         }
         Some(!self.dead && match (self.received_state, state, args) {
-            (Some(2), 3, &[size, exp, life, damage, speed, _, full, ref tail @ ..]) => {
+            (Some(PassiveObject::EXTRUDER_CHARGE), PassiveObject::EXTRUDER_FLY, &[size, exp, life, damage, speed, _, full, ref tail @ ..]) => {
                 size > 0 && exp > 0 && life > 0 && damage >= 0 && speed >= 0
                     && (0..=1).contains(&full) && tail.len() <= 1
             }
-            (Some(3), 4, []) => true,
+            (Some(PassiveObject::EXTRUDER_FLY), PassiveObject::EXTRUDER_EXPLODE, []) => true,
             _ => false,
         })
     }
@@ -222,7 +231,7 @@ impl PassiveObject {
             .as_mut()
             .context("missing CNExtruder")?;
         match (self.received_state, state, args) {
-            (Some(2), 3, &[size, exp, life, damage, speed, angle, full, ref tail @ ..]) =>
+            (Some(PassiveObject::EXTRUDER_CHARGE), PassiveObject::EXTRUDER_FLY, &[size, exp, life, damage, speed, angle, full, ref tail @ ..]) =>
             {
                 s.started = now;
                 s.life = life;
@@ -243,22 +252,22 @@ impl PassiveObject {
                     .scale_boxes(size as f32 * 0.01);
                 if full == 1 {
                     self.full_extruder(&d, now)?;
-                    self.motion_emitters.push(MotionEmitter::new(
+                    crate::global::particle::AddParticleObject(MotionEmitter::new(
                         &d.plume,
                         stone_point(pos, right),
                         1.,
                         now,
-                    ));
+                    ), &mut self.motion_emitters);
                 } else {
                     self.additional.extruder.as_mut().unwrap().full = false;
                 }
             }
-            (Some(3), 4, []) => {
+            (Some(PassiveObject::EXTRUDER_FLY), PassiveObject::EXTRUDER_EXPLODE, []) => {
                 s.started = now;
                 self.attack_enabled = false;
                 self.motion_emitters.clear();
                 let mut attack = d.attack.clone();
-                attack.damage = s.damage as f32;
+                SetCurrentAttackPower(&mut attack, s.damage as f32);
                 attack.stuck += s.aim;
                 self.attack = Some(attack);
                 self.history.reset_for_attack();
@@ -298,8 +307,8 @@ impl PassiveObject {
 
     /// 665F00 与 6674DA 由同一控制席在碰墙或飞行到期时发布状态四。
     pub(super) fn stop_extruder(&mut self, now: i32) -> Result<()> {
-        if self.received_state == Some(3) && self.native_controls() {
-            self.extruder_state(4, &[], now)?;
+        if self.received_state == Some(PassiveObject::EXTRUDER_FLY) && self.native_controls() {
+            self.extruder_state(PassiveObject::EXTRUDER_EXPLODE, &[], now)?;
         }
         Ok(())
     }
@@ -328,7 +337,10 @@ impl PassiveObject {
             origin: self.position(), start: now, spans: [0, 0, 100],
             rgba: [255, 255, 255, 70], effect: 2, layer: dnf_pvf::town::Layer::Cover,
         });
-        if let Some(shake) = source.and_then(|src| src.skills.skills.get(&71)).and_then(|s|s.shake_screen(-1)) {
+        if let Some(shake) = source
+            .and_then(|src| GetSkill(src.skills, crate::jobs::gunner::EXTRUDER))
+            .and_then(|s| s.shake_screen(-1))
+        {
             self.outputs.push((
                 self.id,
                 self.position(),
@@ -363,10 +375,10 @@ impl PassiveObject {
             }
             return Ok(());
         }
-        let scale = s.size(phase.into(), t, self.level);
-        self.animation.as_mut().unwrap().image_rate = Some([scale; 2]);
+        let scale = s.size(phase, t, self.level);
+        self.animation.as_mut().unwrap().setImageRate([scale; 2]);
         for layer in self.attached.iter_mut().filter(|v| v.layer <= 4) {
-            layer.clock.image_rate = Some([scale; 2]);
+            layer.clock.setImageRate([scale; 2]);
         }
         s.targets.retain(|id, _| {
             self.scene
@@ -374,10 +386,10 @@ impl PassiveObject {
                 .any(|c| c.network == Some(*id) && c.alive && c.hp != Some(0))
         });
         match phase {
-            2 => {
+            PassiveObject::EXTRUDER_CHARGE => {
                 let full = t >= self.level && !s.full;
                 if s.quality > 0 && (!s.launched || full) {
-                    let mut a = d.start[usize::from(full)].independent(now, pos, right)?;
+                    let mut a = d.start[usize::from(full)].CreateDrawOnlyObject(now, pos, right)?;
                     a.animation.set_flip_type(3);
                     effects.push(a);
                 }
@@ -386,17 +398,17 @@ impl PassiveObject {
                     self.full_extruder(&d, now)?;
                 }
             }
-            3 => {
+            PassiveObject::EXTRUDER_FLY => {
                 let mut blocked=false;
                 for (id,hold) in &mut s.targets {
-                    if self.native_targets.iter().find(|target|target.candidate.network==Some(*id)).is_none_or(|target|target.state==9){
+                    if self.native_targets.iter().find(|target|target.candidate.network==Some(*id)).is_none_or(|target|target.state == crate::character::state::CharacterState::Down.native_code()){
                         blocked|=hold.advance(map,pos);
                     }
                 }
                 if s.full {
                     let mut at = stone_point(pos, right);
                     for emitter in &mut self.motion_emitters {
-                        emitter.point = at;
+                        crate::global::particle::SetCNRDObjectParticlePos(emitter, at);
                     }
                     if s.quality > 0
                         && if right {
@@ -410,7 +422,7 @@ impl PassiveObject {
                         at[2] = 0;
                         effects.push(
                             d.stone[(self.random.next_value() % 2) as usize]
-                                .independent(now, at, right)?,
+                                .CreateDrawOnlyObject(now, at, right)?,
                         );
                         s.next_x += [120, 80, 40][s.quality] * if right { 1 } else { -1 };
                     }
@@ -419,7 +431,7 @@ impl PassiveObject {
                     self.stop_extruder(now)?;
                 }
             }
-            4 if t >= 480 => self.explode_extruder(&d, now, source)?,
+            PassiveObject::EXTRUDER_EXPLODE if t >= 480 => self.explode_extruder(&d, now, source)?,
             _ => {}
         }
         Ok(())
@@ -427,7 +439,7 @@ impl PassiveObject {
 
     /// 666A30…666A77 对已在抓取表的受体不再施加区域牵引。
     pub(crate) fn extruder_pull(&self) -> bool {
-        matches!(self.received_state, Some(2 | 3))
+        matches!(self.received_state, Some(PassiveObject::EXTRUDER_CHARGE | PassiveObject::EXTRUDER_FLY))
             && self.additional.extruder.as_ref().is_some_and(|s| s.full)
     }
     /// 666D8E 以物件坐标替代角色坐标，其余阵营、扫描和余数沿用牵引公共实现。
@@ -463,7 +475,7 @@ impl PassiveObject {
         !stuck
             && !self.remote
             && !self.dead
-            && self.received_state == Some(3)
+            && self.received_state == Some(PassiveObject::EXTRUDER_FLY)
             && self
                 .additional
                 .extruder
@@ -472,7 +484,7 @@ impl PassiveObject {
     }
     /// 667560 同一目标仅登记一次，原点供释放和位置约束共用。
     fn add_extruder_target(&mut self, id: Identity) -> bool {
-        if self.dead || self.received_state != Some(3) {
+        if self.dead || self.received_state != Some(PassiveObject::EXTRUDER_FLY) {
             return false;
         }
         let Some(c) = self
@@ -506,6 +518,11 @@ impl PassiveObject {
         s.targets.insert(id,MovingHold::new(c.position,source));
         true
     }
+    /// 666C00 与 667C20 在球体自己的 1A 通知中用此编号传递牵引目标。
+    pub(crate) const EXTRUDER_TARGET: u8 = 0;
+    /// X-1压缩量子炮的球体发送目标通知时，两个身份字段占用的附加区字节数。
+    pub(crate) const EXTRUDER_TARGET_SIZE: usize = size_of::<[u16; 2]>();
+
     /// 666C00 以球体作为 1A 的来源，目标两个 WORD 按原顺序写入。
     pub(crate) fn extruder_hit(&mut self, id: Identity) {
         if self.collecting_extruder(id, false)
@@ -517,7 +534,7 @@ impl PassiveObject {
             self.messages.push(
                 SkillEffectPacket {
                     identity,
-                    skill: 0,
+                    skill: Self::EXTRUDER_TARGET,
                     data: [a, b, c, d],
                 }
                 .message(),
@@ -525,16 +542,16 @@ impl PassiveObject {
         }
     }
     /// 667C20 不允许接收端凭命中包另添目标。
-    pub fn receive_extruder_target(&mut self, p: SkillEffectPacket<4>) -> bool {
+    pub fn receive_extruder_target(&mut self, p: SkillEffectPacket<{ Self::EXTRUDER_TARGET_SIZE }>) -> bool {
         let [a, b, c, d] = p.data;
         self.remote
             && self.network_identity() == Some(p.identity)
-            && p.skill == 0
+            && p.skill == Self::EXTRUDER_TARGET
             && self.add_extruder_target([u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])])
     }
     /// 666CCF、666D1C 由爆炸命中或受体注销移除原抓取身份。
     pub(crate) fn release_extruder(&mut self,id:Identity){
-        if self.received_state==Some(4) && let Some(s)=&mut self.additional.extruder {
+        if self.received_state==Some(PassiveObject::EXTRUDER_EXPLODE) && let Some(s)=&mut self.additional.extruder {
             s.targets.remove(&id);
         }
     }
@@ -577,7 +594,7 @@ impl PassiveObject {
 impl ObjectWorld {
     /// 只为已抓到人的运动物件登记脚点，避免空场景每帧复制占地。
     pub(crate) fn needs_hold_feet(&self)->bool{
-        self.instances.iter().any(|o|o.needs_spear_feet()||!o.dead&&o.received_state==Some(3)&&o.additional.extruder.as_ref().is_some_and(|s|!s.targets.is_empty()))
+        self.instances.iter().any(|o|o.needs_spear_feet()||!o.dead&&o.received_state==Some(PassiveObject::EXTRUDER_FLY)&&o.additional.extruder.as_ref().is_some_and(|s|!s.targets.is_empty()))
     }
     /// 每帧读取一次角色、怪物和 APC 共同的场景库存。
     pub(crate) fn bind_hold_feet(&mut self,feet:&[HoldFoot]){

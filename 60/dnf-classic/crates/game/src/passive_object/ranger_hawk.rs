@@ -1,4 +1,22 @@
 //! 601340 → D7F064。双鹰回旋独立枪体的两段运动、攻击历史、图形和回收。
+/// 双鹰回旋按原飞行和返回状态接受接枪。
+const HAWK_OUTBOUND: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const HAWK_RETURN: u8 = 3;
+
+impl PassiveObject {
+    /// 601340 在装配、创建以及死亡左轮判定中使用相同的枪体编号。
+    pub(crate) const DOUBLE_GUNHAWK: u16 = 22254;
+
+    /// 双鹰回旋 15 的轮次从零开始。角色发送、枪体资源选择和接枪限制均使用同一末次。
+    pub(crate) const LAST_GUNHAWK_THROW: i32 = 2;
+}
+
+const LAST_THROW: usize = PassiveObject::LAST_GUNHAWK_THROW as usize;
+
+use crate::global::attack::SetAttackInfoHitDelayRateDamager;
+use crate::global::animation::{ProcAnimation, SetfRotateAngle};
+use crate::global::attack::SetCurrentAttackBonusRate;
+use crate::global::motion::GetUniformVelocity;
 use super::*;
 use crate::{interval_timer::IntervalTimer, numeric::truncate_i32, physics::MotionAxis};
 use dnf_protocol::peer::{ObjectMessage, SetStatePacket};
@@ -75,8 +93,8 @@ fn layer(
     angle: f32,
 ) -> Result<AttachedAnimation> {
     let mut clock = clip.start(now)?;
-    clock.rotation = angle;
-    clock.advance(now)?;
+    SetfRotateAngle(&mut clock, angle);
+    ProcAnimation(&mut clock, now)?;
     Ok(AttachedAnimation {
         offset,
         scale,
@@ -93,18 +111,6 @@ fn shot_interval(stage: usize, grade: usize) -> Result<i32> {
     let multiplier = [3, 2, 1, period[0]];
     Ok(period.get(stage).context("invalid DoubleGunhawk stage")?
         * multiplier.get(grade).context("invalid DoubleGunhawk grade")?)
-}
-
-/// 662A26 的十二种入参以同版 EXE 隔离执行值为准，不能将自动档改成高档。
-#[test]
-fn at_ranger_hawk_effect_grade() -> Result<()> {
-    for (stage, row) in [[150, 100, 50, 2500], [120, 80, 40, 2000], [90, 60, 30, 1500]].into_iter().enumerate() {
-        for (grade, expected) in row.into_iter().enumerate() {
-            assert_eq!(shot_interval(stage, grade)?, expected);
-        }
-    }
-    assert!(shot_interval(0, 4).is_err() && shot_interval(3, 0).is_err());
-    Ok(())
 }
 
 impl PassiveObject {
@@ -126,7 +132,7 @@ impl PassiveObject {
         });
         let [angle, out, hover, back, rx, ry, speed, interval, scale] = terms;
         ensure!(
-            number < 2 && stage < 3 && out > 0 && interval > 0,
+            number < 2 && stage <= LAST_THROW && out > 0 && interval > 0,
             "invalid DoubleGunhawk parameters"
         );
         let shot_ms = shot_interval(stage, quality)?;
@@ -134,14 +140,14 @@ impl PassiveObject {
         if !self.motion.right {
             angle = 180 - angle;
         }
-        self.play_effect_motion(&c.spin[number * 3 + stage], now)?;
+        self.play_effect_motion(&c.spin[number * (LAST_THROW + 1) + stage], now)?;
         self.attached
             .push(layer(&c.gun[number], now, -1, [0; 2], 1., 0.)?);
         let atk = self.attack.as_mut().context("missing DoubleGunhawk ATK")?;
-        atk.damage_bonus = bonus;
-        atk.hit_scale = scale as f32 * 0.01;
+        SetCurrentAttackBonusRate(atk, bonus);
+        SetAttackInfoHitDelayRateDamager(atk, scale as f32 * 0.01);
         self.native_hit_pause = Some(false);
-        self.received_state = Some(2);
+        self.received_state = Some(HAWK_OUTBOUND);
         // 6626F0 的返回状态沿用同一计时器，出发、悬停和返回共同决定命中次数上限。
         self.begin_contact_series(1 + ((out + hover + back) / interval) as usize);
         let acceleration = speed * 1000 / out;
@@ -169,7 +175,7 @@ impl PassiveObject {
             self.position(),
             self.motion.right,
             Command::Sound(
-                if stage == 2 {
+                if stage == LAST_THROW {
                     "GUNHAWK_3"
                 } else {
                     "GUNHAWK_12"
@@ -184,8 +190,8 @@ impl PassiveObject {
     pub(crate) fn gunhawk_in_reach(&self, parent: [i32; 3]) -> bool {
         self.gunhawk.as_ref().is_some_and(|f| {
             !self.dead
-                && f.stage < 2
-                && self.received_state == Some(3)
+                && f.stage < LAST_THROW
+                && self.received_state == Some(HAWK_RETURN)
                 && (0..2).all(|i| self.position()[i].abs_diff(parent[i]) <= f.radius[i] as u32)
         })
     }
@@ -194,14 +200,14 @@ impl PassiveObject {
     pub(crate) fn caught_gunhawk(&self) -> bool {
         self.gunhawk
             .as_ref()
-            .is_some_and(|f| !self.dead && f.stage < 2 && self.received_state == Some(3))
+            .is_some_and(|f| !self.dead && f.stage < LAST_THROW && self.received_state == Some(HAWK_RETURN))
     }
 
     /// 66266D 只接受一次携带平面角度的状态 3，拒绝重入。
     pub(crate) fn accepts_gunhawk_state(&self, state: u8, args: &[i32]) -> bool {
         self.gunhawk.is_some()
-            && self.received_state == Some(2)
-            && state == 3
+            && self.received_state == Some(HAWK_OUTBOUND)
+            && state == HAWK_RETURN
             && matches!(args, [-180 | 0..=359])
     }
 
@@ -215,7 +221,7 @@ impl PassiveObject {
         f.started = now;
         f.offset = [0;2]; // 662647 退出状态 2 即清除 4A6A60 写入的偏移。
         f.axes = axes(self.motion.position, args[0], 0, f.acceleration, -1);
-        self.received_state = Some(3);
+        self.received_state = Some(HAWK_RETURN);
         Ok(())
     }
 
@@ -248,11 +254,14 @@ impl PassiveObject {
         }
         let age = now.wrapping_sub(f.started);
         let [out, hover, back] = f.duration;
-        if self.received_state==Some(2) && age>=out {
-            let t=crate::animation::triangle_phase(now.wrapping_sub(self.motion.spawn.at) as u32 as u64,150)? as i32;
-            f.offset=[(-5.,5.),(0.,1.)].map(|(from,to)|truncate_i32(crate::random::interpolate_range(from,to,t,150)));
+        if self.received_state == Some(HAWK_OUTBOUND) && age >= out {
+            let t = crate::animation::triangle_phase(
+                now.wrapping_sub(self.motion.spawn.at) as u32 as u64,
+                150,
+            )? as i32;
+            f.offset = [(-5., 5.), (0., 1.)].map(|(from, to)| GetUniformVelocity(from, to, t, 150));
         }
-        if self.received_state == Some(2) && age >= out + hover && !self.remote {
+        if self.received_state == Some(HAWK_OUTBOUND) && age >= out + hover && !self.remote {
             let from = self.position();
             // 408620 两向均为严格比较。施放者和枪同一 X 时仍按 4085D0 的真实纵深角返回。
             let dx = parent[0] - from[0];
@@ -268,21 +277,21 @@ impl PassiveObject {
                     ObjectMessage::State(SetStatePacket {
                         network_id,
                         object_id,
-                        state: 3,
+                        state: HAWK_RETURN,
                         arguments: vec![angle],
                     })
                     .message()?,
                 );
             }
-            self.gunhawk_return(3, &[angle], now)?;
-        } else if self.received_state == Some(3) && age >= back && !self.remote {
+            self.gunhawk_return(HAWK_RETURN, &[angle], now)?;
+        } else if self.received_state == Some(HAWK_RETURN) && age >= back && !self.remote {
             return self.destroy();
         }
         let f = self.gunhawk.as_mut().unwrap();
-        if f.hits.check(now) {
+        if f.hits.isOnEvent(now) {
             self.history.reset_for_attack();
         }
-        if !f.shots.check(now) {
+        if !f.shots.isOnEvent(now) {
             return Ok(());
         }
         let factory::Class::CNDoubleGunhawk(c) = &self.definition.class else {
@@ -294,7 +303,7 @@ impl PassiveObject {
         let x = truncate_i32(cos * radius);
         let y = truncate_i32(sin * radius * f64::from([0.29_f32, 0.4][f.number]));
         let fire = self.random.next_value() as usize % 4;
-        let rotation = f64::from(-y).atan2(f64::from(x)) as f32;
+        let rotation = crate::global::math::Atan2(f64::from(-y), f64::from(x)) as f32;
         self.attached.push(layer(
             &c.fire[fire],
             now,
@@ -305,7 +314,7 @@ impl PassiveObject {
         )?);
         let count = f.shots.count();
         // 66300C 此处查当帧档位，周期保持 662A26 创建时的取值。
-        if f.stage == 2 && f.quality == 2 && count % 4 == 1 {
+        if f.stage == LAST_THROW && f.quality == 2 && count % 4 == 1 {
             self.attached.retain(|l| l.path != c.dodge.path);
             self.attached.push(layer(&c.dodge, now, 1, [0; 2], 1., 0.)?);
         }
@@ -320,3 +329,6 @@ impl PassiveObject {
         Ok(())
     }
 }
+
+#[cfg(test)]
+include!("ranger_hawk_test.rs");

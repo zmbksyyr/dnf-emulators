@@ -1,4 +1,12 @@
 //! 641160、640640。范围、扫描时钟、属性和附层均由场地对象持有。
+
+const APPEAR: u8 = 0;
+const STAY: u8 = 1;
+const DISAPPEAR: u8 = 2;
+
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::attack::SetCurrentAttackBonusRate;
+use crate::global::skill::{GetAttackBonusRate, GetSkill};
 use super::*;
 use crate::character::equipment_effects::{
     AuraActor, AuraChanges, AuraSource, CNRDAuraModule, object_in_range,
@@ -6,6 +14,7 @@ use crate::character::equipment_effects::{
 use dnf_pvf::equipment::{ChangeStatus, ItemAura};
 
 #[cfg(test)]
+#[path = "khazan/khazan_test.rs"]
 mod tests;
 
 /// +104 的第六个参数与层号独立。同一层号可同时用于鬼神和脚下的阵圈。
@@ -68,7 +77,7 @@ impl FieldMotions {
         age: i32,
         duration: i32,
     ) -> Result<()> {
-        if *phase == 0 && age >= self.appear.last().unwrap().clip.duration_ms() {
+        if *phase == APPEAR && age >= self.appear.last().unwrap().clip.duration_ms() {
             layers.retain(|e| {
                 !self
                     .appear
@@ -76,11 +85,11 @@ impl FieldMotions {
                     .any(|c| Arc::ptr_eq(&e.clock.clip, &c.clip))
             });
             layers.push(Self::ground(&self.stay, now)?);
-            *phase = 1;
-        } else if *phase == 1 && age >= duration - self.disappear.clip.duration_ms() {
+            *phase = STAY;
+        } else if *phase == STAY && age >= duration - self.disappear.clip.duration_ms() {
             layers.retain(|e| !Arc::ptr_eq(&e.clock.clip, &self.stay.clip));
             layers.push(Self::ground(&self.disappear, now)?);
-            *phase = 2;
+            *phase = DISAPPEAR;
         }
         Ok(())
     }
@@ -168,7 +177,7 @@ impl PassiveObject {
         clips.start(&mut self.attached, self.motion.spawn.at)?;
         self.khazan = Some(Box::new(Field {
             duration,
-            phase: 0,
+            phase: APPEAR,
             initialized: false,
             scale,
             effects: None,
@@ -221,11 +230,11 @@ impl PassiveObject {
             matches!(self.definition.index, 20011 | 20013),
             "invalid aura field"
         );
-        let change = |kind, value| ChangeStatus {
+        let change = |kind, value| crate::global::status::CreateChangeStatus(
             kind,
-            percent: false,
-            value: value as f32,
-        };
+            false,
+            value as f32,
+        );
         // 641368、5C1E00 普戾蒙降低异常抗性和魔防。卡赞提高力量和智力。
         let enemy = self.definition.index == 20013;
         let direct = !enemy && mode == 4;
@@ -238,9 +247,12 @@ impl PassiveObject {
             }
         };
         let (first, second) = if enemy {
-            (change(26, -first), change(32, -scaled(second, 1)))
+            (
+                change(stat::ALL_ACTIVE_STATUS_RESISTANCE, -first),
+                change(stat::MAGICAL_DEFENSE, -scaled(second, 1)),
+            )
         } else {
-            (change(0, scaled(first, 3)), change(1, scaled(second, 5)))
+            (change(stat::STRENGTH, scaled(first, 3)), change(stat::INTELLIGENCE, scaled(second, 5)))
         };
         let spawn = self.motion.spawn.at;
         self.start_field_motion(duration, radius as f32 * (1. / 233.))?;
@@ -303,10 +315,13 @@ impl PassiveObject {
         }
         if saya
             && let Some(source) = source
-            && let Some(skill) = source.skills.skills.get(&36)
+            && let Some(skill) = GetSkill(source.skills, crate::jobs::constants::swordman::SAYA)
         {
             let attack = self.attack.as_mut().context("missing Saya attack")?;
-            attack.damage_bonus = skill.attack_percent(0, Some(source.modifier)) - 100;
+            SetCurrentAttackBonusRate(
+                attack,
+                GetAttackBonusRate(skill, 0, Some(source.modifier)) - 100,
+            );
         }
         Ok(())
     }
@@ -409,7 +424,7 @@ impl PassiveObject {
 
     /// 已进入消失段的对象不能重复供技能计数。
     pub(crate) fn active_field(&self) -> bool {
-        !self.dead && self.khazan.as_ref().is_some_and(|f| f.phase < 2)
+        !self.dead && self.khazan.as_ref().is_some_and(|f| f.phase < DISAPPEAR)
     }
 
     /// 827D5D 只接受 CNGhost，上层场地使用 641160 安装的同一半径。
@@ -437,13 +452,13 @@ impl PassiveObject {
         }
         let age = now.wrapping_sub(self.motion.spawn.at);
         let alpha = match field.phase {
-            0 => crate::random::interpolate_range(
+            APPEAR => crate::random::interpolate_range(
                 0.,
                 180.,
                 age,
                 motions.appear.last()?.clip.duration_ms(),
             ),
-            2 => {
+            DISAPPEAR => {
                 let span = motions.disappear.clip.duration_ms();
                 crate::random::interpolate_range(180., 0., age - (field.duration - span), span)
             }
@@ -522,59 +537,5 @@ impl PassiveObject {
     }
 }
 
-/// 只驱动真实 OBJ 的绘制阶段。萨亚和罗刹不借用卡赞属性或播放卡赞的声音。
-#[test]
-fn swordman_field_layers() -> Result<()> {
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    for index in [20011, 20012, 20013, 20040] {
-        let def = Arc::new(ObjectDefinition::load(&pvf, index)?);
-        let mut world = ObjectWorld::default();
-        world.create(def.clone(), [0.; 3], true, 0)?;
-        let rasa = index == 20040;
-        let o = &mut world.instances[0];
-        assert_eq!(o.animation.is_some(), rasa);
-        let scale = 250. / 233.;
-        o.start_field_motion(20000, scale)?;
-        assert_eq!(o.body_scale(), if rasa { scale } else { 1. });
-        assert_eq!(o.field_scale(), Some(scale));
-        for (now, phase, alpha) in [
-            (0, 0, 0),
-            (520, 0, 90),
-            (1040, 1, 180),
-            (19680, 2, 180),
-            (19840, 2, 90),
-        ] {
-            world.advance(now, [0; 3], true)?;
-            let o = &world.instances[0];
-            let mut slots = o
-                .attached
-                .iter()
-                .map(|a| {
-                    assert_eq!(o.ghost_alpha(&a.clock, now), (!a.ground).then_some(alpha));
-                    let slot = def
-                        .document
-                        .motions
-                        .iter()
-                        .position(|name| a.path == relative(&def.owner, name).unwrap())
-                        .unwrap();
-                    (slot, a.layer, a.ground)
-                })
-                .collect::<Vec<_>>();
-            // 主体换帧会重排附层容器。核对 +1C 地面遍历、+18 普通遍历各自的绘制次序。
-            slots.sort_by_key(|&(_, order, ground)| (!ground, order));
-            let expected = if rasa {
-                vec![(phase, 1, true), (3, 2, false), (4, 3, false)]
-            } else if phase == 0 {
-                vec![(2, 1, true), (3, 2, true), (1, 1, false), (0, 2, false)]
-            } else {
-                vec![(3 + phase, 2, true), (1, 1, false), (0, 2, false)]
-            };
-            assert_eq!(slots, expected, "object {index} at {now}");
-            assert!(world.object_auras().next().is_none());
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+include!("khazan_test.rs");

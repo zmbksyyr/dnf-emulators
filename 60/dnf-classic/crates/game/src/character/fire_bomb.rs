@@ -1,4 +1,6 @@
 //! CNFireBomb：5B8E30、5B8CC0、5B8BA0。接触计数、衰减和无所有者爆炸供原生调用者共用。
+use crate::global::animation::{CreateAnimation, IsEnd, ProcAnimation};
+use crate::global::object::IsMyControlObject;
 use crate::{
     animation::{AnimationClip, CNRDAnimation},
     jobs::player::PlayerCharacter,
@@ -78,8 +80,10 @@ impl CNFireBomb {
         ))
     }
     /// 5B85A0 收到 CNShootingStarExp 的接触通知后撤销整个计数效果，包括尚未凑满的标记。
-    pub(crate) fn explosion_contact(&mut self) {
-        self.marks.clear();
+    pub(crate) fn explosion_contact(&mut self, index: u32) {
+        if crate::passive_object::shooting_star_explosion(index) {
+            self.marks.clear();
+        }
     }
     /// 5B8C40 首次安装已经有一格；后续命中才调用 5B8CC0 的递增路径。
     fn new(definition: Arc<Definition>, now: i32) -> Result<Self> {
@@ -95,12 +99,12 @@ impl CNFireBomb {
     /// 每格的三份时钟只共享不可变 ANI，不共享当前帧、透明度和翻转缓存。
     fn push(&mut self, now: i32) -> Result<()> {
         let mut clocks = [
-            CNRDAnimation::new(self.definition.animations[0].clone(), now)?,
-            CNRDAnimation::new(self.definition.animations[1].clone(), now)?,
-            CNRDAnimation::new(self.definition.animations[2].clone(), now)?,
+            CreateAnimation(self.definition.animations[0].clone(), now)?,
+            CreateAnimation(self.definition.animations[1].clone(), now)?,
+            CreateAnimation(self.definition.animations[2].clone(), now)?,
         ];
         for clock in &mut clocks {
-            clock.advance(now)?;
+            ProcAnimation(clock, now)?;
         }
         self.marks.push((now, clocks));
         self.since = now;
@@ -114,7 +118,7 @@ impl CNFireBomb {
         }
         for (_, clocks) in &mut self.marks {
             for clock in clocks {
-                clock.advance(now)?;
+                ProcAnimation(clock, now)?;
             }
         }
         Ok(())
@@ -132,7 +136,7 @@ impl CNFireBomb {
                         .clamp(0, self.definition.interval)
                     / self.definition.interval) as u8;
             }
-            if !clocks[2].finished {
+            if !IsEnd(&clocks[2]) {
                 out.push(Visual {
                     path: PATHS[2],
                     clock: clocks[2].clone(),
@@ -176,7 +180,7 @@ impl PlayerCharacter {
         let pos = [x, y, z - 10];
         bomb.marks.clear();
         bomb.expected = Some(pos);
-        if self.runtime.controlling {
+        if IsMyControlObject(&self.runtime) {
             let net = 0;
             self.objects.create_unowned(
                 bomb.definition.object.clone(),

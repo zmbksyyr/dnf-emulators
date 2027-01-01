@@ -1,4 +1,8 @@
 //! 原生对象的活动接口和场景库存按帧共享；不为每颗投射物重扫整张地图。
+use crate::global::motion::IsMovablePosCollisionObject;
+use crate::global::object::{GetDirection, GetState, IsMyControlObject};
+use crate::global::state::{AddSetStatePacketActiveObject, AddSetStatePacketCollisionObject};
+use crate::global::status::{IsSetActiveStatus, IsValidActiveStatus, sendSetActiveStatusPacket};
 use super::*;
 use crate::action::{Candidate, Key, Kind};
 use crate::character::active_status::ActiveStatus;
@@ -38,15 +42,28 @@ fn actor_command(
 ) -> Result<()> {
     let r = &mut p.runtime;
     match command {
-        NativeTargetAction::ElementTolerance{change,sound} if r.controlling => {
-            r.change_element_tolerance(change,sound)?;
+        NativeTargetAction::ElementTolerance { change, sound } if IsMyControlObject(r) => {
+            r.change_element_tolerance(change, sound)?;
         }
-        NativeTargetAction::TryActiveStatus{slot,source} => {
-            r.try_active_status(&slot,source)?;
+        NativeTargetAction::TryActiveStatus { slot, source } => {
+            IsSetActiveStatus(r, &slot, source)?;
         }
-        NativeTargetAction::ActiveStatus{slot,source,request} => {
-            if request {r.request_active_status(&slot,source)?;}
-            else {r.set_active_status(ActiveStatus::from_id(slot.status)?,slot.level,slot.duration,&slot.parameters,source)?;}
+        NativeTargetAction::ActiveStatus {
+            slot,
+            source,
+            request,
+        } => {
+            if request {
+                sendSetActiveStatusPacket(r, &slot, source)?;
+            } else {
+                r.set_active_status(
+                    ActiveStatus::from_id(slot.status)?,
+                    slot.level,
+                    slot.duration,
+                    &slot.parameters,
+                    source,
+                )?;
+            }
         }
         NativeTargetAction::State {
             state,
@@ -57,7 +74,8 @@ fn actor_command(
             submit,
         } => {
             ensure!(diagnostic == 0, "unexpected native state diagnostic");
-            if r.queue.request(
+            if AddSetStatePacketCollisionObject(
+                &mut r.queue,
                 crate::character::state::CharacterState::from_native(state.into()),
                 arguments,
                 priority,
@@ -69,7 +87,7 @@ fn actor_command(
                 }
             }
         }
-        NativeTargetAction::Hp { value, damage, .. } if r.controlling => {
+        NativeTargetAction::Hp { value, damage, .. } if IsMyControlObject(r) => {
             r.request_hp(hp_request(r.hp.value, value, damage), false)?;
         }
         NativeTargetAction::NativeChange { source, category, changes } => {
@@ -80,7 +98,7 @@ fn actor_command(
                 position,
                 ..r.collision_footprint()
             };
-            if forced || map.can_place_character(&foot, r.floating_height, &[]) {
+            if forced || IsMovablePosCollisionObject(map, &foot, r.floating_height, &[]) {
                 for (a, p) in r.physics.axes.iter_mut().zip(position) {
                     a.position = p as f32;
                 }
@@ -94,6 +112,9 @@ fn actor_command(
 /// 角色本体使用实际身份、生命和队伍；快照中的旧位置不能覆盖当前物理实例。
 pub(super) fn character(p: &PlayerCharacter, kind: Kind, team: u16) -> Option<NativeTarget> {
     let r = &p.runtime;
+    if !r.on_field() {
+        return None;
+    }
     let id = r.network_identity?;
     Some(NativeTarget {
         candidate: Candidate {
@@ -102,22 +123,22 @@ pub(super) fn character(p: &PlayerCharacter, kind: Kind, team: u16) -> Option<Na
             kind,
             team: Some(team.into()),
             position: r.position(),
-            right: r.resources.facing == MovementDirection::Right,
+            right: GetDirection(&r.resources) == MovementDirection::Right,
             level: r.level.into(),
             hp: Some(r.hp.value),
             max: r.attributes.integer("[hp max]").ok(),
             mp: Some(p.usage.mp.value),
             alive: !r.hp.dead,
-            confused: r.has_active_status(ActiveStatus::Confuse),
+            confused: IsValidActiveStatus(r, ActiveStatus::Confuse),
             master: None,
             ai_target: None,
             attack: Some((&r.resources.motions.attack).into()),
             velocity: Some(r.physics.axes.map(|a| a.velocity)),
         },
-        state: r.action.state.native_code(),
+        state: GetState(&r.action).native_code(),
         height: r.height,
-        sleeping: r.has_active_status(ActiveStatus::Sleep),
-        grabbable: crate::character::grab::Grab::eligible(r),
+        sleeping: IsValidActiveStatus(r, ActiveStatus::Sleep),
+        grabbable: r.scene_allows_hit() && crate::character::grab::Grab::eligible(r),
     })
 }
 
@@ -175,7 +196,7 @@ impl Battle {
                 let value = if let Some(p) = actor {
                     (
                         p.runtime.queue.clone(),
-                        p.runtime.controlling,
+                        IsMyControlObject(&p.runtime),
                         false,
                         source,
                     )
@@ -191,7 +212,13 @@ impl Battle {
                             0x111
                         });
                     if monster.is_some_and(|m| m.hp <= 0) {
-                        queue.request(CharacterState::Dead, Vec::new(), 3, true, false);
+                        AddSetStatePacketActiveObject(
+                            &mut queue,
+                            CharacterState::Dead,
+                            Vec::new(),
+                            3,
+                            true,
+                        );
                     }
                     (
                         queue,
@@ -204,7 +231,8 @@ impl Battle {
                 queues.len() - 1
             };
             let (queue, controlled, touched, sender) = &mut queues[at].1;
-            if queue.request(
+            if AddSetStatePacketCollisionObject(
+                queue,
                 CharacterState::from_native(state.into()),
                 arguments,
                 priority,
@@ -319,9 +347,9 @@ impl Battle {
         for (source, c) in &requests {
             let target_control =
                 player.runtime.network_identity.map(Key::Character) == Some(c.target)
-                    && player.runtime.controlling
+                    && IsMyControlObject(&player.runtime)
                     || self.apcs.iter().any(|a| {
-                        Key::Character(a.identity()) == c.target && a.player.runtime.controlling
+                        Key::Character(a.identity()) == c.target && IsMyControlObject(&a.player.runtime)
                     })
                     || self.monsters.iter().any(|m| {
                         Key::Monster(m.identity()) == c.target && m.master() == Some(local)
@@ -348,18 +376,14 @@ impl Battle {
             {
                 let target =
                     if player.runtime.network_identity.map(Key::Character) == Some(c.target) {
-                        character(
-                            player,
-                            Kind::Character(0),
-                            player.runtime.combat_team(),
-                        )
-                        .map(|t| (t.candidate, player.runtime.controlling))
+                        character(player, Kind::Character(0), player.runtime.combat_team())
+                            .map(|t| (t.candidate, IsMyControlObject(&player.runtime)))
                     } else if let Some(a) = self
                         .apcs
                         .iter()
                         .find(|a| Key::Character(a.identity()) == c.target)
                     {
-                        Some((a.candidate()?, a.player.runtime.controlling))
+                        Some((a.candidate()?, IsMyControlObject(&a.player.runtime)))
                     } else if let Some(m) = self
                         .monsters
                         .iter()
@@ -399,7 +423,7 @@ impl Battle {
                         },
                         0,
                     );
-                    report.applied = damage.wrapping_abs();
+                    report.applied = crate::global::math::Abs(*damage);
                     self.summons.native_reports.push((report, target.position));
                     if self.roster.members.iter().flatten().count() > 1 {
                         self.summons.created.push(report.message());
@@ -479,7 +503,9 @@ impl Battle {
                             position,
                             ..m.footprint()
                         };
-                        if forced || map.can_place_character(&foot, m.data.floating_height, &[]) {
+                        if forced
+                            || IsMovablePosCollisionObject(map, &foot, m.data.floating_height, &[])
+                        {
                             m.position = position.map(|v| v as f32);
                         }
                     }
@@ -524,6 +550,17 @@ impl Battle {
         actor: &mut PlayerCharacter,
         map: &CNRDMap,
     ) -> Result<Option<bool>> {
+        self.receive_native_state_for(sender, p, std::iter::once(actor), map)
+    }
+
+    /// 05h 强制状态的许可只与发出席和物件声明有关，确认一次后再按双标识取实际受体。
+    pub fn receive_native_state_for<'a>(
+        &'a mut self,
+        sender: u16,
+        p: &SetStatePacket,
+        actors: impl Iterator<Item = &'a mut PlayerCharacter>,
+        map: &CNRDMap,
+    ) -> Result<Option<bool>> {
         let Some(seat) = self.roster.members.iter().position(|a| *a == Some(sender)) else {
             return Ok(Some(false));
         };
@@ -536,28 +573,14 @@ impl Battle {
             return Ok(None);
         }
         let id = [p.network_id, p.object_id];
-        if actor.runtime.network_identity == Some(id) {
+        let mut actors = actors;
+        let actor = actors.find(|a| a.runtime.network_identity == Some(id)).or_else(|| {
+            self.apcs.iter_mut().find(|a| a.identity() == id && !a.acknowledged)
+                .map(|a| &mut a.player)
+        });
+        if let Some(actor) = actor {
             actor_command(
                 actor,
-                NativeTargetAction::State {
-                    state: p.state,
-                    arguments: p.arguments.clone(),
-                    priority: 3,
-                    force: true,
-                    diagnostic: 0,
-                    submit: true,
-                },
-                map,
-            )?;
-            return Ok(Some(true));
-        }
-        if let Some(a) = self
-            .apcs
-            .iter_mut()
-            .find(|a| a.identity() == id && !a.acknowledged)
-        {
-            actor_command(
-                &mut a.player,
                 NativeTargetAction::State {
                     state: p.state,
                     arguments: p.arguments.clone(),
@@ -626,7 +649,7 @@ impl Battle {
             if p.hp < 0 || p.hp > maximum || !f32::from_bits(p.contact_x_bits).is_finite() {
                 return Ok(false);
             }
-            if !r.controlling {
+            if !IsMyControlObject(r) {
                 r.assign_hp(p.hp, true);
                 r.damage
                     .labels
@@ -725,7 +748,7 @@ impl Battle {
         let actors=std::iter::once(player).chain(others.iter().copied()).chain(self.apcs.iter().map(|a|&a.player));
         if actors.clone().any(|p|p.objects.needs_hold_feet()) {
             for p in actors {
-                if let Some(id)=p.runtime.network_identity {feet.push((id,p.runtime.collision_footprint(),p.runtime.floating_height));}
+                if p.runtime.on_field() && let Some(id)=p.runtime.network_identity {feet.push((id,p.runtime.collision_footprint(),p.runtime.floating_height));}
             }
             feet.extend(self.monsters.iter().filter(|m|!m.acknowledged).map(|m|(m.identity(),m.footprint(),m.data.floating_height)));
         }

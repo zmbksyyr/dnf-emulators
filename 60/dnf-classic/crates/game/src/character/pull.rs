@@ -1,5 +1,5 @@
 //! 5AC4A0 的范围牵引和 5AC180 逐像素移动。牵引本身不会强制受控状态。
-use super::equipment_effects::{AuraActor, object_distance, scan_due};
+use super::equipment_effects::{AuraActor, scan_due};
 use crate::combat::target_kind::TargetKind;
 use crate::world::{CNRDMap, CollisionFootprint};
 use std::collections::BTreeMap;
@@ -21,6 +21,11 @@ struct PullClock {
 #[derive(Default)]
 pub(crate) struct ContactPulls(BTreeMap<[u16;2],([i32;2],[i32;2],PullClock)>);
 impl ContactPulls {
+    /// 房间只在仍有接触受体时准备位移快照，末次交付后的移除由 advance 负责。
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// 5ABDA0 刷新同一受体时重置余数，不能让两个相同的附加对象重复移动。
     pub(crate) fn attach(&mut self,id:[u16;2],target:[i32;2],speed:[i32;2],now:i32) {
         self.0.insert(id,(target,speed,PullClock{last:now,fraction:[0.;2]}));
@@ -111,7 +116,7 @@ impl PullField {
                     && accepts(target)
                     && self.allied_minimum_z.is_none_or(|z|z == -1 || target.position[2]>=z)
                     && (self.maximum_z == -1 || target.position[2] <= self.maximum_z)
-                    && object_distance(owner.position, target.position) <= self.radius
+                    && crate::global::motion::GetDistanceObject(owner.position, target.position, false) <= self.radius
                 {
                     self.members.insert(
                         target.identity,

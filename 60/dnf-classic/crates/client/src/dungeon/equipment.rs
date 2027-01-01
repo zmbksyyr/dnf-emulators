@@ -1,4 +1,9 @@
 //! 角色装备事件只从本机控制端发起。各队员以同一份穿戴声明回放已选中的条目。
+use dnf_game::global::animation::IsEnd;
+use dnf_game::global::motion::{GetVelocity, IsMovablePosCollisionObject};
+use dnf_game::global::object::{GetDirection, GetObjectTime, GetState, IsMyControlObject, getJob};
+use dnf_game::global::skill::{GetCastTime, GetSkill};
+use dnf_game::global::status::{IsValidActiveStatus, sendSetActiveStatusPacket};
 use super::*;
 use dnf_game::character::player_skill_environment::SkillInventory;
 use dnf_game::{
@@ -15,6 +20,7 @@ use dnf_protocol::{
 use dnf_pvf::equipment::EquipmentEffect as Effect;
 use std::collections::BTreeMap;
 #[cfg(test)]
+#[path = "equipment/equipment_test.rs"]
 pub(super) mod tests;
 mod native;
 
@@ -143,13 +149,13 @@ impl Materials {
 }
 
 /// 首房中已安装的角色均为同队，来源和目标始终使用网络对象的两段标识。
-fn actor(active: &ActiveCharacter, team: u16) -> Result<AuraActor> {
+fn actor(active: &ActiveCharacter) -> Result<AuraActor> {
     let r = &active.player.runtime;
     Ok(AuraActor {
         identity: r.network_identity.context("missing equipment owner")?,
         position: r.position(),
-        team,
-        excluded: r.hp.dead,
+        team: r.pvp_group.unwrap_or_default(),
+        excluded: !r.live_on_field(),
     })
 }
 
@@ -179,7 +185,7 @@ pub(super) fn attack_context(other: &ActiveCharacter, attack: &AttackInfo) -> Ev
 impl DungeonScene {
     /// 项目扩展随可靠命中队列分发，不依赖怪物目标、房主或当前控制者。
     pub(super) fn publish_timed_equipment(&mut self, local: &ActiveCharacter, now: i32) -> Result<()> {
-        if self.others.is_empty() || !local.player.runtime.controlling {
+        if self.others.is_empty() || !IsMyControlObject(&local.player.runtime) {
             return Ok(());
         }
         let owner = local.player.runtime.network_identity.context("missing equipment owner")?;
@@ -198,7 +204,7 @@ impl DungeonScene {
 
     /// 复用可靠装备状态通道。只有档位改变或重发房间基准时才同步，不向队友公开库存。
     pub(super) fn publish_quick_slots(&mut self, local: &ActiveCharacter) -> Result<()> {
-        if self.others.is_empty() || !local.player.runtime.controlling {
+        if self.others.is_empty() || !IsMyControlObject(&local.player.runtime) {
             return Ok(());
         }
         if let Some((slot, item, additional, count)) = local.attack_instances.quick_slot_state() {
@@ -231,7 +237,7 @@ impl DungeonScene {
             return Ok(false);
         };
         let actor = &mut member.active;
-        if actor.player.runtime.controlling
+        if IsMyControlObject(&actor.player.runtime)
             || actor.player.runtime.network_identity != Some(packet.owner)
         {
             return Ok(false);
@@ -259,8 +265,14 @@ impl DungeonScene {
         now: i32,
     ) -> Result<()> {
         use dnf_game::action::{Candidate, Key, Kind};
+        // 逐帧更新和消息交付都从房间重取这一刻的席位，不沿用上一次保护或轮换前的队伍。
+        if let Some(pvp) = &self.pvp {
+            for member in std::iter::once(&mut *local).chain(self.others.iter_mut().map(|m| &mut m.active)) {
+                pvp.install_participation(member, now)?;
+            }
+        }
         let timed = local.attack_instances.advance_status(now);
-        if local.player.runtime.controlling && !local.player.runtime.hp.dead {
+        if IsMyControlObject(&local.player.runtime) && !local.player.runtime.hp.dead {
             local.attack_instances.reserve_guard(|id,amount,duration|self.materials.reserve_status(id,amount,now,duration))?;
         }
         let quick = local.attack_instances.apply_quick_slots(&local.catalog, now);
@@ -303,14 +315,7 @@ impl DungeonScene {
         // 4954EE 的地下城玩家队伍为 0，与召唤物沿用相同的队伍域。
         let mut actors = members
             .iter()
-            .map(|m| {
-                let mut a = actor(m, 0)?;
-                if let Some(p) = &self.pvp {
-                    a.team = p.team(m.actor_id)?;
-                    a.excluded |= !p.live(m.actor_id);
-                }
-                Ok(a)
-            })
+            .map(|m| actor(m))
             .collect::<Result<Vec<_>>>()?;
         let mut identities: Vec<_> = actors.iter().map(|a| a.identity).collect();
         self.summons.advance_on_map(now, &identities, Some(self.world.collision_map()))?;
@@ -321,7 +326,7 @@ impl DungeonScene {
             members[0].player.refresh_skill_delivery(&mut self.summons)?;
             if !self.summons.0.is_empty() {
                 for a in &self.combat.battle.apcs {
-                    if a.player.runtime.controlling && !a.acknowledged && !a.unsummoning() {
+                    if IsMyControlObject(&a.player.runtime) && !a.acknowledged && !a.unsummoning() {
                         a.player.refresh_skill_delivery(&mut self.summons)?;
                     }
                 }
@@ -357,9 +362,7 @@ impl DungeonScene {
         }
         // 5AC180 的牵引先落到角色和怪物，再为同帧判交、场地与 ACT 建立坐标快照。
         let collision = super::objects::blockers(members.iter().map(|m| &**m));
-        if members.iter().any(|m| m.player.charging_stand_alone() || m.player.objects.has_deflect_pull() || m.player.objects.has_black_hole_pull() || m.player.charging_strongest() || m.player.has_device_pull())
-            || self.combat.battle.apcs.iter().any(|a| a.player.charging_stand_alone() || a.player.objects.has_deflect_pull() || a.player.objects.has_black_hole_pull() || a.player.charging_strongest() || a.player.has_device_pull())
-        {
+        if self.combat.battle.needs_pull_targets(members.iter().map(|m| &m.player)) {
             self.combat.battle.append_aura_actors(&mut actors);
             self.combat.battle.advance_pull_fields(now, &actors,
                 members.iter_mut().map(|m| &mut m.player), self.world.collision_map(), &collision);
@@ -377,18 +380,20 @@ impl DungeonScene {
                 kind: Kind::Character(seat),
                 team: Some(i32::from(point.team)),
                 position: point.position,
-                right: r.resources.facing == MovementDirection::Right,
+                right: GetDirection(&r.resources) == MovementDirection::Right,
                 level: i32::from(r.level),
                 hp: Some(r.hp.value),
                 max: Some(r.attributes.integer("[hp max]")?),
                 mp: Some(m.player.usage.mp.value),
                 alive: !point.excluded,
-                confused: r
-                    .has_active_status(dnf_game::character::active_status::ActiveStatus::Confuse),
+                confused: IsValidActiveStatus(
+                    r,
+                    dnf_game::character::active_status::ActiveStatus::Confuse,
+                ),
                 master: None,
                 ai_target: None,
                 attack: Some((&r.resources.motions.attack).into()),
-                velocity: Some(std::array::from_fn(|i| r.physics.axes[i].velocity)),
+                velocity: Some(std::array::from_fn(|i| GetVelocity(&r.physics, i))),
             });
             scene.extend(
                 m.player
@@ -467,7 +472,8 @@ impl DungeonScene {
             let fixed = summon.document.categories.iter().any(|c| c == "[fixture]");
             let update = summon.appendages.advance(*me, &scene, now, |position| {
                 !fixed
-                    && map.can_place_character(
+                    && IsMovablePosCollisionObject(
+                        map,
                         &dnf_game::world::CollisionFootprint { position, ..foot },
                         summon.document.floating_height.unwrap_or_default(),
                         &collision,
@@ -508,7 +514,7 @@ impl DungeonScene {
                         let r = &m.player.runtime;
                         candidate.position = r.position();
                         candidate.hp = Some(r.hp.value);
-                        candidate.alive = !r.hp.dead;
+                        candidate.alive = r.live_on_field();
                     }
                 }
                 Key::Summon(id) => {
@@ -523,8 +529,8 @@ impl DungeonScene {
         let mut bodies = Vec::new();
         for (m, point) in members.iter().zip(&actors) {
             let r = &m.player.runtime;
-            if !r.hp.dead {
-                let damage = if r.hit_enabled && r.damage_box_enabled {
+            if r.live_on_field() {
+                let damage = if r.scene_allows_hit() && r.hit_enabled && r.damage_box_enabled {
                     r.resources
                         .motions
                         .current_frame()
@@ -611,19 +617,8 @@ impl DungeonScene {
             }
         }
         let bodies: std::sync::Arc<[_]> = bodies.into();
-        // 4EA230、64B984 共享目标高度。只在房间有人修得范围拘束或觉醒时收集。
-        use dnf_game::passive_object::HoldTarget;
-        let characters=members.iter().map(|a|&a.player).chain(self.combat.battle.apcs.iter().map(|a|&a.player));
-        let hold_targets: std::sync::Arc<[_]> = if characters.clone().any(|p|
-            p.objects.instances.iter().any(|o|o.definition.index==24019) ||
-            p.runtime.has_delayed_hits() ||
-            [57,73,74,88,105].iter().any(|k|p.runtime.skills.skills.get(k).is_some_and(|s|s.level>0))) {
-            characters.filter_map(|a|HoldTarget::character(&a.runtime))
-                .chain(self.combat.battle.monsters.iter().filter_map(|m|m.hold_target())).collect()
-        }else{std::sync::Arc::default()};
         for a in &mut self.combat.battle.apcs{
-            a.player.objects.hold_targets=hold_targets.clone();
-            a.player.objects.install_scene(a.identity(),!a.player.runtime.controlling,scene.clone());
+            a.player.objects.install_scene(a.identity(),!IsMyControlObject(&a.player.runtime),scene.clone());
             a.player.objects.install_bodies(bodies.clone());
         }
         if self.combat.battle.has_pending_sacrifice() || members.iter().any(|a|a.player.runtime.common_skills.has_area_changes())
@@ -631,9 +626,7 @@ impl DungeonScene {
             self.combat.battle.deliver_area_changes(members.iter_mut().map(|a| &mut a.player))?;
         }
         // 578320 只扫描活动对象。召唤槽、被动对象和场景触发器都不占玩家席位。
-        let fields = self.combat.battle.has_monster_auras()
-            || members.iter().any(|m| m.player.has_auras())
-            || self.combat.battle.apcs.iter().any(|a| a.player.has_auras());
+        let fields = self.combat.battle.needs_aura_targets(members.iter().map(|m| &m.player));
         if fields || members.iter().any(|m| !m.effects.auras.is_empty()) {
             self.combat.battle.append_aura_actors(&mut actors);
         }
@@ -643,11 +636,10 @@ impl DungeonScene {
                 .install_scene(point.identity, i != 0, scene.clone());
             a.player.objects.install_bodies(bodies.clone());
             a.effects.advance(now, point, &actors);
-            a.player.objects.hold_targets=hold_targets.clone();
             a.effects.advance_fortune_coins(&mut a.player, pvf, now)?;
             a.effects.advance_restores(&mut a.player, now)?;
         }
-        // 原+308、原生状态目标与AI技能使用同一份活动表，不以技能57/74/88学习门限制原生物件。
+        // 4EA230、64B984 与原生状态和 AI 共用状态交付后的目标高度、可命中性及在场名单。
         {
             let mut players=members.iter_mut().map(|m|&mut m.player).collect::<Vec<_>>();
             self.combat.battle.resolve_player_status_attempts(&mut players,self.world.collision_map(),now)?;
@@ -702,13 +694,29 @@ impl DungeonScene {
         }
         self.combat.battle.sync_equipment_auras(members.iter().map(|m| &m.effects), &field_changes)?;
         // 4E7CC0 依据席位排列，接收端和控制端使用同一套在场成员，排除召唤物和 APC。
-        let mut party=members.iter().zip(&seats).zip(&actors).filter_map(|((m,seat),actor)| {
-            let r=&m.player.runtime;
-            (!r.hp.dead && !actor.excluded).then_some((*seat,r.network_identity?,r.position(),actor.team,m.player.absorbing_blood(),m.player.skill_environment.job))
-        }).collect::<Vec<_>>();
-        party.sort_by_key(|row|row.0);
-        let casters=party.iter().filter(|row|row.4).map(|row|(row.1,row.2)).collect::<Vec<_>>();
-        for i in 0..members.len(){
+        let mut party = members
+            .iter()
+            .zip(&seats)
+            .zip(&actors)
+            .filter_map(|((m, seat), actor)| {
+                let r = &m.player.runtime;
+                (!r.hp.dead && !actor.excluded).then_some((
+                    *seat,
+                    r.network_identity?,
+                    r.position(),
+                    actor.team,
+                    m.player.absorbing_blood(),
+                    getJob(&m.player.skill_environment),
+                ))
+            })
+            .collect::<Vec<_>>();
+        party.sort_by_key(|row| row.0);
+        let casters = party
+            .iter()
+            .filter(|row| row.4)
+            .map(|row| (row.1, row.2))
+            .collect::<Vec<_>>();
+        for i in 0..members.len() {
             // 4E7D64 → 6FDFE0 在方向分配前检查目标职业。
             members[i].player.set_party_members(party.iter()
                 .filter(|row|row.3==actors[i].team).map(|row|(row.1,row.2,row.5)));
@@ -825,8 +833,8 @@ impl DungeonScene {
             })
             .collect::<Vec<_>>();
         for id in skills {
-            let job = active.player.skill_environment.job.try_into()?;
-            if active.player.runtime.controlling
+            let job = getJob(&active.player.skill_environment).try_into()?;
+            if IsMyControlObject(&active.player.runtime)
                 && active
                     .attack_instances
                     .summon_skill(job, id, || active.player.runtime.damage.random_value())
@@ -865,12 +873,8 @@ impl DungeonScene {
                 now,
             )?;
             let player = &mut active.player;
-            let casting = player
-                .runtime
-                .skills
-                .skills
-                .get(&id)
-                .is_some_and(|s| s.casting_time(&mut player.skill_environment) > 0);
+            let casting = GetSkill(&player.runtime.skills, id)
+                .is_some_and(|s| GetCastTime(s, &mut player.skill_environment) > 0);
             self.event(
                 active,
                 pvf,
@@ -897,7 +901,7 @@ impl DungeonScene {
         now: i32,
     ) -> Result<()> {
         let r = &active.player.runtime;
-        let entry = (r.action.state, r.resources.equipment_state_entries);
+        let entry = (GetState(&r.action), r.resources.equipment_state_entries);
         if self.equipment_state != Some(entry) {
             self.equipment_state = Some(entry);
             self.event(active, pvf, EquipmentEvent::StateChanged, Default::default(), now)?;
@@ -975,7 +979,7 @@ impl DungeonScene {
         now: i32,
     ) -> Result<()> {
         let r = &local.player.runtime;
-        if !r.controlling {
+        if !IsMyControlObject(r) {
             return Ok(());
         }
         let owner = r.network_identity.context("equipment owner missing")?;
@@ -1024,7 +1028,7 @@ impl DungeonScene {
                 target,
                 r.position(),
                 hit,
-                r.elapsed_ms(),
+                GetObjectTime(r),
                 r.hit_damage_type(),
                 || r.damage.random_value(),
             ) {
@@ -1032,7 +1036,7 @@ impl DungeonScene {
                     pvf,
                     warning,
                     owner,
-                    r.resources.facing == MovementDirection::Right,
+                    GetDirection(&r.resources) == MovementDirection::Right,
                     net,
                     now,
                 )? {
@@ -1063,7 +1067,7 @@ impl DungeonScene {
             local.player.usage.mp.value,
             r.attributes.integer("[mp max]")?,
         );
-        ctx.state = match r.action.state {
+        ctx.state = match GetState(&r.action) {
             CharacterState::Standing => Some("stand"),
             CharacterState::Running => Some("dash"),
             CharacterState::DashAttack => Some("dash attack"),
@@ -1114,108 +1118,6 @@ impl DungeonScene {
         Ok(())
     }
 
-    /// 只注入同一时刻的攻击成功事件。保留穿戴、概率、冷却、耐久请求和频道回执的正式路径。
-    #[cfg(test)]
-    pub(crate) fn fixture_weapon_wear(
-        &mut self,
-        local: &mut ActiveCharacter,
-        assets: &Assets,
-    ) -> Result<()> {
-        let now = local.player.runtime.resources.now_ms;
-        for _ in 0..1024 {
-            self.event(
-                local,
-                &assets.pvf,
-                EquipmentEvent::AttackSuccess,
-                Default::default(),
-                now,
-            )?;
-        }
-        ensure!(
-            local
-                .player
-                .runtime
-                .resources
-                .statuses
-                .durability_requests
-                .as_slice()
-                == [9],
-            "expected exactly one weapon durability request"
-        );
-        Ok(())
-    }
-
-    /// 只在测试端提供受击或命中事件。真实穿戴、概率、冷却、创建和发送仍由正式代码决定。
-    #[cfg(test)]
-    pub(crate) fn fixture_summon_hit(&mut self, local: &mut ActiveCharacter, pvf: &dnf_pvf::Archive,
-        attack: bool, count: usize) -> Result<()> {
-        let now = local.player.runtime.resources.now_ms;
-        let target = self.combat.battle.monsters.first().context("missing test attacker")?.identity();
-        let before = self.summons.0.len();
-        let event = if attack { EquipmentEvent::AttackSuccess } else { EquipmentEvent::Hit };
-        for _ in 0..2048 {
-            self.event(local, pvf, event, EventContext { target: Some(target), damage_known: attack, ..Default::default() }, now)?;
-            if self.summons.0.len().saturating_sub(before) >= count { return Ok(()); }
-        }
-        anyhow::bail!("no summon after test hits")
-    }
-
-    /// 双端从同一 EQU 取运动声明。仅在测试程序中复制为同一事件的两条必触发条件。
-    #[cfg(test)]
-    pub(crate) fn fixture_equipment(
-        &mut self,
-        local: &mut ActiveCharacter,
-        assets: &Assets,
-        send: bool,
-    ) -> Result<()> {
-        use dnf_pvf::equipment::{EquipmentCondition, EquipmentTest};
-        let item = 33656;
-        let equ = assets.equipped_catalog()?.get(item)?;
-        let object = equ
-            .parameters
-            .as_ref()
-            .context("missing test EQU")?
-            .ability
-            .conditions
-            .iter()
-            .flat_map(|c| &c.effects)
-            .find_map(|effect| match effect {
-                Effect::PassiveObject(list) => list.iter().find(|o| o.index == 30065),
-                _ => None,
-            })
-            .context("missing Redrock")?;
-        let condition = EquipmentCondition {
-            tests: vec![EquipmentTest::EventAttackSuccess(1)],
-            effects: vec![
-                Effect::Target("myself".into(), None),
-                Effect::PassiveObject(vec![object.clone()]),
-            ],
-        };
-        let actor = if send {
-            &mut *local
-        } else {
-            &mut self.others.first_mut().context("missing test peer")?.active
-        };
-        actor.effects.install(&[EffectSource {
-            enchant: None,
-            item,
-            slot: equ.slot,
-            set: None,
-            aura: None,
-            conditions: vec![condition; 2],
-        }]);
-        if send {
-            self.event(
-                local,
-                &assets.pvf,
-                EquipmentEvent::EventAttackSuccess,
-                Default::default(),
-                local.player.runtime.resources.now_ms,
-            )?;
-        }
-        Ok(())
-    }
-
     /// 946318 用发送者实际穿戴资料还原效果，消息不能传入能力值或指定其他队员为来源。
     pub(super) fn receive_equipment(
         &mut self,
@@ -1256,8 +1158,8 @@ impl DungeonScene {
             .context("missing equipment actor")?;
         let source = ActiveStatusSource::character(&owner.player.runtime)?;
         let mode = owner.player.skill_environment.modifier.mode;
-        let owner_knockback = owner.player.runtime.action.state == CharacterState::Knockback;
-        let right = owner.player.runtime.resources.facing == MovementDirection::Right;
+        let owner_knockback = GetState(&owner.player.runtime.action) == CharacterState::Knockback;
+        let right = GetDirection(&owner.player.runtime.resources) == MovementDirection::Right;
         let origin = owner.player.runtime.position();
         let summon_stats = owner.player.runtime.attributes.primary_stats()?;
         let summon_seat = if send {
@@ -1349,7 +1251,7 @@ impl DungeonScene {
                         .chain(self.others.iter_mut().map(|m| &mut m.active))
                     {
                         let r = &m.player.runtime;
-                        if r.controlling
+                        if IsMyControlObject(r)
                             && !r.hp.dead
                             && targets
                                 .iter()
@@ -1609,7 +1511,7 @@ impl DungeonScene {
                         }
                         let effective = timing.resolve(duration, true);
                         if let Some(kind) = kind {
-                            if r.controlling
+                            if IsMyControlObject(r)
                                 && let Some(slot) = status_request(
                                     effect,
                                     kind,
@@ -1618,7 +1520,7 @@ impl DungeonScene {
                                     effective,
                                 )
                             {
-                                r.request_active_status(&slot, source)?;
+                                sendSetActiveStatusPacket(r, &slot, source)?;
                             }
                         } else {
                             t.effects.apply_change(effect, effective, now);
@@ -1683,7 +1585,7 @@ impl DungeonScene {
             }
         };
         for (i, (path, clock)) in s.circle.iter().enumerate().take(2) {
-            if !clock.finished {
+            if !IsEnd(clock) {
                 draw(scene, assets, i, path, clock)?;
             }
         }
@@ -1729,7 +1631,7 @@ impl DungeonScene {
             scene.shadows.register(first..scene.states.len(), body_layer, position, s.position);
         }
         if let Some((path, clock)) = s.circle.get(2)
-            && !clock.finished
+            && !IsEnd(clock)
         {
             draw(scene, assets, 2, path, clock)?;
         }
@@ -1749,3 +1651,6 @@ impl DungeonScene {
         Ok(())
     }
 }
+
+#[cfg(test)]
+include!("equipment_test.rs");

@@ -1,8 +1,14 @@
 //! CNGunnerSubWeaponBullet 的 +194 生命周期。火焰使用主体的碰撞帧，光晕仅绘制。
+use crate::global::animation::IsEnd;
 use super::{AttachedAnimation, EffectClip, PassiveObject};
 use anyhow::{Result, ensure};
 use dnf_pvf::Archive;
 use std::sync::Arc;
+
+/// 普通和聚焦喷火器的主体与光晕按起手、循环、收招共用同一下标。
+const FIRE_START: usize = 0;
+const FIRE_LOOP: usize = 1;
+const FIRE_END: usize = 2;
 
 pub(crate) struct FireClips {
     body: [EffectClip; 3],
@@ -119,12 +125,12 @@ impl PassiveObject {
         now: i32,
     ) -> Result<()> {
         ensure!(interval > 0 && limit > 0, "invalid flame interval");
-        clips.select(self, 0, now)?;
+        clips.select(self, FIRE_START, now)?;
         // 67AFDE 的首击和后续每个间隔共用一个接收记录，三段换图不重新计次。
         self.begin_contact_series(1 + (limit / interval) as usize);
         self.sub_weapon = Some(Box::new(Bullet::Flame {
             clips,
-            phase: 0,
+            phase: FIRE_START,
             interval,
             next: interval,
             limit,
@@ -137,7 +143,7 @@ impl PassiveObject {
     pub(crate) fn follow_flame(&mut self, parent: [i32; 3]) {
         let point = self.position();
         if let Some(Bullet::Flame { offset, .. }) = self.sub_weapon.as_deref_mut() {
-            *offset = Some(crate::physics::RelativePosition::bind(point, parent));
+            *offset = Some(crate::global::motion::moveWithParent(point, parent));
         }
     }
     /// 67C210 的来源动作门只在退出时关闭，之后由火焰自身的末段负责注销。
@@ -210,23 +216,23 @@ impl PassiveObject {
                     *next = next.wrapping_add(*interval);
                 }
                 *firing &= alive;
-                let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+                let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
                 let new_phase = match *phase {
-                    0 if finished => {
+                    FIRE_START if finished => {
                         if *firing {
-                            1
+                            FIRE_LOOP
                         } else {
-                            2
+                            FIRE_END
                         }
                     }
-                    1 if !*firing
-                        || age.saturating_add(clips.body[2].clip.duration_ms()) >= *limit =>
+                    FIRE_LOOP if !*firing
+                        || age.saturating_add(clips.body[FIRE_END].clip.duration_ms()) >= *limit =>
                     {
-                        2
+                        FIRE_END
                     }
                     // 67B8D6…67B927 的 +170 还要求来源已停发且本席有控制权。
                     // 命中停顿可使主体晚于末段结束，接收方则继续等控制席的 17。
-                    2 if finished && !*firing && controlling => return self.destroy(),
+                    FIRE_END if finished && !*firing && controlling => return self.destroy(),
                     _ => return Ok(()),
                 };
                 *phase = new_phase;

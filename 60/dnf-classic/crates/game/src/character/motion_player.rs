@@ -1,4 +1,9 @@
 //! 活动角色持有的真实主体时间轴与当前攻击资料；绘制、动作完成和碰撞读取同一实例。
+use crate::global::animation::{
+    AnimationSetPause, CreateAnimation, GetAnimationFrameIndex, GetFrameStartTime, IsEnd,
+    ProcAnimation, Rewind, SetAnimationCurrentTimeByFrame, SetAnimationFrameIndex,
+    SetfRotateAngle,
+};
 use super::{action_entry::ActionMotion, lifecycle::MotionSnapshot};
 use crate::{
     animation::{AnimationClip, AnimationFrame, CNRDAnimation},
@@ -22,58 +27,8 @@ pub struct BodyMotion {
 }
 
 #[cfg(test)]
-mod native_extent_tests {
-    use super::*;
-
-    /// 将原 CPU 夹具的帧框逐项装入正式动画结构，不由被测最大值反推期待数据。
-    fn clip(frames:&serde_json::Value)->AnimationClip {
-        AnimationClip {looping:false,frames:frames.as_array().unwrap().iter().map(|boxes|AnimationFrame {
-            image_rate_x:None,flip_override:None,delay_ms:10,loop_target:None,loop_repetitions:0,flag:None,shadow:None,sound:None,damage_type:None,
-            attack_boxes:boxes.as_array().unwrap().iter().map(|bounds|std::array::from_fn(|i|bounds[i].as_i64().unwrap() as i32)).collect(),
-            damage_boxes:Vec::new(),
-        }).collect()}
-    }
-
-    /// 拔击换向先移除旧框、再安装新框。主体的受击框始终只缩放一次。
-    #[test]
-    fn gunner_launcher_scaled_draw() -> Result<()> {
-        let a = Archive::open(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"), &Default::default())?;
-        let (path, _) = Document::for_job(&a, 2)?;
-        let mut motions = CharacterMotionPlayer::load(&a, &path, 0)?;
-        let motion = motions.load_extra(&a, 17, 0)?;
-        motions.select_body(Some(motion))?;
-        let boxes = [vec![[8,-15,6,25,30,40]], vec![[16,-15,14,30,30,20]]];
-        motions.replace_attack_boxes(2, &boxes)?;
-        motions.current_mut().unwrap().set_action_size(Some(1.5));
-        let scaled = motions.current().unwrap().1.clip.clone();
-        motions.replace_attack_boxes(2, &[vec![], vec![]])?;
-        motions.replace_attack_boxes(2, &boxes)?;
-        for (before, after) in scaled.frames.iter().zip(&motions.current().unwrap().1.clip.frames) {
-            assert_eq!(before.damage_boxes, after.damage_boxes);
-            assert_eq!(before.attack_boxes, after.attack_boxes);
-        }
-        Ok(())
-    }
-
-    /// 原 24 组带超大非第五帧的记录，验证按武器层读取指定帧，空武器不误用主体范围。
-    #[test]
-    fn noirpera_mage_thrust_extent()->Result<()> {
-        let a=Archive::open(concat!(env!("CARGO_MANIFEST_DIR"),"/../../dnf-client/Script.pvf"),&dnf_pvf::KeyMaterial::default())?;
-        let document:serde_json::Value=serde_json::from_slice(&std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"),"/../../docs/pvf-script/evidence/noirpera-mage-native.json"))?)?;
-        let mut motions=CharacterMotionPlayer::load(&a,"character/mage/mage.chr",0)?;
-        motions.load_extra(&a,1,0)?;motions.load_extra(&a,29,0)?;
-        for row in document["thrust_extent"].as_array().unwrap() {
-            let key=BodyMotion {action:ActionMotion::Extra,index:if row["powder"].as_bool().unwrap(){29}else{1}};
-            motions.bodies.get_mut(&key).unwrap().animation.clip=Arc::new(clip(&row["body"]));
-            motions.weapon_bodies.clear();
-            if row["weapon"].as_bool().unwrap() {
-                motions.install_weapon_bodies(key,row["weapons"].as_array().unwrap().iter().map(|v|Arc::new(clip(v))).collect())?;
-            }
-            assert_eq!(motions.weapon_attack_extent(key,5,true),row["maximum"].as_i64().unwrap() as i32,"{row}");
-        }
-        Ok(())
-    }
-}
+#[path = "motion_player_test.rs"]
+mod native_extent_tests;
 impl BodyMotion {
     /// CHR 与 LAY 使用同一个动作标签和表内下标，所有投掷组保留各自声明。
     pub fn declaration(self)->(&'static str,Option<usize>) {
@@ -100,6 +55,12 @@ pub enum AttackSelection {
 struct BodyInstance {
     path: String,
     animation: CNRDAnimation,
+}
+/// 临时替换只占用指定主体的一帧。动作已经切换时仍能准确撤销，保留其它帧和装备变化。
+pub(crate) struct AttackBoxOverride {
+    motion: BodyMotion,
+    frame: usize,
+    original: Vec<[i32; 6]>,
 }
 /// 每个角色分别持有实例，原声明可共享；切换主体选择本身不重置被选中的时间轴。
 #[derive(Debug)]
@@ -141,8 +102,17 @@ pub struct CharacterMotionPlayer {
 impl super::runtime::CharacterRuntime {
     const WAITING_BODY: BodyMotion = BodyMotion { action: ActionMotion::Waiting, index: 0 };
 
-    /// 4CBDCB 重查 +394 主体。身高走 +15C，5AF5DC 的粒子半宽来自同一主体的左右边距。
-    fn refresh_waiting_size(&mut self) {
+    /// 7560A5、755F0B 用负一使原身高失效。
+    const INVALID_OBJECT_HEIGHT: i32 = -1;
+
+    /// A66 4086F0 设置高度。失效时在本次换装或变身内按 4CBDCB 的待机主体重新取值。
+    /// 当前 CHR 已缓存首帧的测量值，粒子半宽与身高必须一起切换，绝不推进动画取帧。
+    #[allow(non_snake_case)]
+    pub(crate) fn setObjectHeight(&mut self, height: i32) {
+        if height != Self::INVALID_OBJECT_HEIGHT {
+            self.height = height;
+            return;
+        }
         let motions = &self.resources.motions;
         let key = motions.replacements.get(&Self::WAITING_BODY).copied().unwrap_or(Self::WAITING_BODY);
         if let Some(size) = motions.waiting_sizes.get(&key) {
@@ -158,7 +128,7 @@ impl super::runtime::CharacterRuntime {
             height: bounds.top,
             idle_half_width: Some(bounds.half_width()),
         });
-        self.refresh_waiting_size();
+        self.setObjectHeight(Self::INVALID_OBJECT_HEIGHT);
     }
 
     /// 7560A5、755F0B 清除 +15C 后重选待机主体，不回拨已经开始的收招动画。
@@ -172,7 +142,7 @@ impl super::runtime::CharacterRuntime {
         }
         motions.replacements.clear();
         motions.replacements.extend(mappings);
-        self.refresh_waiting_size();
+        self.setObjectHeight(Self::INVALID_OBJECT_HEIGHT);
     }
 }
 
@@ -219,7 +189,7 @@ impl CharacterMotionPlayer {
                     BodyMotion { action, index },
                     BodyInstance {
                         path,
-                        animation: CNRDAnimation::new(clip, now_ms)?,
+                        animation: CreateAnimation(clip, now_ms)?,
                     },
                 );
             }
@@ -290,7 +260,7 @@ impl CharacterMotionPlayer {
             let clip = AnimationClip::from_animation(&Animation::parse(&archive.read(&path)?)?)?;
             entry.insert(BodyInstance {
                 path,
-                animation: CNRDAnimation::new(Arc::new(clip), now_ms)?,
+                animation: CreateAnimation(Arc::new(clip), now_ms)?,
             });
         }
         Ok(key)
@@ -312,7 +282,7 @@ impl CharacterMotionPlayer {
         let load = |name: &str| -> Result<_> {
             Ok(Arc::new(AnimationClip::from_animation(&Animation::parse(&archive.read(name)?)?)?))
         };
-        let animation = CNRDAnimation::new(load(&path)?, now_ms)?;
+        let animation = CreateAnimation(load(&path)?, now_ms)?;
         let additional = layers.iter().skip(1).map(|name| load(name)).collect::<Result<_>>()?;
         self.bodies.insert(key, BodyInstance { path, animation });
         self.install_additional_bodies(key, additional)?;
@@ -344,15 +314,25 @@ impl CharacterMotionPlayer {
         self.bodies.contains_key(&key).then_some(key)
     }
     /// 880430 创建指定动作帧的独立时钟，不切换角色当前动作、触发声音或安装攻击。
-    pub(crate) fn snapshot_frame(&self, motion:BodyMotion, frame:usize, now:i32)->Result<CNRDAnimation>{
-        let body=self.bodies.get(&motion).context("snapshot motion missing")?;
-        let mut a=CNRDAnimation::new(body.animation.clip.clone(),now)?;
-        a.set_frame(frame)?;
+    pub(crate) fn snapshot_frame(
+        &self,
+        motion: BodyMotion,
+        frame: usize,
+        now: i32,
+    ) -> Result<CNRDAnimation> {
+        let body = self
+            .bodies
+            .get(&motion)
+            .context("snapshot motion missing")?;
+        let mut a = CreateAnimation(body.animation.clip.clone(), now)?;
+        SetAnimationFrameIndex(&mut a, frame)?;
         Ok(a)
     }
     /// 79B8C5 实例旋转只改变显示，不修改共享动作的三轴判定框。
-    pub(crate) fn set_rotation(&mut self, radians:f32) {
-        if let Some(a)=self.current_mut(){a.rotation=radians;}
+    pub(crate) fn set_rotation(&mut self, radians: f32) {
+        if let Some(a) = self.current_mut() {
+            SetfRotateAngle(a, radians);
+        }
     }
     /// 7977D4 按命中时记录的毫秒定位角色主体，工具层一并重建帧事件。
     pub(crate) fn seek_elapsed(&mut self, elapsed: i32, now: i32) -> Result<Vec<usize>> {
@@ -373,7 +353,7 @@ impl CharacterMotionPlayer {
             .bodies
             .get(&BodyMotion { action, index })
             .context("body motion missing")?;
-        Ok(body.animation.frame_time_ms(frame))
+        Ok(GetFrameStartTime(&body.animation, frame))
     }
     /// 绘制/资源装入方遍历实际声明的实例，空路径占位不会变成另一个动作资源。
     pub fn body_motions(&self) -> impl Iterator<Item = (BodyMotion, &str)> {
@@ -389,7 +369,8 @@ impl CharacterMotionPlayer {
         }
     }
     /// 选择已有实例，复位、开始、暂停和定位继续由原动作入口分别调用。
-    pub fn select_body(&mut self, motion: Option<BodyMotion>) -> Result<()> {
+    #[allow(non_snake_case)]
+    pub fn setCurrentAnimation(&mut self, motion: Option<BodyMotion>) -> Result<()> {
         if let Some(key) = motion {
             anyhow::ensure!(
                 self.bodies.contains_key(&key),
@@ -400,19 +381,22 @@ impl CharacterMotionPlayer {
         Ok(())
     }
     /// 当前选择及时间轴供动作、绘制和碰撞共同借用，避免 UI 另起一份角色时钟。
-    pub fn current(&self) -> Option<(BodyMotion, &CNRDAnimation)> {
+    #[allow(non_snake_case)]
+    pub fn getCurrentAnimation(&self) -> Option<(BodyMotion, &CNRDAnimation)> {
         self.selected
             .and_then(|key| self.bodies.get(&key).map(|body| (key, &body.animation)))
     }
     /// 66B91D 只在需要测量时绑定当前主体图像，不预先解码角色所有动作。
     pub fn install_current_bounds(&mut self, bounds: Option<FrameBounds>) {
-        self.image_bounds = self.current().and_then(|(motion, clock)| Some((motion, clock.frame?, bounds?)));
+        self.image_bounds = self
+            .getCurrentAnimation()
+            .and_then(|(motion, clock)| Some((motion, GetAnimationFrameIndex(clock)?, bounds?)));
     }
     /// 66BA48 当前帧没有图像时没有可供锁定的图边。
     pub(crate) fn current_bounds(&self) -> Option<FrameBounds> {
         let (key, frame, bounds) = self.image_bounds?;
-        let (motion, clock) = self.current()?;
-        (motion == key && clock.frame == Some(frame)).then_some(bounds)
+        let (motion, clock) = self.getCurrentAnimation()?;
+        (motion == key && GetAnimationFrameIndex(clock) == Some(frame)).then_some(bounds)
     }
     /// 原路径仅用于资源与绘制绑定，动作判定不通过文件名推断当前状态。
     pub fn current_path(&self) -> Option<&str> {
@@ -420,26 +404,62 @@ impl CharacterMotionPlayer {
             .and_then(|key| self.bodies.get(&key).map(|body| body.path.as_str()))
     }
     /// 当前实例可变借用只用于原公共时间轴消费者。
-    fn current_mut(&mut self) -> Option<&mut CNRDAnimation> {
+    pub(crate) fn current_mut(&mut self) -> Option<&mut CNRDAnimation> {
         self.selected
             .and_then(|key| self.bodies.get_mut(&key).map(|body| &mut body.animation))
     }
     /// 706D40 按动作实例重建指定帧的攻击框，不改变原 ANI 或角色其他动作。
     pub(crate) fn replace_attack_boxes(&mut self, start: usize, frames: &[Vec<[i32; 6]>]) -> Result<()> {
         let clock = self.current_mut().context("missing attack motion")?;
+        Self::write_attack_boxes(clock, start, frames).context("attack frames outside motion")
+    }
+
+    /// 76DDD6…76DE9D 将受体当前帧受击框按局部偏移复制到主体。朝向在公共判交时处理。
+    pub(crate) fn copy_damage_boxes(
+        &mut self,
+        frame: usize,
+        damage: &[[i32; 6]],
+        offset: [i32; 3],
+    ) -> Result<AttackBoxOverride> {
+        let (motion, clock) = self.getCurrentAnimation().context("missing attack motion")?;
+        let source = clock.source_clip().frames.get(frame).context("missing attack frame")?;
+        let original = source.attack_boxes.clone();
+        let mut boxes = damage.to_vec();
+        for bounds in &mut boxes {
+            for (origin, delta) in bounds.iter_mut().zip(offset) {
+                *origin = origin.checked_add(delta).context("attack box offset overflow")?;
+            }
+        }
+        self.replace_attack_boxes(frame, &[boxes])?;
+        Ok(AttackBoxOverride { motion, frame, original })
+    }
+
+    /// 主体被卸载或换成帧数更少的动作时，原临时帧已不存在。
+    pub(crate) fn restore_attack_boxes(&mut self, saved: AttackBoxOverride) {
+        if let Some(body) = self.bodies.get_mut(&saved.motion) {
+            Self::write_attack_boxes(&mut body.animation, saved.frame, &[saved.original]);
+        }
+    }
+
+    /// 安装与撤销共用未缩放的帧表，避免重复应用当前尺寸。
+    fn write_attack_boxes(clock: &mut CNRDAnimation, start: usize, frames: &[Vec<[i32; 6]>]) -> Option<()> {
         // ADDC40 已经缩放过的动作必须从原始框重建，避免换向时把受击框再缩放一次。
         let source = clock.source_clip();
         let range = start..start.saturating_add(frames.len());
-        let current = source.frames.get(range.clone()).context("attack frames outside motion")?;
+        let current = source.frames.get(range.clone())?;
         if current.iter().zip(frames).all(|(frame, boxes)| &frame.attack_boxes == boxes) {
-            return Ok(());
+            return Some(());
         }
         let mut clip = (**source).clone();
         for (frame, boxes) in clip.frames[range].iter_mut().zip(frames) {
-            frame.attack_boxes.clone_from(boxes);
+            crate::global::attack::ClearAttackBox(frame);
+            frame.attack_boxes.reserve(boxes.len());
+            for &bounds in boxes {
+                crate::global::attack::AddAttackBox(frame, bounds);
+            }
         }
         clock.replace_instance_clip(Arc::new(clip));
-        Ok(())
+        Some(())
     }
     /// 843F07、8440C7 在受体当前 ANI 上撤销或恢复阴影。
     pub(crate) fn set_shadow(&mut self, visible: bool) {
@@ -447,7 +467,7 @@ impl CharacterMotionPlayer {
     }
     /// 推进当前主体，返回实际进入帧，供声音与帧参数消费者接入。
     pub fn advance(&mut self, now_ms: i32) -> Result<Vec<usize>> {
-        self.enter_frames(|animation| animation.advance(now_ms))
+        self.enter_frames(|animation| ProcAnimation(animation, now_ms))
     }
     /// 同一时钟返回的实际进入帧是唯一的主体声音来源，场景同步和重复取帧不产生新请求。
     fn enter_frames(
@@ -473,17 +493,17 @@ impl CharacterMotionPlayer {
     /// 原主体复位独立于选择，相同动作再次进入时也能明确复位同一个实例。
     pub fn restart(&mut self, now_ms: i32) -> Result<()> {
         self.current_mut()
-            .map_or_else(|| Ok(()), |animation| animation.restart(now_ms))
+            .map_or_else(|| Ok(()), |animation| Rewind(animation, now_ms))
     }
     /// 原暂停/恢复消费者，跳跃各阶段与其它公共动作共用。
     pub fn set_paused(&mut self, paused: bool, now_ms: i32) -> Result<Vec<usize>> {
         if paused {
-            self.enter_frames(|animation| animation.set_paused(true, now_ms))
+            self.enter_frames(|animation| AnimationSetPause(animation, true, now_ms))
         } else {
             // 恢复的时间定位与调速相同，不能重播命中暂停前已经经过的帧。
             self.current_mut().map_or_else(
                 || Ok(Vec::new()),
-                |animation| animation.set_paused(false, now_ms),
+                |animation| AnimationSetPause(animation, false, now_ms),
             )
         }
     }
@@ -493,25 +513,25 @@ impl CharacterMotionPlayer {
         // 例如圣职者第四击在安装攻速后还要 restart，首帧声音只应由后者提交。
         self.current_mut().map_or_else(
             || Ok(Vec::new()),
-            |animation| animation.change_speed(percent, now_ms),
+            |animation| animation.setSpeedRate(percent, now_ms),
         )
     }
     /// 阶段定位调用同一个公共时间轴，不直接修改绘制帧或攻击框的另一份缓存。
     pub fn seek_frame(&mut self, frame: i32, now_ms: i32) -> Result<Vec<usize>> {
-        self.enter_frames(|animation| animation.seek_to_frame(frame, now_ms))
+        self.enter_frames(|animation| SetAnimationCurrentTimeByFrame(animation, frame, now_ms))
     }
     /// 完成链快照来自当前实际主体，Jump 身份由资源字段确定，不比较路径文本。
     pub fn motion_snapshot(&self) -> Option<MotionSnapshot> {
-        self.current().map(|(key, animation)| MotionSnapshot {
-            frame: animation.frame.map_or(-1, |frame| frame as i32),
-            finished: animation.finished,
+        self.getCurrentAnimation().map(|(key, animation)| MotionSnapshot {
+            frame: GetAnimationFrameIndex(animation).map_or(-1, |frame| frame as i32),
+            finished: IsEnd(animation),
             is_jump_motion: key.action == ActionMotion::Jump || self.replacements
                 .get(&BodyMotion {action: ActionMotion::Jump, index: 0}) == Some(&key),
         })
     }
     /// 命中几何与绘制使用此处相同的当前帧，不能为攻击独立推进帧号。
     pub fn current_frame(&self) -> Option<&AnimationFrame> {
-        self.current()
+        self.getCurrentAnimation()
             .and_then(|(_, animation)| animation.current_frame())
     }
     /// 原 4A6C80。未声明类别的帧回到 NORMAL，不继承前帧的霸体。
@@ -562,10 +582,10 @@ impl CharacterMotionPlayer {
     /// 最后一个受击覆盖结束时恢复主体动画的帧时间。
     fn restore_frame_time(&mut self, now_ms: i32) -> Result<()> {
         if let Some(clock) = self.current_mut() {
-            clock.advance(now_ms)?;
+            ProcAnimation(clock, now_ms)?;
             let elapsed = clock.frame_start_ms.wrapping_add(clock.frame_elapsed_ms());
             clock.seek_elapsed(elapsed, now_ms)?;
-            clock.advance(now_ms)?;
+            ProcAnimation(clock, now_ms)?;
         }
         Ok(())
     }
@@ -630,7 +650,7 @@ impl CharacterMotionPlayer {
     }
     /// 762579→46EDF0 只枚举实际武器层，保留无武器和该帧没有攻击框的空结果。
     pub(crate) fn weapon_attack_boxes(&self, motion: BodyMotion, frame: usize) -> impl Iterator<Item = &[i32; 6]> {
-        self.weapon_bodies.get(&motion).filter(|_|!self.detached_weapon).into_iter().flatten()
+        self.weapon_bodies.get(&motion).filter(|_|self.isCarryWeapon()).into_iter().flatten()
             .filter_map(move |clip| clip.frames.get(frame)).flat_map(|frame| &frame.attack_boxes)
     }
 
@@ -651,9 +671,16 @@ impl CharacterMotionPlayer {
         clock.replace_instance_clip(Arc::new(clip));
         Ok(())
     }
-    /// 4E7840 和 4E76E0 分别移除、装回第九槽的动作层，不影响其他装备或临时装备。
-    pub(crate) fn detach_weapon(&mut self, detached: bool) {
-        self.detached_weapon = detached;
+    /// A232 75E0D2 仅切换武器是否在手。第九槽和 ANI 缓存保留，个人属性由意念驱动挂接或撤销。
+    #[allow(non_snake_case)]
+    pub fn setCarryWeapon(&mut self, carry: bool) {
+        self.detached_weapon = !carry;
+    }
+
+    /// A233 75A92A 绘制、职业动作和技能状态查询共用同一持械状态。
+    #[allow(non_snake_case)]
+    pub fn isCarryWeapon(&self) -> bool {
+        !self.detached_weapon
     }
 
     /// 装配外观时记录武器部件在附层中的位置，不能以图像路径区分同图的不同部件。
@@ -706,10 +733,10 @@ impl CharacterMotionPlayer {
     }
     /// 原 4BDEA0 先检查当前主体，再检查其附加 ANI；所有框使用绘制器正在使用的同一帧号。
     pub fn current_attack_boxes(&self) -> Vec<[i32; 6]> {
-        let Some((key, clock)) = self.current() else {
+        let Some((key, clock)) = self.getCurrentAnimation() else {
             return Vec::new();
         };
-        let Some(frame) = clock.frame else {
+        let Some(frame) = GetAnimationFrameIndex(clock) else {
             return Vec::new();
         };
         let mut boxes = clock.clip.frames[frame].attack_boxes.clone();
@@ -717,7 +744,7 @@ impl CharacterMotionPlayer {
         if let Some(clips) = additional.or_else(|| self.weapon_bodies.get(&key)) {
             let weapon = self.weapon_layers.get(&key);
             for (index, clip) in clips.iter().enumerate() {
-                if self.detached_weapon && (additional.is_none() || weapon.is_some_and(|v| v.contains(&index))) {
+                if !self.isCarryWeapon() && (additional.is_none() || weapon.is_some_and(|v| v.contains(&index))) {
                     continue;
                 }
                 if let Some(frame) = clip.frames.get(frame) {
@@ -765,89 +792,5 @@ impl CharacterMotionPlayer {
     }
 }
 
-/// 原4DBD90的较短帧数复制与AD8030越界空层，均经过公共片段和实际角色碰撞消费者。
 #[cfg(test)]
-#[test]
-fn noirpera_fighter_equipment_layer_pairing() -> Result<()> {
-    use crate::{animation::AnimationClip,character::{StateRequest,state::CharacterState},jobs::player::PlayerCharacter};
-    use std::sync::Arc;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let pvf = Archive::open(
-        root.join("dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let evidence: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        root.join("docs/pvf-script/evidence/fighter-temporary-equipment.json"),
-    )?)?;
-    let mut actor = PlayerCharacter::load_job(&pvf, 1, [0.; 3], 0, 0, 60, 2)?;
-    actor.install_skills(&pvf, &[[80, 20]])?;
-    actor.receive_state(&StateRequest {
-        state: CharacterState::JobSpecific(51),
-        arguments: vec![],
-        priority: 1,
-        sent: false,
-    })?;
-    let prototype = actor
-        .runtime
-        .resources
-        .motions
-        .current()
-        .unwrap()
-        .1
-        .clip
-        .frames[0]
-        .clone();
-    let key = actor.runtime.resources.motions.current().unwrap().0;
-    for row in evidence["paired_delays"]
-        .as_array()
-        .context("missing original paired delays")?
-    {
-        let a = row["main_count"].as_u64().unwrap() as usize;
-        let b = row["layer_count"].as_u64().unwrap() as usize;
-        let mut main = AnimationClip {
-            frames: vec![prototype.clone(); a],
-            looping: false,
-        };
-        let mut layer = AnimationClip {
-            frames: vec![prototype.clone(); b],
-            looping: false,
-        };
-        for (i, f) in main.frames.iter_mut().enumerate() {
-            f.delay_ms = 80 + i as i32 * 10;
-            f.attack_boxes.clear();
-        }
-        for (i, f) in layer.frames.iter_mut().enumerate() {
-            f.delay_ms = 20 + i as i32;
-            f.attack_boxes = vec![[99, 0, 0, 1, 1, 1]];
-        }
-        let mut paired = layer.clone();
-        paired.copy_frame_delays_from(&main);
-        assert_eq!(
-            paired.frames.iter().map(|f| f.delay_ms).collect::<Vec<_>>(),
-            row["delays"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_i64().unwrap() as i32)
-                .collect::<Vec<_>>()
-        );
-        if a == 0 {
-            continue;
-        }
-        actor.runtime.resources.motions.current_mut().unwrap().clip = Arc::new(main);
-        actor
-            .runtime
-            .resources
-            .motions
-            .install_additional_bodies(key, vec![Arc::new(layer)])?;
-        for frame in 0..a {
-            actor.runtime.resources.motions.current_mut().unwrap().frame = Some(frame);
-            assert_eq!(
-                actor.runtime.resources.motions.current_attack_boxes().len(),
-                usize::from(frame < b),
-                "{row} frame {frame}"
-            );
-        }
-    }
-    Ok(())
-}
+include!("motion_player_support_test.rs");

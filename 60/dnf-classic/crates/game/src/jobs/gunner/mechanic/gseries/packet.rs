@@ -1,4 +1,6 @@
 //! 6FFCE0…700C49 与 944F0D、94500B 共用同一份创建参数计算。
+use crate::global::object::{GetDirection, IsMyControlObject};
+use crate::global::skill::{GetAttackBonusRate, GetIntData, GetLevelData, GetSkill};
 use super::*;
 
 /// 4F2E70 只写入低 WORD。ATK 加成的读取端再按有符号数扩展。
@@ -16,8 +18,8 @@ fn rate(ext: GExtension, skills: &SkillCollection, m: &mut SkillModifierChain, s
     };
     let mut percent = 100i32;
     for (id, col) in sources {
-        if let Some(s) = skills.skills.get(&id).filter(|s| s.level > 0) {
-            percent = percent.wrapping_add(s.level_data(col, s.level, Some(m)));
+        if let Some(s) = GetSkill(skills, id).filter(|s| s.level > 0) {
+            percent = percent.wrapping_add(GetLevelData(s, col, s.level, Some(m)));
         }
     }
     ext.attack(skills, m, percent)
@@ -25,24 +27,24 @@ fn rate(ext: GExtension, skills: &SkillCollection, m: &mut SkillModifierChain, s
 
 /// 基础攻击经过地下城或决斗场换算，最后转成 ATK 的额外百分比。
 fn bonus(s: &CNRDSkill, col: i32, m: &mut SkillModifierChain, percent: i32) -> i32 {
-    (s.attack_percent(col, Some(m)).wrapping_mul(percent) / 100).wrapping_sub(100)
+    (GetAttackBonusRate(s, col, Some(m)).wrapping_mul(percent) / 100).wrapping_sub(100)
 }
 
 /// 6FFF10、700110、7006D0 按来源选择管理对象初态。
 fn start(skill: i32, old: Option<i32>) -> u8 {
     match (old, skill) {
-        (Some(THUNDER), _) | (Some(RAPTOR), THUNDER) => 5,
-        (Some(RAPTOR), CORONA) => 6,
-        _ => 4,
+        (Some(THUNDER), _) | (Some(RAPTOR), THUNDER) => g::SWITCHING,
+        (Some(RAPTOR), CORONA) => g::FROM_RAPTOR,
+        _ => g::ASSEMBLING,
     }
 }
 
 /// 子件数量和对象号由构造器的循环决定，不用技能资料中的冷却或射速代替。
 fn family(skill: i32) -> (u16, usize) {
     match skill {
-        CORONA => (22247, 0),
-        THUNDER => (22249, 3),
-        RAPTOR => (22251, 6),
+        CORONA => (g::CORONA_MANAGER as u16, 0),
+        THUNDER => (g::THUNDER_MANAGER as u16, 3),
+        RAPTOR => (g::RAPTOR_MANAGER as u16, 6),
         _ => unreachable!(),
     }
 }
@@ -58,12 +60,12 @@ fn manager_data(
     let mut v = vec![start(s.index, old)];
     match s.index {
         CORONA => {
-            v.push(s.static_data(1, Some(m)) as u8);
-            word(&mut v, s.static_data(4, Some(m)));
-            word(&mut v, s.static_data(5, Some(m)));
+            v.push(GetIntData(s, 1, Some(m)) as u8);
+            word(&mut v, GetIntData(s, 4, Some(m)));
+            word(&mut v, GetIntData(s, 5, Some(m)));
         }
-        THUNDER => word(&mut v, s.static_data(1, Some(m))),
-        RAPTOR => word(&mut v, s.static_data(4, Some(m)) / 2),
+        THUNDER => word(&mut v, GetIntData(s, 1, Some(m))),
+        RAPTOR => word(&mut v, GetIntData(s, 4, Some(m)) / 2),
         _ => unreachable!(),
     }
     if old.is_some() {
@@ -88,26 +90,22 @@ impl GSeries {
         skill: i32,
         parent: Identity,
     ) -> Result<Vec<u8>> {
-        let s = r
-            .skills
-            .skills
-            .get(&skill)
-            .context("missing G-series skill")?;
+        let s = GetSkill(&r.skills, skill).context("missing G-series skill")?;
         let mut v = packed(parent).to_le_bytes().to_vec();
         let percent = rate(self.extension, &r.skills, m, skill);
         if skill == THUNDER {
-            word(&mut v, s.static_data(3, Some(m)));
-            word(&mut v, s.static_data(4, Some(m)) / 2);
-            v.push(s.static_data(5, Some(m)) as u8);
-            v.push(s.static_data(6, Some(m)) as u8);
+            word(&mut v, GetIntData(s, 3, Some(m)));
+            word(&mut v, GetIntData(s, 4, Some(m)) / 2);
+            v.push(GetIntData(s, 5, Some(m)) as u8);
+            v.push(GetIntData(s, 6, Some(m)) as u8);
             word(&mut v, bonus(s, 0, m, percent));
             word(&mut v, bonus(s, 1, m, percent));
         } else {
-            word(&mut v, s.static_data(1, Some(m)));
-            word(&mut v, s.static_data(3, Some(m)));
+            word(&mut v, GetIntData(s, 1, Some(m)));
+            word(&mut v, GetIntData(s, 3, Some(m)));
             word(&mut v, bonus(s, 0, m, percent));
-            v.extend_from_slice(&s.level_data(1, s.level, Some(m)).to_le_bytes());
-            v.push(s.static_data(5, Some(m)) as u8);
+            v.extend_from_slice(&GetLevelData(s, 1, s.level, Some(m)).to_le_bytes());
+            v.push(GetIntData(s, 5, Some(m)) as u8);
         }
         Ok(v)
     }
@@ -120,17 +118,17 @@ impl GSeries {
         pos: [i32; 3],
         right: bool,
     ) -> Result<Bullet> {
-        let s = r.skills.skills.get(&CORONA).context("missing G1")?;
+        let s = GetSkill(&r.skills, CORONA).context("missing G1")?;
         let percent = rate(self.extension, &r.skills, m, CORONA);
         let mut data = Vec::with_capacity(5);
-        word(&mut data, s.level_data(2, s.level, Some(m)));
-        data.push(s.static_data(6, Some(m)) as u8);
-        word(&mut data, s.static_data(7, Some(m)));
+        word(&mut data, GetLevelData(s, 2, s.level, Some(m)));
+        data.push(GetIntData(s, 6, Some(m)) as u8);
+        word(&mut data, GetIntData(s, 7, Some(m)));
         Ok(Bullet {
             owner: r.network_identity.unwrap_or([u16::MAX, 0]),
             identity: [u16::MAX, 0],
             secondary: [u16::MAX, 0],
-            index: 22248,
+            index: g::CORONA_BULLET as u16,
             parameter: bonus(s, 0, m, percent),
             motion: moving::movement(&self.particle, pos, right)?,
             data,
@@ -147,9 +145,9 @@ impl GSeries {
         now: i32,
     ) -> Result<u32> {
         let index = p.index;
-        let definition = self.definitions[usize::from(index - 22247)].clone();
+        let definition = self.definitions[usize::from(index - g::CORONA_MANAGER as u16)].clone();
         let duration = p.parameter;
-        let id = w.spawn_skill_stationary(definition, p, data, now, r.controlling)?;
+        let id = crate::global::projectile::SendCreatePassiveObjectPacketPos(w, definition, p, data, now, IsMyControlObject(r))?;
         let params = object(w, id)
             .context("missing created G-series OBJ")?
             .g_parameters()?;
@@ -159,8 +157,8 @@ impl GSeries {
             Parameters::Raptor { age, .. } => (RAPTOR, age),
             Parameters::Rotor { .. } | Parameters::Drone { .. } => {
                 let f = self.active.as_mut().context("orphan G-series child")?;
-                if f.skill == THUNDER && object(w, f.manager).unwrap().g_phase().0 == 5 {
-                    object_mut(w, id).unwrap().g_state(5, &[], now)?;
+                if f.skill == THUNDER && object(w, f.manager).unwrap().g_phase().0 == g::SWITCHING {
+                    object_mut(w, id).unwrap().g_state(g::SWITCHING, &[], now)?;
                 }
                 f.children.push(id);
                 return Ok(id);
@@ -203,18 +201,14 @@ impl GSeries {
         elapsed: i32,
         positions: Option<[[i32; 3]; 3]>,
     ) -> Result<()> {
-        let s = r
-            .skills
-            .skills
-            .get(&skill)
-            .context("missing G-series manager skill")?;
+        let s = GetSkill(&r.skills, skill).context("missing G-series manager skill")?;
         let now = r.resources.now_ms;
         let (index, count) = family(skill);
         if !w.permits_creation(r.network_identity.map(Key::Character), index.into()) {
             return Ok(());
         }
         let age = if old.is_some() {
-            let extension = s.static_data(2, Some(m));
+            let extension = GetIntData(s, 2, Some(m));
             elapsed
                 .saturating_sub(self.extension.duration(&r.skills, m, extension))
                 .max(0)
@@ -222,7 +216,7 @@ impl GSeries {
             0
         };
         let data = manager_data(s, m, old, age, positions);
-        let right = r.resources.facing == MovementDirection::Right;
+        let right = GetDirection(&r.resources) == MovementDirection::Right;
         let center = self.geometry.center(skill, r.position(), right);
         let owner = r.network_identity;
         let packet = |index, parameter, p: [i32; 3]| Stationary {
@@ -249,8 +243,8 @@ impl GSeries {
                     Geometry::rotor(
                         center,
                         right,
-                        s.static_data(3, Some(m)),
-                        s.static_data(4, Some(m)) / 2,
+                        GetIntData(s, 3, Some(m)),
+                        GetIntData(s, 4, Some(m)) / 2,
                         i,
                         0,
                     )?
@@ -268,13 +262,60 @@ impl PlayerCharacter {
         let Ok((p, data)) = Stationary::decode_stationary_data(body) else {
             return Ok(false);
         };
-        let Some(g) = self.gseries.as_mut() else {
+        let Some(g) = self.gunner_actions.gseries.as_mut() else {
             return Ok(false);
         };
-        let r = &mut self.runtime;
-        let w = &mut self.objects;
-        let m = &mut self.skill_environment.modifier;
-        if r.controlling
+        g.receive_stationary(
+            &self.runtime,
+            &mut self.objects,
+            &mut self.skill_environment.modifier,
+            p,
+            data,
+            seat,
+            now,
+        )
+    }
+    /// 66FCB0 旋雷者的子件通知只交给该角色已登记的管理者。
+    pub fn receive_gseries_charge(
+        &mut self,
+        p: dnf_protocol::peer::SkillEffectPacket<0>,
+        seat: u8,
+        now: i32,
+    ) -> Result<bool> {
+        let Some(g) = self.gunner_actions.gseries.as_ref() else {
+            return Ok(false);
+        };
+        g.receive_charge(&self.runtime, &mut self.objects, p, seat, now)
+    }
+    /// 944F0D 只交付本角色的 G 系物件和技能倍率。
+    pub fn receive_gseries_moving(&mut self, p: Bullet, seat: u8, now: i32) -> Result<bool> {
+        let Some(g) = self.gunner_actions.gseries.as_ref() else {
+            return Ok(false);
+        };
+        g.receive_moving(
+            &self.runtime,
+            &mut self.objects,
+            &mut self.skill_environment.modifier,
+            p,
+            seat,
+            now,
+        )
+    }
+}
+
+impl GSeries {
+    /// 94500B 核验主件和子件的真实次序、形态与旧时钟；通过后原地登记。
+    fn receive_stationary(
+        &mut self,
+        r: &CharacterRuntime,
+        w: &mut ObjectWorld,
+        m: &mut SkillModifierChain,
+        p: Stationary,
+        data: &[u8],
+        seat: u8,
+        now: i32,
+    ) -> Result<bool> {
+        if IsMyControlObject(r)
             || r.hp.dead
             || p.identity[0] != passive_network(seat)
             || p.owner.is_none()
@@ -284,8 +325,10 @@ impl PlayerCharacter {
         {
             return Ok(false);
         }
-        if matches!(p.index, 22250 | 22252) {
-            let Some(f) = &g.active else { return Ok(false) };
+        if matches!(u32::from(p.index), g::ROTOR | g::DRONE) {
+            let Some(f) = &self.active else {
+                return Ok(false);
+            };
             let (id, count) = family(f.skill);
             if p.index != id + 1
                 || f.children.len() >= count
@@ -296,17 +339,17 @@ impl PlayerCharacter {
             let Some(parent) = object(w, f.manager).and_then(|o| o.peer_id) else {
                 return Ok(false);
             };
-            if g.child_data(r, m, f.skill, parent)? != data {
+            if self.child_data(r, m, f.skill, parent)? != data {
                 return Ok(false);
             }
         } else {
-            let Some((skill, duration, old)) = g.expected else {
+            let Some((skill, duration, old)) = self.expected else {
                 return Ok(false);
             };
             if p.index != family(skill).0 || p.parameter != duration {
                 return Ok(false);
             }
-            let Some(s) = r.skills.skills.get(&skill) else {
+            let Some(s) = GetSkill(&r.skills, skill) else {
                 return Ok(false);
             };
             let mut reader = dnf_protocol::Reader::new(data);
@@ -320,39 +363,37 @@ impl PlayerCharacter {
             if manager_data(s, m, old, age, from) != data {
                 return Ok(false);
             }
-            g.expected = None;
+            self.expected = None;
         }
-        g.install(r, w, p, data.to_vec(), now)?;
+        self.install(r, w, p, data.to_vec(), now)?;
         Ok(true)
     }
 
-    /// 66FCB0 只消费来源为当前管理者下属旋雷者的空附加区 1A，不能借用另一玩家的子件。
-    pub fn receive_gseries_charge(
-        &mut self,
+    /// 66FCB0 不接受另一位机械师的同号旋雷者。
+    fn receive_charge(
+        &self,
+        r: &CharacterRuntime,
+        w: &mut ObjectWorld,
         p: dnf_protocol::peer::SkillEffectPacket<0>,
         seat: u8,
         now: i32,
     ) -> Result<bool> {
-        if self.runtime.controlling
-            || self.runtime.hp.dead
-            || p.skill != 2
+        if IsMyControlObject(r)
+            || r.hp.dead
+            // 1Ah 发自旋雷者子物件，字段 2 为充能指令。所属角色技能另查 THUNDER。
+            || p.skill != g::CHARGE_EFFECT
             || p.identity[0] != passive_network(seat)
         {
             return Ok(false);
         }
-        let Some(f) = self
-            .gseries
-            .as_ref()
-            .and_then(|g| g.active.as_ref())
-            .filter(|f| f.skill == THUNDER)
-        else {
+        let Some(f) = self.active.as_ref().filter(|f| f.skill == THUNDER) else {
             return Ok(false);
         };
-        if object(&self.objects, f.manager).is_none_or(|o| o.g_phase().0 != 2) {
+        if object(w, f.manager).is_none_or(|o| o.g_phase().0 != g::IDLE) {
             return Ok(false);
         }
         for &id in &f.children {
-            if let Some(o) = object_mut(&mut self.objects, id)
+            if let Some(o) = object_mut(w, id)
                 && o.network_identity() == Some(p.identity)
             {
                 return o.receive_g_charge(now);
@@ -361,46 +402,44 @@ impl PlayerCharacter {
         Ok(false)
     }
 
-    /// 944F0D 校验粒子模板、归属与射击资格。观察端不创建第二发或直接结算伤害。
-    pub fn receive_gseries_moving(&mut self, p: Bullet, seat: u8, now: i32) -> Result<bool> {
-        let Some(g) = self.gseries.as_mut() else {
+    /// 944F0D 核验弹体、归属与射击资格，登记成功才消耗。
+    fn receive_moving(
+        &self,
+        r: &CharacterRuntime,
+        w: &mut ObjectWorld,
+        m: &mut SkillModifierChain,
+        p: Bullet,
+        seat: u8,
+        now: i32,
+    ) -> Result<bool> {
+        let Some(f) = self.active.as_ref().filter(|f| f.skill == CORONA) else {
             return Ok(false);
         };
-        let Some(f) = g.active.as_ref().filter(|f| f.skill == CORONA) else {
+        let Some(o) = object(w, f.manager) else {
             return Ok(false);
         };
-        let Some(o) = object(&self.objects, f.manager) else {
-            return Ok(false);
-        };
-        let r = &self.runtime;
-        if r.controlling
+        if IsMyControlObject(r)
             || r.hp.dead
             || p.identity[0] != passive_network(seat)
             || p.identity[1] == u16::MAX
-            || self
-                .objects
-                .instances
-                .iter()
-                .any(|o| o.peer_id == Some(p.identity))
+            || w.instances.iter().any(|o| o.peer_id == Some(p.identity))
             || !o.g_shot_pending()
         {
             return Ok(false);
         }
-        let mut expected = g.bullet(
-            r,
-            &mut self.skill_environment.modifier,
-            p.motion.position,
-            p.motion.right,
-        )?;
+        let mut expected = self.bullet(r, m, p.motion.position, p.motion.right)?;
         expected.identity = p.identity;
         if p != expected {
             return Ok(false);
         }
-        self.objects
-            .skill_motion(g.definitions[1].clone(), g.particle.clone(), p, now, true)?;
-        object_mut(&mut self.objects, f.manager)
-            .unwrap()
-            .g_shot_delivered();
+        w.skill_motion(
+            self.definitions[1].clone(),
+            self.particle.clone(),
+            p,
+            now,
+            true,
+        )?;
+        object_mut(w, f.manager).unwrap().g_shot_delivered();
         Ok(true)
     }
 }

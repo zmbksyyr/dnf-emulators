@@ -1,10 +1,19 @@
 //! 76704A、774D12 处理圣骑士的施法。装备和等级都从本次技能所有者读取。
+use dnf_protocol::peer::heal_wind;
+use dnf_pvf::equipment::change_status as stat;
+use crate::jobs::constants::priest as skill_id;
+use crate::jobs::constants::priest::GRACE_OF_GOD;
+
+use crate::global::object::IsMyControlObject;
+use crate::global::skill::{GetIntData, GetLevelData, GetSkill, GetSkillLevel};
 pub(crate) mod attacks;
 pub(crate) mod awakening;
 mod party;
 pub(crate) mod protection;
 pub(crate) use party::{Gift, deliver};
+pub(super) use party::HEAVENLY_HARMONY;
 #[cfg(test)]
+#[path = "crusader_test.rs"]
 mod tests;
 mod visual;
 mod wind;
@@ -15,7 +24,8 @@ use crate::{
         StateRequestQueue,
         action_entry::ActionEntryRequest,
         actions::CommonActionControl,
-        casting::Casting,
+        active_status::ActiveStatus,
+        casting::{Casting, PreparedCast},
         equipment_effects::{AuraActor, AuraChanges, AuraSource, CNRDAuraModule},
         player_skill_environment::PlayerSkillEnvironment,
         runtime::CharacterRuntime,
@@ -32,11 +42,18 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use dnf_pvf::{
     Archive,
-    equipment::{ChangeStatus, ItemAura},
+    equipment::ItemAura,
 };
 
-// FE8650 中 19 会在成功使用后再检查 24，不能让被动直接响应指令。
-const CASTS: [i32; 6] = [20, 21, 19, 22, 23, 45];
+/// FE8650 的主动祝福施放顺序。天籁之音成功使用后才检查被动的天堂谐音。
+const CASTS: [i32; 6] = [
+    skill_id::EMBLEM,
+    skill_id::FOUNTAIN,
+    skill_id::HEAVENLY_MELODY,
+    skill_id::LIGHT,
+    skill_id::REVENGE,
+    skill_id::GLORY_BLESSING,
+];
 
 /// 75C3BE、76704A 和 76A21C 的普通施放门。武器种类不取代技能允许位。
 pub(crate) fn availability(
@@ -45,7 +62,7 @@ pub(crate) fn availability(
 ) -> Result<()> {
     // 76A38B 的 +2308 是 4E831A 注册的跳跃键。守护真正生效后才响应按下沿。
     if s.state == CharacterState::for_job(PriestState::HealWind)
-        && s.first_state_argument == Some(1)
+        && s.first_state_argument == Some(wind::RELEASE)
     {
         access.set_basic_enabled(
             crate::character::skill_availability::BasicCommand::Jump,
@@ -53,7 +70,7 @@ pub(crate) fn availability(
         )?;
     }
     if matches!(s.state, CharacterState::Standing | CharacterState::Running) {
-        for skill in CASTS.into_iter().chain([26]) {
+        for skill in CASTS.into_iter().chain([skill_id::HEAL_WIND]) {
             access.set_optional_skill_enabled(skill, true)?;
         }
     }
@@ -64,28 +81,41 @@ pub(crate) fn availability(
 pub(crate) fn refresh_passive(r: &mut CharacterRuntime, modifier: &mut SkillModifierChain) {
     let common = &mut r.common_skills;
     common.skill_resistances.clear();
-    if let Some(s) = r.skills.skills.get(&54).filter(|s| s.level > 0) {
-        let amount = s.static_data(0, Some(modifier));
-        let count = s.static_data(1, Some(modifier));
+    if let Some(s) = GetSkill(&r.skills, GRACE_OF_GOD).filter(|s| s.level > 0) {
+        let amount = GetIntData(s, 0, Some(modifier));
+        let count = GetIntData(s, 1, Some(modifier));
         for column in 0..count {
-            let index = match s.static_data(column + 2, Some(modifier)) {
-                // 75E72C 的转换表，16 号定身落在 +E8 数组的第 15 项。
-                id @ (0..=9 | 11) => id as usize,
-                16 => 15,
-                _ => 17,
-            };
+            // 75E72C 只认到灼伤、出血及束缚，其余值按 5ACC0A 落在最后一行之后。
+            let id = GetIntData(s, column + 2, Some(modifier));
+            let index = ActiveStatus::from_id(id)
+                .ok()
+                .filter(|&kind| {
+                    kind <= ActiveStatus::Burn
+                        || matches!(kind, ActiveStatus::Bleeding | ActiveStatus::Hold)
+                })
+                .and_then(ActiveStatus::resistance_index)
+                .unwrap_or(dnf_pvf::character::STATUS_RESISTANCE_TAGS.len());
             common.skill_resistances.push((index, amount));
         }
     }
     common.passive.clear();
-    for (id, kinds) in [(97, [0, 1]), (98, [3, 2])] {
-        if let Some(s) = r.skills.skills.get(&id).filter(|s| s.level > 0) {
+    for (id, kinds) in [
+        (
+            skill_id::GRACE_OF_COURAGE,
+            [stat::STRENGTH, stat::INTELLIGENCE],
+        ),
+        (
+            skill_id::GRACE_OF_PROTECTION,
+            [stat::VITALITY, stat::SPIRIT],
+        ),
+    ] {
+        if let Some(s) = GetSkill(&r.skills, id).filter(|s| s.level > 0) {
             for (col, kind) in kinds.into_iter().enumerate() {
-                common.passive.push(ChangeStatus {
+                common.passive.push(crate::global::status::CreateChangeStatus(
                     kind,
-                    percent: false,
-                    value: s.level_data(col as i32, s.level, Some(modifier)) as f32,
-                });
+                    false,
+                    GetLevelData(s, col as i32, s.level, Some(modifier)) as f32,
+                ));
             }
         }
     }
@@ -104,11 +134,8 @@ pub(crate) fn fountain(
         r.common_skills.fountain = None;
         return;
     };
-    let change = ChangeStatus {
-        kind: 10,
-        percent: true,
-        value: attack as f32 * 0.1,
-    };
+    let change =
+        crate::global::status::CreateChangeStatus(stat::ATTACK_SPEED, true, attack as f32 * 0.1);
     let source = AuraSource {
         actor: owner.identity,
         object: None,
@@ -133,17 +160,17 @@ pub(crate) fn fountain(
                     (
                         [
                             change.clone(),
-                            ChangeStatus {
-                                kind: 11,
-                                percent: true,
-                                value: movement as f32 * 0.1,
-                            },
+                            crate::global::status::CreateChangeStatus(
+                                stat::MOVE_SPEED,
+                                true,
+                                movement as f32 * 0.1,
+                            ),
                         ],
-                        Some(ChangeStatus {
-                            kind: 34,
-                            percent: false,
-                            value: stun as f32,
-                        }),
+                        Some(crate::global::status::CreateChangeStatus(
+                            stat::HIT_RECOVERY,
+                            false,
+                            stun as f32,
+                        )),
                     )
                 },
             );
@@ -166,11 +193,11 @@ impl Blessings {
         r: &mut CharacterRuntime,
         fx: &mut PlayerEffects,
     ) -> Result<()> {
-        let learned = |id| r.skills.skills.get(&id).is_some_and(|s| s.level > 0);
+        let learned = |id| GetSkillLevel(&r.skills, id) > 0;
         let casting = CASTS.into_iter().any(learned);
-        let wind = learned(26);
-        let soul = learned(25);
-        let protect = (20..=23).any(learned);
+        let wind = learned(skill_id::HEAL_WIND);
+        let soul = learned(skill_id::SOUL_SACRIFICE);
+        let protect = (skill_id::EMBLEM..=skill_id::REVENGE).any(learned);
         if !casting && !wind && !soul {
             // 重新学习时复用已经分配的动画槽，既不保留待交付参数，也不反复追加相同动画。
             if let Some(previous) = slot {
@@ -208,97 +235,103 @@ impl Blessings {
         basic::request_skill(
             input,
             queue,
-            26,
+            skill_id::HEAL_WIND,
             CharacterState::for_job(PriestState::HealWind),
-            &[0],
+            &[wind::PREPARE],
         )
     }
 
-    /// 初段读取第 3 项技能号，选人及释放阶段读取已经通过校验的准备状态。
-    pub(crate) fn accepts(r: &CharacterRuntime, state: CharacterState, args: &[i32]) -> bool {
-        state == CharacterState::for_job(PriestState::HealWind)
-            || state == CharacterState::Casting
-                && (if matches!(args, [0, 0, _, ..]) {
-                    args.get(2).copied()
-                } else if args.first() == Some(&0) {
-                    None
-                } else {
-                    r.casting.filter(|c| c.item_style == 0).map(|c| c.skill)
-                })
-                .is_some_and(|id| CASTS.contains(&id) || id == 24)
+    /// 19 在使用成功后可由光环 24 接管，仍由同一个祝福实例交付。
+    pub(super) fn casts(id: i32) -> bool {
+        CASTS.contains(&id) || id == skill_id::HEAVENLY_HARMONY
+    }
+
+}
+
+use super::cast::PersonalTarget;
+use crate::{character::skill_use::SkillUseState, particle_scene::ParticleScene};
+
+/// 本次出手交给角色的实际投递方式，不保留下一帧的副本。
+enum Release {
+    Group { id: i32, range: i32 },
+    Personal { id: i32, target: PersonalTarget },
+}
+
+impl Blessings {
+    /// 775568 个人受体在释放时解析。群体施法只传递范围，名单仍由控制席确定。
+    fn enter(
+        &mut self,
+        r: &mut CharacterRuntime,
+        prepared: PreparedCast,
+        modifier: &mut SkillModifierChain,
+        fx: &mut PlayerEffects,
+        particles: &mut ParticleScene,
+    ) -> Result<Option<Release>> {
+        let PreparedCast { cast, target } = prepared;
+        let id = cast.skill;
+        let group = matches!(id, skill_id::HEAVENLY_HARMONY | skill_id::GLORY_BLESSING);
+        if cast.phase == CastingPhase::Recovery {
+            // 776095、777447 为选人提示。圣光守护在 777FBC 对非出手阶段直接返回。
+            match id {
+                skill_id::HEAVENLY_MELODY..=skill_id::FOUNTAIN => r.resources.play("FOL_TING"),
+                skill_id::REVENGE => r.resources.play("GET_02"),
+                _ => {}
+            }
+        } else if cast.phase == CastingPhase::Preparing {
+            self.visuals.cast(r, fx, particles, id, false)?;
+        } else if cast.phase == CastingPhase::Casting {
+            self.visuals.cast(r, fx, particles, id, true)?;
+
+            return Ok(Some(if group {
+                let range = GetIntData(&r.skills.skills[&id], 0, Some(modifier)) / 2;
+                Release::Group { id, range }
+            } else {
+                Release::Personal { id, target }
+            }));
+        }
+        Ok(None)
     }
 }
 
 impl PlayerCharacter {
-    /// 775568 的个人受体在释放时解析。远端群体动作等待控制端的名单，不能按当前坐标自行重选。
-    pub(crate) fn enter_blessing(&mut self, entry: ActionEntryRequest) -> Result<()> {
-        if entry.state == CharacterState::for_job(PriestState::HealWind) {
-            return self.enter_heal_wind(entry);
-        }
-        let r = &mut self.runtime;
-        let id = if entry.arguments.first() == Some(&0) {
-            entry.arguments[2]
-        } else {
-            r.casting.context("missing blessing preparation")?.skill
-        };
-        let group = matches!(id, 24 | 45);
-        let skill = r
-            .skills
-            .skills
-            .get(&id)
-            .filter(|s| s.level > 0)
-            .context("missing blessing")?;
-        let range = match entry.arguments.as_slice() {
-            [0, 0, _, _, _, 3, 4, 4] | [1] if group => {
-                skill.static_data(0, Some(&mut self.skill_environment.modifier)) / 2
-            }
-            [0, 0, _, _, _, 2, 4, 4, 1000, 1000, received] if !group => {
-                let range = skill.static_data(0, Some(&mut self.skill_environment.modifier)) / 2;
-                ensure!(*received == range, "invalid blessing range");
-                range
-            }
-            [1] | [1, _] | [2] if !group => r
-                .casting
-                .and_then(|cast| cast.target_range)
-                .context("missing priest range")?,
-            _ => anyhow::bail!("invalid blessing entry"),
-        };
-        use super::cast::PersonalTarget;
-        let target = if group {
-            PersonalTarget::SelfCast
-        } else {
-            super::cast::personal_target(r, &entry.arguments, range)?
-        };
-        let cast = Casting::enter_with_rate(r, entry, 4, if group { 3 } else { 2 })?;
+    /// 交付祝福后才结算圣光守护的释放次数，未选中目标也保留原结算顺序。
+    pub(crate) fn enter_blessing(&mut self, entry: ActionEntryRequest, prepared: Option<PreparedCast>) -> Result<()> {
         let b = self
+            .priest_actions
             .blessings
             .as_mut()
             .context("missing blessing resources")?;
-        if cast.phase == CastingPhase::Recovery {
-            // 776095、777447 为选人提示。圣光守护在 777FBC 对非出手阶段直接返回。
-            match id {
-                19..=21 => r.resources.play("FOL_TING"),
-                23 => r.resources.play("GET_02"),
-                _ => {}
+        if entry.state == CharacterState::for_job(PriestState::HealWind) {
+            if let Some(radius) = b.onSetState_HealWind(
+                &mut self.runtime,
+                entry,
+                &mut self.skill_environment,
+                &mut self.effects,
+                &mut self.usage,
+            )? {
+                self.send_blessing_list(skill_id::HEAL_WIND, heal_wind::RESTORE, radius)?;
             }
-        } else if cast.phase == CastingPhase::Preparing {
-            b.visuals
-                .cast(r, &mut self.effects, &mut self.particles, id, false)?;
-        } else if cast.phase == CastingPhase::Casting {
-            b.visuals
-                .cast(r, &mut self.effects, &mut self.particles, id, true)?;
-            if group {
-                self.send_blessing_list(id, 0, range)?;
-            } else {
+            return Ok(());
+        }
+        match b.enter(
+            &mut self.runtime,
+            prepared.context("missing blessing cast")?,
+            &mut self.skill_environment.modifier,
+            &mut self.effects,
+            &mut self.particles,
+        )? {
+            None => {}
+            Some(Release::Group { id, range }) => self.send_blessing_list(id, party::SINGLE_DELIVERY, range)?,
+            Some(Release::Personal { id, target }) => {
                 match target {
-                    PersonalTarget::SelfCast => self.give_blessing(id, 0, None)?,
-                    PersonalTarget::Member(key) => self.give_blessing(id, 0, Some(key))?,
+                    PersonalTarget::SelfCast => self.give_blessing(id, party::SINGLE_DELIVERY, None)?,
+                    PersonalTarget::Member(key) => self.give_blessing(id, party::SINGLE_DELIVERY, Some(key))?,
                     PersonalTarget::Departed => {}
                 }
-                if id == 21 {
+                if id == skill_id::FOUNTAIN {
                     // 77725E 无受体时仍到 7773F1。+750 在 4DB556 查控制权，
                     // 777416 的 4F5F90 在该调用返回后执行，计次归施法者而非附加持有者。
-                    if self.runtime.controlling {
+                    if IsMyControlObject(&self.runtime) {
                         super::cast::start_release_cool_time(
                             &mut self.runtime,
                             &mut self.skill_environment,

@@ -3,11 +3,10 @@ use crate::Store;
 use anyhow::Result;
 use dnf_game::{
     character::equipment::EquipmentBonuses,
-    skill::{CNRDSkill, SkillCollection, SkillModifierChain, learning},
+    skill::{CNRDSkill, SkillDocuments, SkillDataTables},
 };
 use dnf_protocol::{Character, player::PlayerData};
 use dnf_pvf::Archive;
-use std::collections::BTreeMap;
 
 /// DELETE_ITEM 不带技能号。只允许本人的已学技能经当前装备结算后实际声明的正数金额。
 pub(super) fn accepts(
@@ -36,38 +35,23 @@ fn matches_cost(
     equipment: &EquipmentBonuses,
     amount: u32,
 ) -> Result<bool> {
-    let mut modifier = SkillModifierChain {
-        job: job.into(),
-        mode: 3,
-        slots: Default::default(),
-        ai: None,
+    // 未学习或无可用职业表时仍按原规则拒绝。单条资料缺失不影响其他合法消耗。
+    if !learned.iter().any(|row| row[2] > 0) {
+        return Ok(false);
+    }
+    let Ok(Some(mut docs)) = SkillDocuments::for_job(a, job.into()) else {
+        return Ok(false);
     };
-    equipment.install_modifiers(&mut modifier);
-    let mut skills = SkillCollection::default();
-    let mut maximums = BTreeMap::new();
-    for &[_, id, level] in learned {
+    let costs = learned.iter().filter_map(|&[_, id, level]| {
         if level == 0 {
-            continue;
-        }
-        let Ok(table) = learning::load(a, job, id) else {
-            continue;
-        };
-        if !table.consume_items.iter().any(|c| c.item == 0) {
-            continue;
+            return None;
         }
         let index = i32::from(id);
-        maximums.insert(index, table.maximum_level);
-        let mut skill = CNRDSkill::new(index, table);
-        skill.set_learned_level(level.into());
-        skills.skills.insert(index, skill);
-    }
-    skills.recalculate_levels(
-        job.into(),
-        &maximums,
-        &equipment.common.skills,
-        &[],
-        &mut modifier,
-    );
+        let table = SkillDataTables::from_document(docs.get(index).ok()?, job.into(), 0).ok()?;
+        table.consume_items.iter().any(|c| c.item == 0)
+            .then(|| (CNRDSkill::new(index, table), level))
+    });
+    let (skills, mut modifier) = super::equipped_skills(job, equipment, costs);
     for s in skills.skills.values() {
         if s.level <= 0 {
             continue;
@@ -107,109 +91,5 @@ pub(super) fn consume(
         && super::consume_stacks(tx, id, data, &rows[i + 1..])?)
 }
 
-/// 验证召唤桑德尔一级实际扣费、未学习、余额不足、恰好用尽和错误金额。
-#[test]
-fn summoner_sandor_gold() -> Result<()> {
-    use dnf_protocol::inventory::{CNRDInventory, Item, Material};
-    let a = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &Default::default(),
-    )?;
-    let catalog = dnf_pvf::equipment::Catalog::load_runtime(&a)?;
-    let rules = dnf_game::character::equipment::EquipmentRules::load(&a)?;
-    let b = rules.collect(&a, &catalog, 3, &[])?;
-    let skill = [[0, 44, 1]];
-    assert!(matches_cost(&a, 3, &skill, &b, 110)?);
-    assert!(!matches_cost(&a, 3, &skill, &b, 109)?);
-    assert!(!matches_cost(&a, 3, &[], &b, 110)?);
-    let rod = dnf_protocol::player::EquippedItem {
-        slot: 9,
-        id: 33655,
-        additional: 0,
-        attribute: 0,
-        durability: 1,
-        look: 0,
-        enchant: 0,
-        enhance_type: 0,
-        enhance_value: 0,
-        avatar_sockets: vec![],
-    };
-    let equipped = rules.collect(&a, &catalog, 3, &[rod])?;
-    assert!(matches_cost(&a, 3, &skill, &equipped, 120)?);
-    assert!(!matches_cost(&a, 3, &skill, &equipped, 110)?);
-    assert!(matches_cost(&a, 3, &[[0, 44, 20]], &b, 300)?);
-    let mut inv = CNRDInventory::default();
-    inv.spaces.entry(0).or_default().insert(
-        0,
-        Item {
-            slot: 0,
-            id: 0,
-            additional: 110,
-            ..Default::default()
-        },
-    );
-    let cost = Material {
-        slot: 0,
-        id: 0,
-        amount: 110,
-    };
-    let list = Material::remaining(&[cost.clone()], &inv)?;
-    inv.apply(&list.body(false)?, false)?;
-    assert_eq!(inv.spaces[&0][&0].additional, 0);
-    assert!(Material::remaining(&[cost], &inv).is_err());
-    Ok(())
-}
-
-/// 由原 487D50 编解码到真实库存表，检查同批物品冲突回滚、精确扣款和旧快照重放。
-#[test]
-fn summoner_material_transaction() -> Result<()> {
-    use dnf_protocol::inventory::{Item, Material};
-    let fixture = crate::db::TestDatabase::new()?;
-    let mut db = fixture.connect(&[1])?;
-    db.execute_batch("INSERT INTO character_progress(character_id,gold) VALUES(1,110);")?;
-    let mut data = PlayerData::default();
-    let gold = Material {
-        slot: 0,
-        id: 0,
-        amount: 110,
-    };
-    let cube = Material {
-        slot: 169,
-        id: 3037,
-        amount: 1,
-    };
-    for item in [&gold, &cube] {
-        data.inventory.spaces.entry(0).or_default().insert(
-            item.slot,
-            Item {
-                slot: item.slot,
-                id: item.id,
-                additional: item.amount,
-                ..Default::default()
-            },
-        );
-    }
-    for (rows, accepted, balance) in [
-        (vec![gold.clone(), cube], false, 110u32),
-        (vec![gold.clone()], true, 0),
-        (vec![gold], false, 0),
-    ] {
-        let (parsed, _) = Material::parse(&Material::body(&rows, 0)?)?;
-        let _ = Material::remaining(&parsed, &data.inventory)?;
-        {
-            let tx = db.transaction()?;
-            let ok = consume(&tx, 1, &data, &parsed)?;
-            assert_eq!(ok, accepted);
-            if ok {
-                tx.commit()?;
-            }
-        }
-        let left = db.query_row(
-            "SELECT gold FROM character_progress WHERE character_id=?1",
-            [1i64],
-            |row| row.get::<_, u32>(0),
-        )?;
-        assert_eq!(left, balance);
-    }
-    Ok(())
-}
+#[cfg(test)]
+include!("skill_gold_test.rs");

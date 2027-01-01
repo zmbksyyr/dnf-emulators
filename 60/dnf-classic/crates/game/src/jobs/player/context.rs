@@ -1,9 +1,13 @@
 //! 桌面快捷栏、技能环和临时发动键共用角色的施放条件。预览不触发消耗和通知。
+use crate::global::input::GetKeyxEnable;
+use crate::jobs::constants::common::BACK_STEP;
+use crate::global::object::{GetState, IsMyControlObject};
+use crate::global::skill::GetSkill;
 use super::{PlayerCharacter, Profession, SkillHold};
 use crate::{
     character::{
         player_skill_environment::PlayerSkillEnvironment,
-        skill_use::{SkillShortcut, SkillUseEnvironment, SkillUseState},
+        skill_use::{MaterialCheck, SkillShortcut, SkillUseEnvironment, SkillUseState},
         state::{CharacterState, DamagePhase, JumpMode, JumpPhase},
     },
     input::KEYBOARD_SCAN_CODES,
@@ -44,30 +48,10 @@ fn materials(
     usage: &SkillUseState,
     skill: &CNRDSkill,
 ) -> anyhow::Result<bool> {
-    if !env.is_local_player() || env.game_mode() == 4 && env.mode_four_submode() == 8 {
-        return Ok(true);
-    }
-    // 4EEC60 先查沉默时间，空材料表同样不能绕开 4DD390 设下的限制。
-    if env.item_timer_started() && env.item_timer_elapsed_ms() < usage.item_decrease_block_limit_ms
-    {
-        return Ok(false);
-    }
-    if usage.has_inventory && !skill.data.consume_items.is_empty() {
-        for (item, count) in env.item_requirements(skill)? {
-            if count == 0 {
-                continue;
-            }
-            let item = env.resolve_item(item)?;
-            if !env.inventory.can_submit()
-                || env
-                    .find_item(item)
-                    .is_none_or(|stack| stack.quantity < count as u32)
-            {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
+    let mut required = false;
+    let check_items = usage.has_inventory && !skill.data.consume_items.is_empty();
+    let result = usage.check_materials(env, skill, check_items, |_, _| required = true)?;
+    Ok(matches!(result, MaterialCheck::Ready) && (!required || env.inventory.can_submit()))
 }
 
 impl PlayerCharacter {
@@ -94,18 +78,20 @@ impl PlayerCharacter {
     ) -> (Option<&'static str>, i32) {
         // 回头一击绑定 20，但 721ED4 的消耗入口需要已学的 5。
         let binding = id;
-        let id = if self.gunner.is_some() {
+        let id = if self.profession.gunner().is_some() {
             crate::jobs::gunner::ranger::use_index(binding)
         } else {
             binding
         };
-        let Some(skill) = self.runtime.skills.skills.get(&id).filter(|s| id == binding || s.level > 0) else {
+        let Some(skill) =
+            GetSkill(&self.runtime.skills, id).filter(|s| id == binding || s.level > 0)
+        else {
             return (Some("state"), 0);
         };
         let env = &mut self.skill_environment;
         // 725B38 改回 G-1 属于追加输入，但需要另扣 L5，不能让技能环把它显示为免费。
         if matches!(action, SkillShortcut::InputOnly)
-            && let Some(mp) = self.gseries.as_ref().and_then(|g|
+            && let Some(mp) = self.gunner_actions.gseries.as_ref().and_then(|g|
                 g.return_cost(id, &self.runtime.skills, &mut env.modifier))
         {
             return ((self.usage.mp.value < mp).then_some("mp"), mp);
@@ -116,7 +102,7 @@ impl PlayerCharacter {
         let mp = cost.as_ref().copied().unwrap_or_default();
         let reason = if matches!(action, SkillShortcut::InputOnly) {
             None
-        } else if skill.is_in_cool_time(self.runtime.resources.now_ms) {
+        } else if skill.isInCoolTime(self.runtime.resources.now_ms) {
             Some("cooldown")
         } else if matches!(action, SkillShortcut::Disabled)
             || cost.is_err()
@@ -126,7 +112,7 @@ impl PlayerCharacter {
         } else if self.usage.mp.value < mp {
             Some("mp")
         } else if skill.limit_count(-1).is_ok_and(|limit| {
-            limit > 0 && self.usage.use_counts.get(&id).copied().unwrap_or_default() >= limit
+            limit > 0 && self.usage.reached_limit(id, limit)
         }) {
             Some("limit")
         } else if uses_items && !materials(env, &self.usage, skill).unwrap_or(false) {
@@ -141,11 +127,11 @@ impl PlayerCharacter {
     fn context_allowed(&mut self, id: i32) -> bool {
         let r = &self.runtime;
         let a = &r.action;
-        let legal = match a.state {
+        let legal = match GetState(a) {
             CharacterState::Damage => a.damage_phase == DamagePhase::Recovery && id == QUICK,
             CharacterState::QuickStanding => id == QUICK,
             CharacterState::Standing | CharacterState::Running | CharacterState::NormalAttack => {
-                id == 169
+                id == BACK_STEP
             }
             CharacterState::Jump => {
                 a.jump_phase == JumpPhase::Airborne && a.jump_mode == JumpMode::Normal
@@ -153,8 +139,8 @@ impl PlayerCharacter {
             _ => false,
         };
         if !legal
-            || !r.skills.skills.get(&id).is_some_and(|s| {
-                (s.enabled_for_state || a.state == CharacterState::QuickStanding)
+            || !GetSkill(&r.skills, id).is_some_and(|s| {
+                (s.IsCommandEnable() || GetState(a) == CharacterState::QuickStanding)
                     && s.levels().learned_level > 0
                     && s.data.icons.is_some()
             })
@@ -180,13 +166,13 @@ impl PlayerCharacter {
             .map(usize::from)
             .chain(0..self.runtime.skill_input.entries.len())
         {
-            let Some(id) = self.runtime.skill_input.entries.get(i).copied().flatten() else {
+            let Some(id) = self.runtime.skill_input.getSkill(i, &self.runtime.skills).map(|skill| skill.index) else {
                 continue;
             };
             if !self.context_allowed(id) {
                 continue;
             }
-            if matches!(self.profession, Profession::Swordman(_)) && id == 17 {
+            if matches!(&self.profession, Profession::Swordman(s) if s.airborne_follow_up(id)) {
                 follow_up = Some(id);
                 continue;
             }
@@ -198,13 +184,13 @@ impl PlayerCharacter {
     /// 候选必须能被 56B360 在现有管理器记录中找到，不移动槽位，也不要求已经上栏。
     pub fn context_skills(&mut self, extended: bool) -> ContextSkills {
         let mut skills = ContextSkills::default();
-        if self.runtime.controlling {
+        if IsMyControlObject(&self.runtime) {
             skills.commands = self.bellatrix_commands();
         }
         let a = &self.runtime.action;
-        match a.state {
+        match GetState(a) {
             CharacterState::Damage | CharacterState::QuickStanding => {
-                if self.runtime.skill_input.entries.contains(&Some(QUICK))
+                if self.runtime.skill_input.getSlotNumber(QUICK).is_some()
                     && self.context_allowed(QUICK)
                 {
                     skills.recovery = Some(QUICK);
@@ -216,10 +202,10 @@ impl PlayerCharacter {
                 skills.airborne = self.airborne_skill(extended);
             }
             CharacterState::Standing | CharacterState::Running | CharacterState::NormalAttack => {
-                if self.runtime.skill_input.entries.contains(&Some(169))
-                    && self.context_allowed(169)
+                if self.runtime.skill_input.getSlotNumber(BACK_STEP).is_some()
+                    && self.context_allowed(BACK_STEP)
                 {
-                    skills.back_step = Some(169);
+                    skills.back_step = Some(BACK_STEP);
                 }
             }
             _ => {}
@@ -237,8 +223,15 @@ impl PlayerCharacter {
 
     /// 点按只提交仍然允许的指令，实际状态、冷却和通知继续走职业输入入口。
     pub fn context_command(&mut self, command: ContextCommand) {
-        if command.enabled && self.runtime.controlling && !self.shortcut_occupied()
-            && self.runtime.checker.commands.get(command.handle).is_some_and(|c| c.enabled)
+        if command.enabled
+            && IsMyControlObject(&self.runtime)
+            && !self.shortcut_occupied()
+            && self
+                .runtime
+                .checker
+                .commands
+                .get(command.handle)
+                .is_some_and(|c| GetKeyxEnable(c))
         {
             self.skill_environment.bindings.press_context_command(command.handle);
         }

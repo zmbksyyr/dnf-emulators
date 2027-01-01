@@ -1,4 +1,5 @@
 //! 0x34 第三种消息的发起者是 AI 怪物，接收实例与控制角色通过原对象号查找。
+use crate::global::animation::GetAnimationFrameIndex;
 use super::*;
 use crate::action::{self, Command, Event, Key, Message, Subject};
 use dnf_protocol::peer::{SummonCommand, SummonCommandPacket};
@@ -107,7 +108,7 @@ impl Monster {
         let Some(exec) = &mut self.commands else {
             return;
         };
-        let current = self.animation.frame.unwrap_or_default();
+        let current = GetAnimationFrameIndex(&self.animation).unwrap_or_default();
         let mut s = Subject {
             frame: current as i32,
             me,
@@ -338,18 +339,8 @@ impl Battle {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    /// 正时长跨越时钟回绕，非正时长保留至下一次改写。
-    #[test]
-    fn mob_command_time() {
-        let now = i32::MAX - 2;
-        let o = Order::new(3, 5, Some([0x111, 7]), now);
-        assert!(!o.expired(now.wrapping_add(4)));
-        assert!(o.expired(now.wrapping_add(5)));
-        assert!(!Order::new(3, 0, None, 0).expired(5000));
-    }
-}
+#[path = "commands_test.rs"]
+mod tests;
 
 impl Battle {
     /// 被动对象与其 33h 回放共用受体判定，攻击请求仍由目标控制者切换动作并发布 05h。
@@ -373,7 +364,7 @@ impl Battle {
         if let Command::Appendage(effect @ (action::Appendage::Change { .. }
             | action::Appendage::Delete { .. })) = command
         {
-            m.act_attributes.get_or_insert_with(Default::default).attach(source, effect, now);
+            m.act_attributes.get_or_insert_with(Default::default).Append(source, effect, now);
             return Ok(());
         }
         let Some(controller) = m.master() else {

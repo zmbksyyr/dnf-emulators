@@ -1,4 +1,9 @@
 //! 4D5970 按原顺序建立物品实例。4D1200 的快捷键与 53BE6D 的冷却查询使用相同的格号。
+use dnf_pvf::equipment::change_status as stat;
+use crate::character::state::CastingStyle;
+use crate::global::animation::{GetAnimationFrameIndex, GetCurrentAnimation};
+use crate::global::object::{GetState, IsMyControlObject, getJob};
+use crate::global::state::AddSetStatePacketActiveObject;
 use super::*;
 use crate::character::{
     equipment_effects::{AuraActor, EquipmentEffects, StatusProjection},
@@ -110,10 +115,12 @@ impl QuickItems {
             let stats = consumable.and_then(|c| c.stats.clone());
             // 595D30、595D79 → 4770B0 → 592350。两项独立的百分比附加属性。
             if id == 6502 {
-                for kind in [11, 10] {
-                    changes.push((EquipmentEffect::Stat(ChangeStatus {
-                        kind, percent: true, value: 10.,
-                    }), 1_800_000));
+                for kind in [stat::MOVE_SPEED, stat::ATTACK_SPEED] {
+                    changes.push((EquipmentEffect::Stat(crate::global::status::CreateChangeStatus(
+                        kind,
+                        true,
+                        10.,
+                    )), 1_800_000));
                 }
             }
             let sound = stk.use_wav.clone();
@@ -212,24 +219,20 @@ impl QuickItems {
     ) -> Result<Option<u32>> {
         use crate::character::state::{CastingPhase, CharacterState};
         // 副本只允许 advance_equipment 推进已验证的装备键，拒绝输入时也不能占用按下边沿。
-        if !p.runtime.controlling {
+        if !IsMyControlObject(&p.runtime) {
             return Ok(None);
         }
         let key = self.edge(mask);
-        if let Some(cast) = p.runtime.casting.filter(|c| c.item_style != 0)
-            && p.runtime.action.state == CharacterState::Casting
+        if let Some(cast) = p.runtime.casting.filter(|c| c.item_style != CastingStyle::Normal)
+            && GetState(&p.runtime.action) == CharacterState::Casting
         {
             if cast.phase == CastingPhase::Preparing {
                 return Ok(None);
             }
-            let frame = p
-                .runtime
-                .resources
-                .motions
-                .current()
-                .and_then(|(_, a)| a.frame);
-            let (_, _, threshold) = throw_origin(p.skill_environment.job);
-            if cast.item_style == 1 && frame.is_none_or(|v| v < threshold) {
+            let frame = GetCurrentAnimation(&p.runtime.resources.motions)
+                .and_then(|(_, a)| GetAnimationFrameIndex(a));
+            let (_, _, threshold) = throw_origin(getJob(&p.skill_environment));
+            if cast.item_style == CastingStyle::Throw && frame.is_none_or(|v| v < threshold) {
                 return Ok(None);
             }
             if let Some(n) = self.preparing.take()
@@ -250,7 +253,7 @@ impl QuickItems {
         let Some(Some(s)) = self.slots.get(n) else {
             return Ok(None);
         };
-        let Some(projectile) = s.projectile.as_ref().filter(|o| o.style != 0) else {
+        let Some(projectile) = s.projectile.as_ref().filter(|o| CastingStyle::from_native(o.style) != CastingStyle::Normal) else {
             return self.commit(n, p, now);
         };
         if !p.can_throw_item() || s.count == 0
@@ -268,23 +271,14 @@ impl QuickItems {
             .wrapping_mul(percent)
             / 100;
         if rate > 0
-            && p.runtime.queue.request(
+            && AddSetStatePacketActiveObject(
+                &mut p.runtime.queue,
                 CharacterState::Casting,
-                vec![
-                    0,
-                    projectile.style,
-                    s.id as i32,
-                    prepare,
-                    release,
-                    0,
-                    0,
-                    0,
-                    rate,
-                    rate,
-                ],
+                crate::character::casting::Casting::item_arguments(
+                    projectile.style, s.id, prepare, release, rate,
+                ),
                 0,
                 p.runtime.controlling,
-                false,
             )
         {
             self.preparing = Some(n);
@@ -305,11 +299,6 @@ impl QuickItems {
     pub(super) fn take_projectile(&mut self) -> Option<Projectile> {
         self.released.take()
     }
-    /// 核对 APC 表中确实含有投掷动作。
-    #[cfg(test)]
-    pub(super) fn throws(&self) -> bool {
-        self.slots.iter().flatten().any(|s| s.projectile.as_ref().is_some_and(|o| o.style != 0))
-    }
     /// 489233 → 487620 仅在成功使用后消耗一件，11h 类型不扣数量。远端按来源模板回放并保留库存镜像供换主。
     fn use_stack(
         &mut self,
@@ -327,8 +316,9 @@ impl QuickItems {
             || !item.usable
             || item.minimum > i32::from(p.runtime.level)
             || (!releasing && self.times.cooling(item.id, item.rule, now))
-            || (p.runtime.controlling && !releasing
-                && item.projectile.as_ref().is_some_and(|o| o.style != 0))
+            || (IsMyControlObject(&p.runtime)
+                && !releasing
+                && item.projectile.as_ref().is_some_and(|o| CastingStyle::from_native(o.style) != CastingStyle::Normal))
         {
             return Ok(None);
         }
@@ -506,7 +496,7 @@ impl Apc {
     pub(in crate::dungeon::battle) fn mirror_equipment(&mut self, previous: i32) -> Result<()> {
         let r = &self.player.runtime;
         let items = &self.party.items;
-        if !r.controlling && !r.hp.dead && !items.gear.is_empty() {
+        if !IsMyControlObject(r) && !r.hp.dead && !items.gear.is_empty() {
             self.ai.mirror_equipment(
                 r.resources.now_ms,
                 previous,
@@ -528,7 +518,7 @@ impl Apc {
         }
         let input = self
             .ai
-            .advance_input(now, r.action.state.native_code(), || {
+            .advance_input(now, GetState(&r.action).native_code(), || {
                 r.damage.random_value()
             })?;
         let mask = self
@@ -667,173 +657,8 @@ impl Battle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "items_test.rs"]
+mod tests;
 
-    /// 18h 的发送时钟与接收时钟奇偶相反。动画未完时换主，只有新控制席可结算一次。
-    #[test]
-    fn apc_fortune_and_weapon_circle() -> Result<()> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let pvf = Archive::open(root.join("dnf-client/Script.pvf"), &Default::default())?;
-        let catalog = Catalog::load_runtime(&pvf)?;
-        let mut p = PlayerCharacter::load_job(&pvf, 1, [300., 200., 0.], 0, 0, 60, 0)?;
-        p.runtime.network_identity = Some([0x111, 10000]);
-        p.skill_environment.network_identity = p.runtime.network_identity;
-        let max = p.runtime.attributes.integer("[hp max]")?;
-        for (clock, good) in [(1, true), (2, false)] {
-            p.runtime.controlling = false;
-            p.skill_environment.controlling = false;
-            let begin = max / 2;
-            p.runtime.assign_hp(begin, true);
-            let mut items = QuickItems::load(&pvf, &catalog, &[[1047, 1]])?;
-            let start = 13 - clock as i32;
-            assert_eq!(items.use_stack(0, &mut p, start, false, clock)?, Some(1047));
-            let path = if good { "common/etc/animation/fortunecoingood.ani" }
-                       else { "common/etc/animation/fortunecoinbad.ani" };
-            let end = start + crate::passive_object::EffectClip::load(&pvf, path)?.duration();
-            items.advance(&mut p, 100, &pvf, start)?;
-            items.change_master(true);
-            p.runtime.controlling = true;
-            p.skill_environment.controlling = true;
-            items.advance(&mut p, 100, &pvf, end)?;
-            assert_eq!(p.runtime.hp.value, begin);
-            for tick in [end+1, end+101, end+2200] {
-                items.advance(&mut p, 100, &pvf, tick)?;
-            }
-            let rate = if good { 0.2_f32 } else { -0.15_f32 };
-            assert_eq!(p.runtime.hp.value, begin + (f64::from(max) * f64::from(rate)) as i32);
-        }
-        for (id, element) in [(1017, 0), (1018, 1)] {
-            let mut items = QuickItems::load(&pvf, &catalog, &[[id, 1]])?;
-            assert_eq!(items.input(1, &mut p, 30)?, Some(id as u32));
-            let (packet, index, data) = items.circle.take().context("missing weapon circle")?;
-            assert_eq!(packet.identity, p.runtime.network_identity.unwrap());
-            assert_eq!((packet.item, index, data), (id as u32, 48018, [60000, element, 93]));
-            assert!(items.input(1, &mut p, 31)?.is_none() && items.circle.is_none());
-        }
-        Ok(())
-    }
-
-    /// 投掷许可随控制权失效，接管中的装备键仍需等到松开后才可再次触发。
-    #[test]
-    fn ai_equipment_held_on_takeover() {
-        let mut items = QuickItems::default();
-        items.pending_gear = items.edge(2);
-        items.change_master(true);
-        assert_eq!(items.pending_gear, Some(1));
-        assert_eq!(items.edge(2), None);
-        items.change_master(false);
-        assert_eq!(items.pending_gear, None);
-        assert_eq!(items.edge(2), Some(1));
-    }
-
-    /// 对照比例、定量和附带睡眠的恢复。换主时只接管未交付部分。
-    #[test]
-    fn ai_stackable_recovery() -> Result<()> {
-        let pvf = Archive::open(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-            &dnf_pvf::KeyMaterial::default(),
-        )?;
-        let catalog = Catalog::load_runtime(&pvf)?;
-        let mut p = PlayerCharacter::load_initial(&pvf, [300., 200., 0.], 0, 0)?;
-        p.runtime.network_identity = Some([0x111, 10000]);
-        p.skill_environment.network_identity = p.runtime.network_identity;
-        p.skill_environment.maximum_mp = 1000;
-        for (id, duration, total) in [
-            (8, 1000, 300), (1085, 100, 299), (7102, 1000, 300), (1061, 1000, 150),
-        ] {
-            // 睡眠贝肉为 25 级睡眠，60 级使用者的持续时间经等级差换算后为零。
-            p.runtime.level = if id == 1061 { 25 } else { 60 };
-            for mirror in [false, true] {
-                let mut items = QuickItems::load(&pvf, &catalog, &[[id, 1]])?;
-                p.runtime.controlling = !mirror;
-                p.skill_environment.controlling = !mirror;
-                p.usage.mp.value = 0;
-                p.runtime.assign_hp(1, false);
-                p.runtime.clear_active_statuses(false)?;
-                assert_eq!(items.commit(0, &mut p, 0)?, Some(id as u32));
-                assert_eq!(
-                    p.runtime.has_active_status(crate::character::active_status::ActiveStatus::Sleep),
-                    id == 1061 && !mirror
-                );
-                assert!(items.commit(0, &mut p, 0)?.is_none());
-                items.advance(&mut p, 0, &pvf, duration / 2)?;
-                if mirror {
-                    assert_eq!(p.usage.mp.value, 0);
-                    p.runtime.controlling = true;
-                    p.skill_environment.controlling = true;
-                    items.change_master(true);
-                }
-                items.advance(&mut p, 0, &pvf, duration)?;
-                assert_eq!(
-                    p.usage.mp.value,
-                    if mirror { total - total / 2 } else { total }
-                );
-                assert_eq!(p.runtime.hp.value > 1, id != 1085);
-                items.advance(&mut p, 0, &pvf, duration + 1)?;
-                assert_eq!(
-                    p.usage.mp.value,
-                    if mirror { total - total / 2 } else { total }
-                );
-            }
-        }
-        p.runtime.level = 60;
-        let mut items = QuickItems::load(&pvf, &catalog, &[[6502, 1]])?;
-        let speeds = |p: &PlayerCharacter| -> Result<_> {
-            Ok([
-                p.runtime.attributes.integer("[attack speed]")?,
-                p.runtime.attributes.integer("[move speed]")?,
-            ])
-        };
-        let before = speeds(&p)?;
-        assert_eq!(items.commit(0, &mut p, 0)?, Some(6502));
-        items.advance(&mut p, 0, &pvf, 1_799_999)?;
-        let after = speeds(&p)?;
-        assert!(after[0] > before[0] && after[1] > before[1]);
-        items.advance(&mut p, 0, &pvf, 1_800_000)?;
-        assert_eq!(before, speeds(&p)?);
-
-        // 1082 的抗性即时生效，只有应用武器伤害的 ATK 在延迟后才会得到元素。
-        for remote in [false, true] {
-            p.runtime.controlling = !remote;
-            let mut items = QuickItems::load(&pvf, &catalog, &[[1082, 1]])?;
-            let resistance = p.runtime.attributes.integer("[dark resistance]")?;
-            assert_eq!(items.commit(0, &mut p, 0)?, Some(1082));
-            items.advance(&mut p, 0, &pvf, 100)?;
-            assert_eq!(p.runtime.attributes.integer("[dark resistance]")?, resistance + 10);
-            let effect = *p.runtime.resources.enchantments.last().unwrap();
-            let mut attack = crate::attack::AttackInfo::default();
-            effect.install(&mut attack, 100);
-            assert!(attack.elemental_properties.is_empty());
-            attack.weapon_damage_apply = true;
-            effect.install(&mut attack, 100);
-            assert!(attack.elemental_properties.contains(&2));
-            assert!(effect.color(59_999).is_some());
-            assert!(effect.color(60_000).is_none());
-            p.runtime.resources.advance_enchantments(60_000);
-            items.advance(&mut p, 0, &pvf, 60_000)?;
-            assert_eq!(p.runtime.attributes.integer("[dark resistance]")?, resistance);
-        }
-        Ok(())
-    }
-}
-
-/// 快捷道具耗尽的APC仍须投影主动技能能力，空道具槽不能使共用附加对象失去消费者。
 #[cfg(test)]
-#[test]
-fn noirpera_fighter_empty_items_common_projection()->Result<()> {
-    let pvf=Archive::open(concat!(env!("CARGO_MANIFEST_DIR"),"/../../dnf-client/Script.pvf"),&dnf_pvf::KeyMaterial::default())?;
-    let mut p=PlayerCharacter::load_job(&pvf,1,[0.;3],0,0,60,2)?;
-    p.runtime.network_identity=Some([0x111,10000]);
-    let mut items=QuickItems::default();
-    let base=p.runtime.attributes.integer("[jump power]")?;
-    p.runtime.common_skills.timed_change(175,0,1000,ChangeStatus {kind:8,percent:false,value:50.});
-    items.advance(&mut p,100,&pvf,0)?;
-    assert_eq!(p.runtime.attributes.integer("[jump power]")?,base+50);
-    items.advance(&mut p,100,&pvf,1)?;
-    assert_eq!(p.runtime.attributes.integer("[jump power]")?,base+50);
-    p.runtime.common_skills.remove_effect(175);
-    items.advance(&mut p,100,&pvf,2)?;
-    assert_eq!(p.runtime.attributes.integer("[jump power]")?,base);
-    Ok(())
-}
+include!("items_support_test.rs");

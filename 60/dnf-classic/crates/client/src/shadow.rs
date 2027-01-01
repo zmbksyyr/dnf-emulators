@@ -1,5 +1,6 @@
 //! 51C590 在普通层的主体之前绘制阴影。复用已选中的外观帧，不创建第二套动画。
 #[cfg(test)]
+#[path = "shadow/shadow_test.rs"]
 mod tests;
 
 use crate::{
@@ -103,7 +104,7 @@ impl Shadow {
             // 城镇各层独立推进。战斗附层只借主体的时刻，保留自身 ANI 的阴影声明。
             let frame = &player.clip.frames[player.state.frame];
             let shadow = if i == self.body || scene.has_game_clock(i) {
-                player.shadow_override.unwrap_or(frame.shadow)
+                crate::global::draw::GetShadowTypeByAnimation(player.shadow_override, frame.shadow)
             } else {
                 frame.shadow
             };

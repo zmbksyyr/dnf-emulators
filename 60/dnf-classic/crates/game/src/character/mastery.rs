@@ -1,5 +1,9 @@
 //! 4E24F0 的五类防具和 5C13F0 的职业武器精通。数值来自当前角色的技能表。
+use crate::character::active_status::ActiveStatus;
+use crate::jobs::constants::{common, fighter, gunner, job, mage, priest, swordman};
+use crate::global::skill::{GetLevelData, GetSkill, GetSkillLevel};
 #[cfg(test)]
+#[path = "mastery/mastery_test.rs"]
 mod tests;
 use super::attributes::CharacterAttributes;
 use super::weapon::{FighterWeapon, GunnerWeapon, MageWeapon, PriestWeapon, SwordmanWeapon, WeaponSubType};
@@ -28,30 +32,59 @@ impl ArmorWeight {
     }
 }
 
-/// D46468 和 4E255C..4E298F。表内先取职业技能，最后再试通用技能。
+/// D46468 和 4E255C..4E298F。先取职业技能，最后再试通用技能。男女枪按各自的技能表取值。
 fn candidates(job: u8, kind: usize) -> &'static [i32] {
-    match (kind, job) {
-        (0, 0) => &[93, 187],
-        (0, 1) => &[97, 187],
-        (0, 2 | 5) => &[91, 187],
-        (0, 3) => &[107, 108, 187],
-        (0, 4) => &[68, 187],
-        (0, _) => &[187],
-        (1, 2 | 5) => &[55, 61, 185],
-        (1, 3) => &[67, 102, 185],
-        (1, _) => &[185],
-        (2, 0) => &[94, 172],
-        (2, 1) => &[56, 57, 172],
-        (2, 4) => &[91, 172],
-        (2, _) => &[172],
-        (3, 0) => &[56, 173],
-        (3, 1) => &[73, 173],
-        (3, 2 | 5) => &[92, 173],
-        (3, 4) => &[96, 173],
-        (3, _) => &[173],
-        (4, 0) => &[61, 174],
-        (4, 4) => &[34, 92, 174],
-        (4, _) => &[174],
+    match (kind, i32::from(job)) {
+        (0, job::SWORDMAN) => &[swordman::SOUL_BENDER_CLOTH_MASTERY, common::ARMOR_MASTERY_CLOTH],
+        (0, job::FIGHTER) => &[fighter::NEN_MASTER_CLOTH_MASTERY, common::ARMOR_MASTERY_CLOTH],
+        (0, job::GUNNER | job::AT_GUNNER) => &[
+            gunner::MECHANIC_CLOTH_MASTERY,
+            common::ARMOR_MASTERY_CLOTH,
+        ],
+        (0, job::MAGE) => &[
+            mage::ELEMENTALIST_CLOTH_MASTERY,
+            mage::SUMMONER_CLOTH_MASTERY,
+            common::ARMOR_MASTERY_CLOTH,
+        ],
+        (0, job::PRIEST) => &[priest::EXORCIST_CLOTH_MASTERY, common::ARMOR_MASTERY_CLOTH],
+        (0, _) => &[common::ARMOR_MASTERY_CLOTH],
+        (1, job::GUNNER | job::AT_GUNNER) => &[
+            gunner::RANGER_LEATHER_MASTERY,
+            gunner::SPITFIRE_LEATHER_MASTERY,
+            common::ARMOR_MASTERY_LEATHER,
+        ],
+        (1, job::MAGE) => &[
+            mage::BATTLE_MAGE_LEATHER_MASTERY,
+            mage::WITCH_LEATHER_MASTERY,
+            common::ARMOR_MASTERY_LEATHER,
+        ],
+        (1, _) => &[common::ARMOR_MASTERY_LEATHER],
+        (2, job::SWORDMAN) => &[
+            swordman::WEAPON_MASTER_LIGHT_MASTERY,
+            common::ARMOR_MASTERY_LIGHT,
+        ],
+        (2, job::FIGHTER) => &[
+            fighter::STRIKER_LIGHT_MASTERY,
+            fighter::GRAPPLER_LIGHT_MASTERY,
+            common::ARMOR_MASTERY_LIGHT,
+        ],
+        (2, job::PRIEST) => &[priest::MONK_LIGHT_MASTERY, common::ARMOR_MASTERY_LIGHT],
+        (2, _) => &[common::ARMOR_MASTERY_LIGHT],
+        (3, job::SWORDMAN) => &[swordman::BERSERKER_HEAVY_MASTERY, common::ARMOR_MASTERY_HEAVY],
+        (3, job::FIGHTER) => &[fighter::BRAWLER_HEAVY_MASTERY, common::ARMOR_MASTERY_HEAVY],
+        (3, job::GUNNER | job::AT_GUNNER) => &[
+            gunner::LAUNCHER_HEAVY_MASTERY,
+            common::ARMOR_MASTERY_HEAVY,
+        ],
+        (3, job::PRIEST) => &[priest::EXORCIST_HEAVY_MASTERY, common::ARMOR_MASTERY_HEAVY],
+        (3, _) => &[common::ARMOR_MASTERY_HEAVY],
+        (4, job::SWORDMAN) => &[swordman::ASURA_PLATE_MASTERY, common::ARMOR_MASTERY_PLATE],
+        (4, job::PRIEST) => &[
+            priest::CRUSADER_PLATE_MASTERY,
+            priest::EXORCIST_PLATE_MASTERY,
+            common::ARMOR_MASTERY_PLATE,
+        ],
+        (4, _) => &[common::ARMOR_MASTERY_PLATE],
         _ => &[],
     }
 }
@@ -181,62 +214,62 @@ impl<T: Default> ArmorChange<T> {
             }
             _ => unreachable!(),
         }
-        match (job, index) {
-            (0, 56) => r.hp = graded(1),
-            (0, 61) => {
+        match (i32::from(job), index) {
+            (job::SWORDMAN, swordman::BERSERKER_HEAVY_MASTERY) => r.hp = graded(1),
+            (job::SWORDMAN, swordman::ASURA_PLATE_MASTERY) => {
                 r.intelligence = graded(6);
                 r.mp = graded(8);
                 r.spirit = graded(10);
             }
-            (0, 93) | (3, 108) => r.movement = rate(8, 0.001),
-            (0, 94) | (4, 91) => r.vitality = graded(3),
-            (1, 56) => r.critical = critical(3),
-            (1, 57) => {
+            (job::SWORDMAN, swordman::SOUL_BENDER_CLOTH_MASTERY) | (job::MAGE, mage::SUMMONER_CLOTH_MASTERY) => r.movement = rate(8, 0.001),
+            (job::SWORDMAN, swordman::WEAPON_MASTER_LIGHT_MASTERY) | (job::PRIEST, priest::MONK_LIGHT_MASTERY) => r.vitality = graded(3),
+            (job::FIGHTER, fighter::STRIKER_LIGHT_MASTERY) => r.critical = critical(3),
+            (job::FIGHTER, fighter::GRAPPLER_LIGHT_MASTERY) => {
                 r.defense = points(f64::from(value(3) / 10.) * f64::from(w.grade));
                 r.vitality = graded(4);
                 r.spirit = graded(6);
             }
-            (1, 73) => {
+            (job::FIGHTER, fighter::BRAWLER_HEAVY_MASTERY) => {
                 r.strength = graded(1);
                 r.intelligence = graded(3);
                 r.spirit = graded(5);
             }
-            (2 | 5, 55) => r.strength = graded(4),
-            (2 | 5, 61) => {
+            (job::GUNNER | job::AT_GUNNER, gunner::RANGER_LEATHER_MASTERY) => r.strength = graded(4),
+            (job::GUNNER | job::AT_GUNNER, gunner::SPITFIRE_LEATHER_MASTERY) => {
                 r.strength = graded(4);
                 r.intelligence = graded(6);
                 r.cast = rate(8, 0.001);
             }
-            (2 | 5, 92) => {
+            (job::GUNNER | job::AT_GUNNER, gunner::LAUNCHER_HEAVY_MASTERY) => {
                 r.strength = graded(1);
                 r.stuck = critical(3);
             }
-            (3, 67) => {
+            (job::MAGE, mage::BATTLE_MAGE_LEATHER_MASTERY) => {
                 r.strength = graded(4);
                 r.intelligence = graded(6);
                 r.mp_regen = rate(8, 0.01);
                 r.cast = rate(9, 0.001);
             }
-            (3, 102) => {
+            (job::MAGE, mage::WITCH_LEATHER_MASTERY) => {
                 r.strength = graded(2);
                 r.intelligence = graded(4);
                 r.mp_regen = rate(6, 0.01);
                 r.magic_critical = critical(7);
                 r.cast = rate(8, 0.001);
             }
-            (3, 107) => r.magic_critical = critical(8),
-            (4, 34) => {
+            (job::MAGE, mage::ELEMENTALIST_CLOTH_MASTERY) => r.magic_critical = critical(8),
+            (job::PRIEST, priest::CRUSADER_PLATE_MASTERY) => {
                 r.hp = graded(6);
                 r.mp = graded(8);
                 r.spirit = graded(10);
                 r.intelligence = graded(12);
             }
-            (4, 96) => {
+            (job::PRIEST, priest::EXORCIST_HEAVY_MASTERY) => {
                 r.strength = graded(1);
                 r.vitality = graded(3);
                 r.hp = graded(5);
             }
-            (4, 92) => {
+            (job::PRIEST, priest::EXORCIST_PLATE_MASTERY) => {
                 r.hp = graded(6);
                 r.strength = graded(8);
             }
@@ -250,11 +283,11 @@ impl ArmorChange {
     /// 5BE160 使用当前角色的静态技能表，按同类的累计权重和等级计算。
     fn read(job: u8, kind: usize, w: ArmorWeight, skills: &SkillCollection) -> Result<Self> {
         let Some((id, active)) = select_armor(job, kind, |id| {
-            skills.skills.get(&id).is_some_and(|s| s.level > 0)
+            GetSkillLevel(skills, id) > 0
         }) else {
             return Ok(Self::default());
         };
-        let s = skills.skills.get(&id).context("missing armor skill")?;
+        let s = GetSkill(skills, id).context("missing armor skill")?;
         Ok(Self::project(
             job,
             kind,
@@ -315,11 +348,11 @@ pub(crate) struct WeaponMastery {
 /// 鬼剑士的 +644 子类型与 5C13F0 对应的精通编号，职业攻击与属性共用。
 pub(crate) fn sword_skill(kind: SwordmanWeapon) -> Option<i32> {
     match kind {
-        SwordmanWeapon::ShortSword => Some(12),
-        SwordmanWeapon::Katana => Some(13),
-        SwordmanWeapon::Blunt => Some(15),
-        SwordmanWeapon::GreatSword => Some(14),
-        SwordmanWeapon::LightSword => Some(4),
+        SwordmanWeapon::ShortSword => Some(swordman::SHORT_SWORD_MASTERY),
+        SwordmanWeapon::Katana => Some(swordman::BLADE_MASTERY),
+        SwordmanWeapon::Blunt => Some(swordman::BLUNT_MASTERY),
+        SwordmanWeapon::GreatSword => Some(swordman::HEAVY_SWORD_MASTERY),
+        SwordmanWeapon::LightSword => Some(swordman::LIGHT_SWORD_MASTERY),
         SwordmanWeapon::Sword => None,
     }
 }
@@ -338,18 +371,18 @@ impl WeaponMastery {
                 Some(id) => id,
                 None => return r,
             },
-            Fighter(FighterWeapon::Claw) => 45,
-            Gunner(GunnerWeapon::HandCannon) => 52,
-            Mage(MageWeapon::Spear) => 35,
-            Mage(MageWeapon::Pole) => 36,
-            Priest(PriestWeapon::Scythe) => 82,
-            Priest(PriestWeapon::BattleAxe) => 83,
+            Fighter(FighterWeapon::Claw) => fighter::CLAW_MASTERY,
+            Gunner(GunnerWeapon::HandCannon) => gunner::HAND_CANNON_MASTERY,
+            Mage(MageWeapon::Spear) => mage::SPEAR_MASTERY,
+            Mage(MageWeapon::Pole) => mage::POLE_MASTERY,
+            Priest(PriestWeapon::Scythe) => priest::SCYTHE_MASTERY,
+            Priest(PriestWeapon::BattleAxe) => priest::BATTLE_AXE_MASTERY,
             _ => return r,
         };
-        let Some(s) = skills.skills.get(&id).filter(|s| s.level > 0) else {
+        let Some(s) = GetSkill(skills, id).filter(|s| s.level > 0) else {
             return r;
         };
-        let v = |i| s.level_data(i, s.level, None);
+        let v = |i| GetLevelData(s, i, s.level, None);
         let rate = |i| v(i) as f32 * 0.001;
         let percent = |i| v(i) as f32 * 0.1;
         match weapon {
@@ -364,7 +397,7 @@ impl WeaponMastery {
             Gunner(_) => {
                 r.power[0] = rate(1);
                 // 70B14F..70B183 拔枪另取有所有者的第零列，手炮攻击倍率仍按无所有者的原列。
-                let draw = s.level_data(0, s.level, Some(modifier));
+                let draw = GetLevelData(s, 0, s.level, Some(modifier));
                 r.draw_rate = Some((1. + f64::from(draw) * f64::from(0.001_f32)) as f32);
             }
             Mage(kind) => {
@@ -393,11 +426,11 @@ impl WeaponMastery {
             && let Some(slot) = attack
                 .active_status
                 .iter_mut()
-                .find(|s| matches!(s.status, 11 | 18))
+                .find(|s| s.is_empty() || s.status == ActiveStatus::Bleeding as i32)
         {
-            if slot.status == 18 {
+            if slot.is_empty() {
                 *slot = crate::attack::AttackActiveStatus {
-                    status: 11,
+                    status: ActiveStatus::Bleeding as i32,
                     ..Default::default()
                 };
             }
@@ -450,13 +483,18 @@ impl EquipmentMastery {
             .map(|w| WeaponMastery::read(w, skills, modifier))
             .unwrap_or_default();
         // 4E6EC1..4E7240。普通暴击与背击暴击分开保存，公会能力按原列序读出。
-        let mut level_data = |id, column| skills.skills.get(&id).filter(|s| s.level > 0)
-            .map_or(0, |s| s.level_data(column, s.level, Some(modifier)));
-        let critical = [186,188,178,189].map(|id| level_data(id,0) as f32 * 0.1);
-        let guild = [0,1,2,3].map(|column| level_data(200,column));
-        let defense = match job {
-            0 => crate::jobs::swordman::passive_defense(skills, modifier),
-            1 => {
+        let mut level_data = |id, column| GetSkill(skills, id).filter(|s| s.level > 0)
+            .map_or(0, |s| GetLevelData(s, column, s.level, Some(modifier)));
+        let critical = [
+            common::PHYSICAL_CRITICAL_HIT_UP,
+            common::MAGICAL_CRITICAL_HIT_UP,
+            common::PHYSICAL_BACK_ATTACK_CRITICAL,
+            common::MAGICAL_BACK_ATTACK_CRITICAL,
+        ].map(|id| level_data(id, 0) as f32 * 0.1);
+        let guild = [0, 1, 2, 3].map(|column| level_data(common::GUILD_STATUS_UP, column));
+        let defense = match i32::from(job) {
+            job::SWORDMAN => crate::jobs::swordman::passive_defense(skills, modifier),
+            job::FIGHTER => {
                 let mut defense = crate::jobs::fighter::nen_buff::passive_defense(skills, modifier);
                 crate::jobs::fighter::brawler::passive_defense(skills, modifier, &mut defense);
                 defense
@@ -500,20 +538,5 @@ impl EquipmentMastery {
     }
 }
 
-/// 鬼剑士重甲优先取狂战士专精，未学习时仍走原重甲分支。
-#[test]
-fn berserker_armor() {
-    assert_eq!(select_armor(0, 3, |id| id == 56 || id == 173), Some((56, true)));
-    assert_eq!(select_armor(0, 3, |id| id == 173), Some((173, true)));
-    assert_eq!(select_armor(0, 3, |_| false), Some((173, false)));
-}
-
-/// 4E24F0 同时赠送的两项布甲技能按职业候选顺序生效，皮甲仍独立读取。
-#[test]
-fn mechanic_cloth_and_leather(){
-    for job in [2,5] {
-        assert_eq!(select_armor(job,0,|i|matches!(i,91|187)),Some((91,true)));
-        assert_eq!(select_armor(job,0,|i|i==187),Some((187,true)));
-        assert_eq!(select_armor(job,1,|i|i==185),Some((185,true)));
-    }
-}
+#[cfg(test)]
+include!("mastery_test.rs");

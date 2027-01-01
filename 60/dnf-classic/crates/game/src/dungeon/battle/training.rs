@@ -1,4 +1,5 @@
 //! 单人练习只设置怪物实例。普通 MAP、队伍、召唤物和决斗场不安装这些条件。
+use crate::global::object::{IsBoss, IsNamed};
 use super::*;
 
 impl MapCatalog {
@@ -9,7 +10,7 @@ impl MapCatalog {
             let rows = &map.map.dungeon;
             for row in rows.monsters.iter().chain(&rows.monster_condition) {
                 let kind = map_monster_type(&row.monster_type.kind)?;
-                if crate::combat::is_boss(kind) || crate::combat::is_mob_champion(kind) {
+                if IsBoss(kind) || crate::combat::is_mob_champion(kind) {
                     let rank = types.entry(row.index.try_into()?).or_default();
                     *rank = (*rank).max(kind);
                 }
@@ -19,7 +20,7 @@ impl MapCatalog {
             .monster_resources
             .paths
             .keys()
-            .filter(|&&id| crate::combat::named_monster(id))
+            .filter(|&&id| IsNamed(id))
         {
             types.entry(id.try_into()?).or_insert(0);
         }
@@ -111,7 +112,9 @@ impl Monster {
                 true,
             );
         }
-        self.grab_disabled |= conditions.ungrabbable;
+        if conditions.ungrabbable {
+            crate::global::state::SetGrabable(&mut self.grab_disabled, false);
+        }
         self.hp = (i64::from(self.max_hp()) * i64::from(percent.min(100)) / 100).max(1) as i32;
         self.training = Some(conditions);
     }
@@ -142,46 +145,5 @@ impl Monster {
     }
 }
 
-/// 反复跨越原始有效期并尝试解冻、唤醒，只有练习选中的首条保留，普通来源依然到期。
-#[test]
-fn training_status_periods() -> Result<()> {
-    use crate::character::active_status::{ActiveStatus, ActiveStatuses};
-    let pvf = dnf_pvf::Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let base = ActiveStatuses::load(&pvf)?;
-    for kind in ActiveStatus::ALL {
-        if matches!(
-            kind,
-            ActiveStatus::Haste | ActiveStatus::Bless | ActiveStatus::Element
-        ) {
-            continue;
-        }
-        for level in [1, 60] {
-            let mut states = base.empty_like();
-            let mut ordinary = base.empty_like();
-            let slot = kind.parameters(&base.table, level, MONSTER);
-            states.install_persistent_status(kind, &slot, Default::default(), 0)?;
-            ordinary.set_monster(kind, &slot, Default::default(), 0)?;
-            if kind == ActiveStatus::Poison {
-                states.set_monster(kind, &slot, Default::default(), 0)?;
-            }
-            for s in [&mut states, &mut ordinary] {
-                s.wait_for_action(kind, true, 0);
-            }
-            ordinary.advance_slots(slot.duration + 1, false, true, 0, 0, 0);
-            assert!(!ordinary.has(kind), "{kind:?}");
-            for cycle in 1..=4 {
-                let now = cycle * (slot.duration + 1);
-                let tick = states.advance_slots(now, false, true, 0, 0, 0);
-                assert!(!tick.removed.contains(&kind));
-                assert!(!states.set_monster(kind, &Default::default(), Default::default(), now)?);
-                assert!(states.has(kind));
-                assert_eq!(states.get(kind).instances.len(), 1);
-                assert!(states.get(kind).instances[0].remaining() > 0);
-            }
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+include!("training_test.rs");

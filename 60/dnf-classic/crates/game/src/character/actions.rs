@@ -1,4 +1,7 @@
 //! 原 4EC9B0 的公共动作指令分派；职业模块提供动作可用性和当前连段窗口。
+use crate::jobs::constants::common as skill_id;
+use crate::global::input::IsEnterCommand;
+use crate::global::state::AddSetStatePacketActiveObject;
 use super::state::{CharacterState, JumpMode, JumpPhase, PauseKind};
 use super::{StateRequestQueue, input::CharacterCommandBindings};
 use crate::command::CNCommandChecker;
@@ -22,7 +25,7 @@ impl CommonCommandMatches {
             checker
                 .commands
                 .get(index)
-                .is_some_and(|command| command.matched())
+                .is_some_and(|command| IsEnterCommand(command))
         };
         Self {
             dash: bindings.dash.map(matched),
@@ -72,9 +75,9 @@ impl CommonActionControl {
                 self.state,
                 CharacterState::Standing | CharacterState::Running | CharacterState::NormalAttack
             )
-            || input.match_skill(169)?.is_none()
+            || input.match_skill(skill_id::BACK_STEP)?.is_none()
             || !input.use_skill(
-                169,
+                skill_id::BACK_STEP,
                 super::skill_use::SkillUseOptions {
                     show_alerts: true,
                     consume_mp: true,
@@ -84,13 +87,13 @@ impl CommonActionControl {
         {
             return Ok(false);
         }
-        let power = input.static_skill_data(169, 0)?;
-        Ok(queue.request(
+        let power = input.static_skill_data(skill_id::BACK_STEP, 0)?;
+        Ok(AddSetStatePacketActiveObject(
+            queue,
             CharacterState::Jump,
             JumpPhase::Airborne.arguments(JumpMode::Alternate, power),
             1,
             self.controlling,
-            false,
         ))
     }
     /// 原 4EDBF1..4EE09B 的状态 0/6/8/11 分派；技能在该公共分派之后仍可按优先级覆盖请求。
@@ -113,7 +116,7 @@ impl CommonActionControl {
             return;
         }
         let mut request = |state, arguments| {
-            queue.request(state, arguments, 1, self.controlling, false);
+            AddSetStatePacketActiveObject(queue, state, arguments, 1, self.controlling);
         };
         match self.state {
             CharacterState::Standing | CharacterState::Running => {

@@ -1,6 +1,12 @@
 //! CNBubbleBullet、CNSteamChaser 和 CNDarkCloud 的原生状态机，共用实际场景与公共命中/预警。
+use dnf_pvf::equipment::change_status as stat;
+use crate::character::damage::FallKind;
+use crate::global::animation::IsEnd;
+use crate::global::attack::GetAttackType;
+use crate::global::object::GetState;
 use super::*;
 #[cfg(test)]
+#[path = "vapor/vapor_test.rs"]
 mod tests;
 
 /// 活动对象的原生虚接口快照；状态、身高和睡眠不能由 Candidate 的图像名推测。
@@ -116,9 +122,9 @@ impl Steam {
             .iter()
             .map(|name| {
                 let path = relative(owner, name)?;
-                let p = ParticleDocument::parse_for_playback(&pvf.read(&path)?)?;
+                let p = crate::global::particle::GetParticleInfo(pvf, &path)?;
                 Ok((
-                    crate::particle_scene::GraphicSource::load(pvf, &path)?,
+                    crate::global::particle::CreateParticleCreater(pvf, &path)?,
                     p.creation_pos,
                 ))
             })
@@ -200,7 +206,7 @@ impl PassiveObject {
             _ if self.definition.index == 258 => attack.blood,
             // DA4064 +32C → 627570 仅火属性通过地面藤蔓的防御判定。
             _ if self.definition.index == 1023 => attack.elemental_properties.contains(&0),
-            factory::Class::CNBubbleBullet(_) => attack.attack_type == 1,
+            factory::Class::CNBubbleBullet(_) => GetAttackType(attack) == 1,
             factory::Class::CNSteamChaser(_) => attack
                 .elemental_properties
                 .iter()
@@ -215,7 +221,7 @@ impl PassiveObject {
 
     /// 原生构造写入耐久或自带受击回调的实例参与普通被动对象受击。
     pub(crate) fn native_damageable(&self) -> bool {
-        if self.definition.index==22252{return self.g_max_hp().is_some_and(|hp|hp>0)&&self.damage_box_enabled;}
+        if self.definition.index == super::mechanic_gseries::DRONE{return self.g_max_hp().is_some_and(|hp|hp>0)&&self.damage_box_enabled;}
         if self.disarms_on_hit() { return true; }
         if self.deflect_hp().is_some() {return self.damage_box_enabled;}
         if self.device_hp().is_some_and(|hp|hp>0){return true;}
@@ -308,7 +314,7 @@ impl PassiveObject {
                 continue;
             }
             let distance =
-                crate::character::equipment_effects::object_distance(me.position, c.position);
+                crate::global::motion::GetDistanceObject(me.position, c.position, false);
             if distance > best {
                 target = Some(c.key);
                 best = distance;
@@ -333,7 +339,7 @@ impl PassiveObject {
             let amount = crate::random::interpolate_range(
                 0.,
                 limit,
-                delta.wrapping_abs(),
+                crate::global::math::Abs(delta),
                 percentage.wrapping_mul(range) / 100,
             ) as f32;
             let velocity = if delta < 0 {
@@ -385,15 +391,11 @@ impl PassiveObject {
         }
         let data = &self.definition.document.int_data;
         if now.wrapping_sub(self.steam.as_ref().unwrap().checked) >= data[2] {
-            let near = crate::character::equipment_effects::object_distance(
+            let near = crate::global::motion::GetDistanceObject(
                 self.position(),
-                target.candidate.position,
+                target.candidate.position, false,
             ) < data[3];
-            let change = dnf_pvf::equipment::ChangeStatus {
-                kind: 10,
-                percent: true,
-                value: data[4] as f32,
-            };
+            let change = crate::global::status::CreateChangeStatus(stat::ATTACK_SPEED, true, data[4] as f32);
             let source = self.candidate().key;
             let s = self.steam.as_mut().unwrap();
             s.checked = now;
@@ -506,7 +508,7 @@ impl PassiveObject {
             let motion = &r.motions[0];
             self.install_motion(motion.path.clone(), Some(motion.clip.clone()), now)?;
             if controls {
-                self.native_state(target.candidate.key, 9, Vec::new(), true);
+                self.native_state(target.candidate.key, crate::character::state::CharacterState::Down, Vec::new(), true);
                 self.motion.position = [
                     target.candidate.position[0] as f32,
                     (target.candidate.position[1] + 1) as f32,
@@ -546,18 +548,18 @@ impl PassiveObject {
                 },
             });
             if controls && victim.state == 9 {
-                self.native_state(key, 4, vec![4, 2, 1, 0, 0], false);
+                self.native_state(key, crate::character::state::CharacterState::Damage, FallKind::Power.recovery(), false);
             }
         }
         Ok(())
     }
 
     /// 原 +2A0 的三、真、零参数完整保存，受体共用状态队列及独立提交点。
-    fn native_state(&mut self, target: Key, state: u8, arguments: Vec<i32>, submit: bool) {
+    fn native_state(&mut self, target: Key, state: crate::character::state::CharacterState, arguments: Vec<i32>, submit: bool) {
         self.native_target_commands.push(NativeTargetCommand {
             target,
             action: NativeTargetAction::State {
-                state,
+                state: state.native_code() as u8,
                 arguments,
                 priority: 3,
                 force: true,
@@ -589,7 +591,7 @@ impl PassiveObject {
             }
             return Ok(());
         }
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         let definition = self.definition.clone();
         let factory::Class::CNBubbleBullet(r) = &definition.class else {
             unreachable!()
@@ -632,7 +634,7 @@ impl PassiveObject {
                         .iter()
                         .any(|t| t.candidate.key == key && t.state != 5)
                 {
-                    self.native_state(key, 9, Vec::new(), false);
+                    self.native_state(key, crate::character::state::CharacterState::Down, Vec::new(), false);
                 }
             }
             2 if finished && controls => self.destroy()?,
@@ -689,7 +691,7 @@ impl PassiveObject {
                 .iter()
                 .any(|t| t.candidate.key == key && t.state == 9)
         {
-            self.native_state(key, 4, vec![4, 2, 1, 0, 0], false);
+            self.native_state(key, crate::character::state::CharacterState::Damage, FallKind::Power.recovery(), false);
         }
     }
 
@@ -739,7 +741,7 @@ impl PassiveObject {
         target.candidate.hp = Some(actor.hp.value);
         target.candidate.max = Some(actor.attributes.integer("[hp max]")?);
         target.candidate.alive = !actor.hp.dead;
-        target.state = actor.action.state.native_code();
+        target.state = GetState(&actor.action).native_code();
         target.height = actor.height;
         target.grabbable = crate::character::grab::Grab::eligible(&actor);
         self.native_contact_target(target, stuck, now)
@@ -811,8 +813,8 @@ impl PassiveObject {
                     .iter()
                     .find(|t| t.candidate.key == c.key)
                     .is_some_and(|t| !t.sleeping)
-                    && c.position[0].wrapping_sub(x).wrapping_abs() <= ints[1]
-                    && c.position[1].wrapping_sub(y).wrapping_abs() <= ints[2]
+                    && crate::global::math::Abs(c.position[0].wrapping_sub(x)) <= ints[1]
+                    && crate::global::math::Abs(c.position[1].wrapping_sub(y)) <= ints[2]
             })
             .copied()
             .collect()
@@ -825,7 +827,7 @@ impl PassiveObject {
             return Ok(());
         }
         let stage = s.stage;
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         match stage {
             0 => {
                 self.motion.position[2] =

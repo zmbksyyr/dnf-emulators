@@ -1,6 +1,12 @@
 //! 690850 选择目标，692730 接收双标识，6914C0 把被选对象的位置转换成局部攻击框。
+
+// 此处的 SkillTargetPacket.skill 是目标列表的增删命令。
+pub(crate) const ADD_TARGETS: u8 = 0;
+pub(crate) const REMOVE_TARGETS: u8 = 1;
+
+use crate::global::object::GetZPos;
 use super::*;
-use crate::{character::equipment_effects::object_distance, interval_timer::IntervalTimer};
+use crate::interval_timer::IntervalTimer;
 use dnf_protocol::{nudp::PeerMessage, peer::SkillTargetPacket};
 
 pub(in crate::passive_object) struct Collider {
@@ -43,7 +49,7 @@ impl ObjectWorld {
         let Some(i) = self
             .instances
             .iter()
-            .position(|o| !o.dead && o.definition.index == 23054 && o.locally_controlled())
+            .position(|o| !o.dead && o.definition.index == FLUORE_COLLIDER && o.isMyControlObject())
         else {
             return Ok(());
         };
@@ -53,7 +59,7 @@ impl ObjectWorld {
         let Some(d) = o.mage_device.as_mut() else {
             return Ok(());
         };
-        if d.phase != 4 || d.signalled || !d.collider.as_mut().is_some_and(|s| s.scan.check(now)) {
+        if d.phase != DEVICE_OPERATING || d.signalled || !d.collider.as_mut().is_some_and(|s| s.scan.isOnEvent(now)) {
             return Ok(());
         }
         let (radius, height, count) = (d.radius, d.height, d.max_targets);
@@ -65,7 +71,7 @@ impl ObjectWorld {
                 c.network == Some(id)
                     && c.alive
                     && c.position[2] <= height
-                    && object_distance(here, c.position) <= radius
+                    && crate::global::motion::GetDistanceObject(here, c.position, false) <= radius
             }) {
                 keep.push((id, c.hp.unwrap_or_default()));
             } else {
@@ -92,7 +98,7 @@ impl ObjectWorld {
             }
         }
         let o = &mut self.instances[i];
-        for (skill, targets) in [(0, add), (1, remove)] {
+        for (skill, targets) in [(ADD_TARGETS, add), (REMOVE_TARGETS, remove)] {
             if targets.is_empty() {
                 continue;
             }
@@ -114,7 +120,7 @@ impl ObjectWorld {
     /// 692730 只能操作同一创建席的 23054，观察端不依据本地 HP 再作排序。
     pub(crate) fn receive_collider_targets(&mut self, packet: SkillTargetPacket) -> bool {
         let Some(o) = self.instances.iter_mut().find(|o| {
-            o.remote && !o.dead && o.definition.index == 23054 && o.peer_id == Some(packet.identity)
+            o.remote && !o.dead && o.definition.index == FLUORE_COLLIDER && o.peer_id == Some(packet.identity)
         }) else {
             return false;
         };
@@ -122,17 +128,17 @@ impl ObjectWorld {
             return false;
         };
         let t = &packet.targets;
-        if packet.skill > 1 || t.is_empty() || d.signalled || t.len() > u8::MAX as usize {
+        if packet.skill > REMOVE_TARGETS || t.is_empty() || d.signalled || t.len() > u8::MAX as usize {
             return false;
         }
-        if packet.skill == 0 && t.len() > d.max_targets {
+        if packet.skill == ADD_TARGETS && t.len() > d.max_targets {
             return false;
         }
         for (i, id) in t.iter().enumerate() {
-            if t[..i].contains(id) || d.targets.contains(id) != (packet.skill == 1) {
+            if t[..i].contains(id) || d.targets.contains(id) != (packet.skill == REMOVE_TARGETS) {
                 return false;
             }
-            if packet.skill == 0
+            if packet.skill == ADD_TARGETS
                 && !self.scene.iter().any(|c| {
                     c.network == Some(*id)
                         && c.alive
@@ -150,11 +156,11 @@ impl ObjectWorld {
 impl PassiveObject {
     /// 692480 每个标识只保留一份。6925C0 逐项移除，不能把一名受体退出当成全部解散。
     fn collider_change(&mut self, kind: u8, targets: &[Identity]) {
-        let z = self.position()[2];
+        let z = GetZPos(self);
         if let Some(d) = self.mage_device.as_mut()
             && let Some(c) = &mut d.collider
         {
-            if kind == 0 {
+            if kind == ADD_TARGETS {
                 let [radius, height, x, y] = c.pull;
                 d.targets.extend_from_slice(targets);
                 for &id in targets {
@@ -217,7 +223,7 @@ impl PassiveObject {
             self.attack_enabled = false;
             c.attack_at = None;
         }
-        if !c.hit.check(now) {
+        if !c.hit.isOnEvent(now) {
             return;
         }
         let here = self.position();
@@ -242,8 +248,9 @@ impl PassiveObject {
     }
 
     /// 690E30 通过 +310 的接触在目标上安装 648810。拘束只占状态九，不固定浮空位置。
-    pub(crate) fn collider_hold(&mut self, id: Identity, now: i32) {
-        if let Some(d) = self.mage_device.as_mut()
+    pub(crate) fn collider_hold(&mut self, id: Identity, now: i32, eligible: impl FnOnce() -> bool) {
+        if self.definition.index == FLUORE_COLLIDER && eligible()
+            && let Some(d) = self.mage_device.as_mut()
             && let Some(c) = &mut d.collider
         {
             c.holds.insert(id, now.wrapping_add(d.interval[1]));

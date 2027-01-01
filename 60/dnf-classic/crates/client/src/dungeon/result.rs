@@ -1,4 +1,6 @@
 //! 42C27F 启动通关评分。时间推进、绘制和 74 的席位确认彼此独立，场景重建不会重领。
+use crate::global::window::SetEnableControl;
+use dnf_game::global::object::GetDuegonIndex;
 use super::*;
 use crate::{
     font::Font,
@@ -55,7 +57,7 @@ struct Actions {
     submitted: Option<u8>,
 }
 
-pub(super) struct ResultWindow {
+pub(crate) struct ResultWindow {
     pub(super) reward: ClearReward,
     layout: dnf_pvf::sd::Document,
     seat: u8,
@@ -295,12 +297,19 @@ impl ResultWindow {
     }
 
     /// 离屏脚本使用和鼠标一致的窗口阶段，时间取自系统时钟组。
-    pub(super) fn stage(&self) -> &'static str {
+    pub(crate) fn stage(&self) -> &'static str {
         match self.elapsed {
             t if t < OPEN => "waiting",
             t if t < RANK => "score",
             t if t < EXPERIENCE => "rank",
             _ if !self.dealing => "experience",
+            _ => crate::global::stage::GetRewardState(self),
+        }
+    }
+
+    /// 发牌后分别由服务器资格、翻牌归属和窗口关闭时钟决定领奖阶段。
+    pub(crate) fn reward_stage(&self) -> &'static str {
+        match self.elapsed {
             _ if self.actions.rights.is_none() => "deal",
             t if t >= self.fade_at() + EPLP_DELAY => "finished",
             _ if self.owners.contains(&self.seat) => "revealed",
@@ -341,7 +350,7 @@ impl DungeonScene {
             return Some((&mut w.actions,w.elapsed));
         }
         let w=self.combat.window.as_mut()?;
-        if w.stage()!="finished" {return None;}
+        if crate::global::stage::GetResultState(w)!="finished" {return None;}
         Some((&mut w.actions,w.elapsed))
     }
 
@@ -372,7 +381,7 @@ impl DungeonScene {
     /// 保存普通重试的地下城和难度，回城重开选图后再次通过入场检查。
     pub(crate) fn retry_request(&self) -> Option<dnf_protocol::dungeon::SelectDungeon> {
         Some(dnf_protocol::dungeon::SelectDungeon {
-            dungeon_index: self.entry.dungeon_index()?,
+            dungeon_index: GetDuegonIndex(&self.entry)?,
             dungeon_difficulty: self.entry.difficulty(),
             mode: 0,
         })
@@ -446,7 +455,7 @@ impl DungeonScene {
                 players[usize::from(member.seat)] = members.get(&member.active.actor_id);
             }
             panel.cards(w, font, players, gold)?;
-        } else if w.stage() == "finished" {
+        } else if crate::global::stage::GetResultState(w) == "finished" {
             panel.eplp(&w.actions, leader)?;
         }
         Ok(())
@@ -703,9 +712,10 @@ impl Panel<'_> {
                 )?,
                 self.assets,
             )?;
-            self.scene.set_disabled(
+            SetEnableControl(
+                self.scene,
                 id,
-                !leader || w.submitted.is_some() || (i < 2 && w.rights != Some(true)),
+                !(!leader || w.submitted.is_some() || (i < 2 && w.rights != Some(true))),
             )?;
         }
         Ok(())
@@ -907,91 +917,5 @@ impl Panel<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 大帧不能跳过 72、73，应答到达才重启各阶段计时，等待时不能选牌。
-    fn open_cards(w: &mut ResultWindow, start: i32) -> i32 {
-        let mut commands = Vec::new();
-        let deal = start.wrapping_add(w.cards_at);
-        w.update(deal);
-        w.commands(0, &mut commands);
-        assert_eq!(w.stage(), "experience");
-        assert_eq!(w.choose(0), None);
-        w.score_scrolled();
-        w.update(deal);
-        let previous = w.elapsed;
-        let ready = deal.wrapping_add(DEAL);
-        w.update(ready);
-        w.commands(previous, &mut commands);
-        assert_eq!(w.stage(), "deal");
-        assert_eq!(w.choose(0), None);
-        assert_eq!(w.choose_paid(0), None);
-        assert_eq!(commands, [(72, vec![]), (73, vec![])]);
-        w.rights([1; 4]);
-        w.update(ready);
-        ready
-    }
-
-    /// 无变化的私有应答释放选中状态，其他玩家抢到无关卡位的广播则继续等待。
-    #[test]
-    fn review_rejected_card() -> Result<()> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
-        let assets = Assets::open(&root)?;
-        let mut w = ResultWindow::new(&assets, ClearReward::default(), 0)?;
-        w.update(0);
-        let ready = open_cards(&mut w, 0);
-        assert!(w.choose(0).is_some());
-        let owners = [255, 1, 255, 255];
-        w.confirm(owners);
-        assert!(w.choose(2).is_none());
-        w.confirm(owners);
-        assert!(w.choose(2).is_some());
-        w.confirm(owners);
-        let end = ready + CARD_WAIT;
-        assert!(w.update(end).is_some());
-        w.confirm(owners);
-        assert!(w.update(end + 1).is_none());
-        assert!(!w.owners.contains(&w.seat));
-        Ok(())
-    }
-
-    /// 真实 35 收到后，抢同一张、重复点击、落选与超时都依赖频道返回的牌号，不推测奖励归属。
-    #[test]
-    fn competing_cards() -> Result<()> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
-        let assets = Assets::open(&root)?;
-        let mut reward = ClearReward {
-            base: 100,
-            party: 25,
-            rank: 5,
-            channel: 10,
-            ..Default::default()
-        };
-        reward.free[0].push((0, 11));
-        reward.free[1].push((0, 22));
-        let mut w = ResultWindow::new(&assets, ClearReward::parse(&reward.body()?)?, 1)?;
-        let start = i32::MAX - 10;
-        assert_eq!(w.update(start), None);
-        assert_eq!(w.choose(1), None);
-        let ready = open_cards(&mut w, start);
-        assert_eq!(w.update(ready), None);
-        assert_eq!(w.choose(4), None);
-        assert_eq!(w.choose(1), Some((SELECT_CARD, vec![0, 1])));
-        assert_eq!(w.choose(0), None);
-        w.confirm([255, 0, 255, 255]);
-        assert_eq!(w.choose(1), None);
-        let end = ready.wrapping_add(CARD_WAIT);
-        assert_eq!(w.update(end.wrapping_sub(1)), None);
-        assert_eq!(w.update(end), Some((SELECT_CARD, vec![0, 2])));
-        assert_eq!(w.update(end.wrapping_add(1)), None);
-        w.confirm([255, 0, 1, 255]);
-        assert_eq!(w.gold(w.owners[2]), Some(22));
-        assert_eq!(w.update(end.wrapping_add(2)), None);
-        assert_eq!(w.choose(3), None);
-        assert_eq!(w.stage(), "revealed");
-        assert_eq!(w.update(end.wrapping_add(CARD_SHOW + EPLP_DELAY)), None);
-        assert_eq!(w.stage(), "finished");
-        Ok(())
-    }
-}
+#[path = "result_test.rs"]
+mod tests;

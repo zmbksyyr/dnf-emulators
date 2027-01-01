@@ -1,5 +1,21 @@
 //! 615AD9、615F67、616015、61604F。定点物件使用各自的附加区和动作表。
 //! 4FA3A0、94500B 共用创建入口；05 与 1A 只在创建后的该物件上生效。
+
+const MAGIC_START: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const MAGIC_ACTIVE: u8 = 3;
+const BIRDS_FINISH: u8 = 4;
+const BIRDS_LEAVE: u8 = 5;
+
+use crate::character::active_status::ActiveStatus;
+use crate::jobs::constants::{job, priest as skill_id};
+use crate::global::animation::{GetAnimationFrameIndex, GetDelaySum, GetFrameStartTime, IsEnd};
+use crate::global::attack::{SetCurrentAttackBonusRate, SetCurrentAttackPower, setAttackInfoType};
+use crate::global::effects::flashScreen;
+use crate::global::motion::{GetOppositeDirection, GetUniformVelocity};
+use crate::global::object::{GetCastSpeed, GetDirection, GetState, IsMyControlObject};
+use crate::global::skill::{
+    GetAttackBonusRate, GetIntData, GetLevelData, GetPower, GetSkill, GetSkillLevel,
+};
 use super::equipment_creation::EquipmentCreation;
 use super::*;
 use crate::{
@@ -21,10 +37,10 @@ mod dragon;
 mod paths;
 pub(crate) use dragon::Dragons;
 
-const NIRVANA: u16 = 24009;
-const DRAGON: u16 = 24030;
-const DARKNESS: u16 = 24033;
-const SHIKIGAMI: u16 = 24034;
+pub(crate) const NIRVANA: u16 = 24009;
+pub(crate) const DRAGON: u16 = 24030;
+pub(crate) const DARKNESS: u16 = 24033;
+pub(crate) const SHIKIGAMI: u16 = 24034;
 
 struct Delivery {
     local_view: bool,
@@ -72,7 +88,7 @@ impl MagicObjects {
                 None
             };
             let particle = match index {
-                DRAGON => vec![GraphicSource::load(
+                DRAGON => vec![crate::global::particle::CreateParticleCreater(
                     a,
                     &relative(&def.owner, "Particle/BlueDragonTotemStone.ptl")?,
                 )?],
@@ -92,7 +108,7 @@ impl MagicObjects {
                     };
                     vec![
                         feather("Feather")?,
-                        GraphicSource::load(
+                        crate::global::particle::CreateParticleCreater(
                             a,
                             &relative(&def.owner, "Particle/ShikigamiExpPiece.ptl")?,
                         )?,
@@ -142,38 +158,35 @@ impl MagicObjects {
         skill: i32,
         physical: Option<bool>,
     ) -> Result<Delivery> {
-        let s = r
-            .skills
-            .skills
-            .get(&skill)
+        let s = GetSkill(&r.skills, skill)
             .filter(|s| s.level > 0)
             .context("missing priest magic skill")?;
         let m = &mut env.modifier;
-        let facing = r.resources.facing;
+        let facing = GetDirection(&r.resources);
         let right = facing == MovementDirection::Right;
         let dir = if right { 1 } else { -1 };
         let mut pos = r.position();
         let mut bytes = Vec::new();
         let word = |v: i32| (v as u16).to_le_bytes();
         let (index, parameter, direction) = match skill {
-            38 => {
-                bytes.extend(word(s.static_data(1, Some(m))));
-                bytes.push(s.static_data(3, Some(m)) as u8);
-                bytes.extend((s.level_data(1, s.level, Some(m)) as f32 * 0.1).to_le_bytes());
-                bytes.extend((s.level_data(2, s.level, Some(m)) as f32).to_le_bytes());
-                bytes.extend(s.level_data(3, s.level, Some(m)).to_le_bytes());
+            skill_id::NIRVANA_KILL => {
+                bytes.extend(word(GetIntData(s, 1, Some(m))));
+                bytes.push(GetIntData(s, 3, Some(m)) as u8);
+                bytes.extend((GetLevelData(s, 1, s.level, Some(m)) as f32 * 0.1).to_le_bytes());
+                bytes.extend((GetLevelData(s, 2, s.level, Some(m)) as f32).to_le_bytes());
+                bytes.extend(GetLevelData(s, 3, s.level, Some(m)).to_le_bytes());
                 for col in [4, 5] {
-                    bytes.extend(word(s.level_data(col, s.level, Some(m))));
+                    bytes.extend(word(GetLevelData(s, col, s.level, Some(m))));
                 }
                 pos[0] += dir * self.sd.int("en x offset")?;
                 pos[2] += self.sd.int("en z offset")?;
                 (
                     NIRVANA,
-                    s.attack_percent(0, Some(m)).wrapping_sub(100),
+                    GetAttackBonusRate(s, 0, Some(m)).wrapping_sub(100),
                     ObjectDirection::Neutral,
                 )
             }
-            93 => {
+            skill_id::BLUE => {
                 bytes.push(physical.context("missing BlueDragon branch")? as u8);
                 for v in pos {
                     bytes.extend(word(v));
@@ -181,50 +194,47 @@ impl MagicObjects {
                 let [x, y] = r.resources.input_directions;
                 let col = if x == facing {
                     3
-                } else if x == facing.opposite() {
+                } else if x == GetOppositeDirection(facing) {
                     2
                 } else {
                     1
                 };
-                pos[0] += dir * s.static_data(col, Some(m));
-                let dy = s.static_data(4, Some(m));
+                pos[0] += dir * GetIntData(s, col, Some(m));
+                let dy = GetIntData(s, 4, Some(m));
                 pos[1] += match y {
                     MovementDirection::Up => -dy,
                     MovementDirection::Down => dy,
                     _ => 0,
                 };
                 pos[2] = 0;
-                (DRAGON, s.fixed_damage(1, Some(m)), right.into())
+                (DRAGON, GetPower(s, 1, Some(m)), right.into())
             }
-            100 => {
+            skill_id::CUT => {
                 pos[0] += dir * 195;
                 pos[2] += 60;
                 (
                     DARKNESS,
-                    s.attack_percent(2, Some(m)).wrapping_sub(100),
+                    GetAttackBonusRate(s, 2, Some(m)).wrapping_sub(100),
                     right.into(),
                 )
             }
-            101 => {
+            skill_id::BIRDS => {
                 for col in 1..=4 {
-                    bytes.extend(word(s.static_data(col, Some(m))));
+                    bytes.extend(word(GetIntData(s, col, Some(m))));
                 }
-                bytes.extend(s.fixed_damage(1, Some(m)).to_le_bytes());
-                bytes.extend(word(r.resources.attributes.cast_speed));
+                bytes.extend(GetPower(s, 1, Some(m)).to_le_bytes());
+                bytes.extend(word(GetCastSpeed(&r.resources.attributes)));
                 pos[0] += dir * self.sd.int("skgm x offset")?;
                 pos[1] -= 1;
                 pos[2] = 0;
-                (
-                    SHIKIGAMI,
-                    s.fixed_damage(0, Some(m)),
-                    ObjectDirection::Neutral,
-                )
+                (SHIKIGAMI, GetPower(s, 0, Some(m)), ObjectDirection::Neutral)
             }
             _ => anyhow::bail!("unknown priest magic object skill"),
         };
         Ok(Delivery {
-            local_view: r.controlling && env.modifier.ai.is_none(),
-            shake: if matches!(skill, 93 | 101) && r.controlling && env.modifier.ai.is_none() {
+            local_view: IsMyControlObject(r) && env.modifier.ai.is_none(),
+            shake: if matches!(skill, skill_id::BLUE | skill_id::BIRDS) && IsMyControlObject(r) && env.modifier.ai.is_none()
+            {
                 s.shake_screen(-1)
             } else {
                 None
@@ -250,13 +260,13 @@ impl MagicObjects {
         skill: i32,
         physical: Option<bool>,
     ) -> Result<()> {
-        if !r.controlling {
+        if !IsMyControlObject(r) {
             ensure!(
-                env.job == 4 && r.skills.skills.get(&skill).is_some_and(|s| s.level > 0),
+                env.job == job::PRIEST && r.skills.skills.get(&skill).is_some_and(|s| s.level > 0),
                 "unlearned priest magic skill"
             );
             // 767A64 满蓄松手到附层结束仍可换装，记录本次出手时已在场的第一组 L2。
-            self.darkness = if skill == 100 {
+            self.darkness = if skill == skill_id::CUT {
                 Some(Box::new(EquipmentCreation::new((
                     self.delivery(r, env, skill, physical)?.packet,
                     (),
@@ -278,11 +288,8 @@ impl MagicObjects {
         skill: i32,
         physical: Option<bool>,
     ) -> Result<()> {
-        if !r.controlling {
-            if skill == 100
-                && self.darkness.is_some()
-                && r.skills.skills.get(&skill).is_some_and(|s| s.level > 0)
-            {
+        if !IsMyControlObject(r) {
+            if skill == skill_id::CUT && self.darkness.is_some() && GetSkillLevel(&r.skills, skill) > 0 {
                 let d = self.delivery(r, env, skill, physical)?;
                 if let Some(expect) = &mut self.darkness {
                     expect.remember((d.packet, ()));
@@ -300,7 +307,7 @@ impl MagicObjects {
                 d,
                 r.resources.now_ms,
                 true,
-                r.resources.facing == MovementDirection::Right,
+                GetDirection(&r.resources) == MovementDirection::Right,
             )?;
         }
         Ok(())
@@ -316,7 +323,7 @@ impl MagicObjects {
         seat: u8,
         now: i32,
     ) -> Result<bool> {
-        if r.controlling || r.hp.dead {
+        if IsMyControlObject(r) || r.hp.dead {
             return Ok(false);
         }
         let Some((skill, physical)) = self.expected else {
@@ -325,11 +332,11 @@ impl MagicObjects {
         let Ok((p, data)) = StationaryObjectPacket::<0>::decode_stationary_data(body) else {
             return Ok(false);
         };
-        if !r.skills.skills.get(&skill).is_some_and(|s| s.level > 0) {
+        if GetSkillLevel(&r.skills, skill) <= 0 {
             return Ok(false);
         }
         let d = self.delivery(r, env, skill, physical)?;
-        if skill == 100 {
+        if skill == skill_id::CUT {
             let Some(expect) = &mut self.darkness else {
                 return Ok(false);
             };
@@ -413,10 +420,10 @@ impl MagicObjects {
         w: &mut ObjectWorld,
     ) -> Result<()> {
         for mut s in std::mem::take(&mut self.released) {
-            if !s.valid(r, w) || !r.skills.skills.get(&100).is_some_and(|s| s.level > 0) {
+            if !s.valid(r, w) || GetSkillLevel(&r.skills, crate::jobs::priest::exorcist_magic::CUT) <= 0 {
                 continue;
             }
-            let mut d = self.delivery(r, env, 100, None)?;
+            let mut d = self.delivery(r, env, skill_id::CUT, None)?;
             // 收包时已按原释放方向校验，频道回执时施法者可能已转身。
             d.packet.direction = s.packet.direction;
             if s.packet.matches_creation(&d.packet) {
@@ -431,15 +438,15 @@ impl MagicObjects {
             return Ok(());
         };
         if !shot.belongs_to(r)
-            || self.expected != Some((100, None))
-            || !r.skills.skills.get(&100).is_some_and(|s| s.level > 0)
-            || r.action.state.job::<crate::jobs::priest::PriestState>()
+            || self.expected != Some((skill_id::CUT, None))
+            || GetSkillLevel(&r.skills, crate::jobs::priest::exorcist_magic::CUT) <= 0
+            || GetState(&r.action).job::<crate::jobs::priest::PriestState>()
                 != Some(crate::jobs::priest::PriestState::CuttingDarkness)
         {
             self.clear_expected();
             return Ok(());
         }
-        let current = self.delivery(r, env, 100, None)?.packet;
+        let current = self.delivery(r, env, skill_id::CUT, None)?.packet;
         if let Some((p, (), now)) = self
             .darkness
             .as_mut()
@@ -469,7 +476,7 @@ impl MagicObjects {
             },
             now,
             false,
-            r.resources.facing == MovementDirection::Right,
+            GetDirection(&r.resources) == MovementDirection::Right,
         )?;
         self.clear_expected();
         Ok(())
@@ -488,8 +495,8 @@ impl MagicObjects {
         let res = self.sources[&index].clone();
         let instance = MagicInstance::read(res.clone(), &d)?;
         let publish = control && d.packet.owner.is_some();
-        let id = w.spawn_skill_stationary_with(
-            res.def.clone(),
+        let id = crate::global::projectile::SendCreatePassiveObjectPacket(
+            w,             res.def.clone(),
             d.packet,
             d.bytes,
             now,
@@ -502,7 +509,7 @@ impl MagicObjects {
                     o.motion.right = right;
                 }
                 o.additional.priest_magic = Some(Box::new(instance));
-                o.priest_magic_state(2, now)
+                o.priest_magic_state(MAGIC_START, now)
             },
         )?;
         if index == NIRVANA {
@@ -564,7 +571,7 @@ impl MagicObjects {
         self.birds.is_some_and(|id| {
             w.instances
                 .iter()
-                .any(|o| o.id == id && !o.dead && matches!(o.received_state, Some(2 | 3)))
+                .any(|o| o.id == id && !o.dead && matches!(o.received_state, Some(MAGIC_START | MAGIC_ACTIVE)))
         })
     }
 
@@ -588,7 +595,7 @@ impl MagicObjects {
     /// 6AF3B4、6AF3D2。物件从场景注销时，对原 8D8 指向的闪屏跳到最后一段。
     pub(crate) fn feedback(&mut self, w: &mut ObjectWorld, fx: &mut PlayerEffects, now: i32) {
         self.flashes.retain(|id, flash| {
-            if w.instances.iter().any(|o| o.id == *id && !o.dead) {
+            if crate::global::object::IsExistObject(w, *id) {
                 return true;
             }
             fx.finish_screen_flash(*flash, Some(now));
@@ -605,7 +612,7 @@ impl MagicObjects {
                 if let Some(old) = self.flashes.insert(o.id, current) {
                     fx.finish_screen_flash(old, Some(now));
                 }
-                fx.flash_screen(false, current);
+                flashScreen(fx, false, current);
             }
         }
     }
@@ -673,7 +680,7 @@ impl MagicInstance {
                 let count = i32::from(r.u8()?);
                 ensure!(count > 0, "invalid EnteringNirvana hit count");
                 let slow = AttackActiveStatus {
-                    status: 0,
+                    status: ActiveStatus::Slow as i32,
                     probability: f32::from_bits(r.u32()?),
                     level: truncate_i32(f64::from(f32::from_bits(r.u32()?))),
                     duration: r.u32()? as i32,
@@ -749,8 +756,7 @@ impl Resources {
         let [x, y, z] = o.position();
         let [dx, dy, dz] = offset;
         let at = [x + if o.motion.right { dx } else { -dx }, y + dy, z + dz];
-        o.motion_emitters
-            .push(MotionEmitter::new(&self.particle[i], at, 1., now));
+        crate::global::particle::AddParticleObject(MotionEmitter::new(&self.particle[i], at, 1., now), &mut o.motion_emitters);
     }
 
     /// 4A9E60 清理旧层和旧 PTL 后安装同一个 ANI 实例作为渲染与碰撞主体。
@@ -828,7 +834,7 @@ impl Birds {
             .last_mut()
             .unwrap()
             .clock
-            .change_speed(self.speed, now)?;
+            .setSpeedRate(self.speed, now)?;
         Ok(())
     }
 
@@ -843,13 +849,12 @@ impl Birds {
     ) -> Result<()> {
         match (kind, value) {
             (0, 0..=100) => {
-                let term = truncate_i32(interpolate_range(
+                let term = GetUniformVelocity(
                     self.interval[0] as f32,
                     self.interval[1] as f32,
                     i32::from(value),
-                    100,
-                ));
-                self.hit.configure(term, -1, false, true);
+                    100);
+                self.hit.setParameter(term, -1, false, true);
                 self.flock.configure(value.into());
             }
             (1, 2..=4) => {
@@ -904,9 +909,9 @@ impl MagicInstance {
     /// +2A0 只允许各物件实际登记的后继动作，24033 没有第二个动作。
     fn accepts(&self, old: Option<u8>, state: u8) -> bool {
         match (old, state) {
-            (None, 2) => true,
-            (Some(2), 3) => !matches!(&self.mode, Mode::Slash),
-            (Some(2 | 3), 4) | (Some(4), 5) => matches!(&self.mode, Mode::Birds(_)),
+            (None, MAGIC_START) => true,
+            (Some(MAGIC_START), MAGIC_ACTIVE) => !matches!(&self.mode, Mode::Slash),
+            (Some(MAGIC_START | MAGIC_ACTIVE), BIRDS_FINISH) | (Some(BIRDS_FINISH), BIRDS_LEAVE) => matches!(&self.mode, Mode::Birds(_)),
             _ => false,
         }
     }
@@ -919,24 +924,24 @@ impl MagicInstance {
         );
         let res = &self.res;
         match (&mut self.mode, state) {
-            (Mode::Charm { slow, .. }, 2) => {
+            (Mode::Charm { slow, .. }, MAGIC_START) => {
                 let a = o
                     .attack
                     .as_mut()
                     .context("missing EnteringNirvana attack")?;
-                a.damage_bonus = self.damage;
+                SetCurrentAttackBonusRate(a, self.damage);
                 a.active_status[0] = slow.clone();
                 o.native_hit_pause = Some(false);
                 res.layer(o, 0, 1, [0; 2], now)?;
             }
-            (Mode::Charm { count, timer, .. }, 3) => {
+            (Mode::Charm { count, timer, .. }, MAGIC_ACTIVE) => {
                 let a = o
                     .animation
                     .as_ref()
                     .context("missing EnteringNirvana motion")?;
                 let t = a.frame_start_ms + a.frame_elapsed_ms();
-                let duration = a.scaled_duration_ms();
-                let shift = |end| truncate_i32(interpolate_range(0., end, t, duration)) as f32;
+                let duration = GetDelaySum(a);
+                let shift = |end| GetUniformVelocity(0., end, t, duration) as f32;
                 o.motion.position[0] += if o.motion.right {
                     shift(180.)
                 } else {
@@ -948,28 +953,28 @@ impl MagicInstance {
                 res.layer(o, 3, -2, [0; 2], now)?;
                 o.class_sound("BUDD_LIGHTBALL");
                 let a = o.animation.as_ref().unwrap();
-                let start = a.frame_time_ms(2);
+                let start = GetFrameStartTime(a, 2);
                 let mut hits = IntervalTimer::new(
-                    (a.frame_time_ms(11) - start) / *count,
+                    (GetFrameStartTime(a, 11) - start) / *count,
                     *count - 1,
                     false,
                     false,
                 );
-                hits.start(start);
+                hits.resetInstant(start);
                 *timer = Some(hits);
                 o.attack_enabled = true;
             }
-            (Mode::Slash, 2) => {
+            (Mode::Slash, MAGIC_START) => {
                 o.attack
                     .as_mut()
                     .context("missing CuttingDarkness ATK")?
                     .damage_bonus = self.damage;
                 res.layer(o, 0, -1, [0; 2], now)?;
             }
-            (Mode::Dragon { physical, from, .. }, 2) => {
+            (Mode::Dragon { physical, from, .. }, MAGIC_START) => {
                 let attack = o.attack.as_mut().context("missing BlueDragonTotem ATK")?;
-                attack.damage = self.damage as f32;
-                attack.attack_type = i32::from(!*physical);
+                SetCurrentAttackPower(attack, self.damage as f32);
+                setAttackInfoType(attack, i32::from(!*physical));
                 o.native_hit_pause = Some(false);
                 o.attack_enabled = false;
                 let [x, y, _] = o.position();
@@ -979,7 +984,7 @@ impl MagicInstance {
                     from[0] + 1 - x
                 };
                 let dy = y + from[2] + 20 - from[1];
-                let angle = -f64::from(dy).atan2(f64::from(dx)) as f32;
+                let angle = -crate::global::math::Atan2(f64::from(dy), f64::from(dx)) as f32;
                 for i in 1..=3 {
                     res.layer(o, i, i as i32 - 1, [0; 2], now)?;
                     o.attached.last_mut().unwrap().clock.rotation = angle;
@@ -992,7 +997,7 @@ impl MagicInstance {
                     shake,
                     ..
                 },
-                3,
+                MAGIC_ACTIVE,
             ) => {
                 // 6A6833 仅本人视口读取 93 的震屏与 600F60。物件自身的位置供绘制器投影。
                 if *local_view {
@@ -1036,7 +1041,7 @@ impl MagicInstance {
                 res.emit(o, 0, [0, 1, 50], now);
                 o.attack_enabled = true;
             }
-            (Mode::Birds(b), 2) => {
+            (Mode::Birds(b), MAGIC_START) => {
                 o.attack.as_mut().context("missing Shikigami ATK")?.damage = self.damage as f32;
                 o.attack_enabled = false;
                 o.native_hit_pause = Some(false);
@@ -1044,16 +1049,16 @@ impl MagicInstance {
                     b.square(o, res, i, i as i32 - 3, now)?;
                 }
             }
-            (Mode::Birds(b), 3) => {
+            (Mode::Birds(b), MAGIC_ACTIVE) => {
                 let layers = std::mem::take(&mut o.attached);
                 res.body(o, 0, now)?;
                 o.attached = layers;
-                b.hit.start(200);
+                b.hit.resetInstant(200);
                 o.attack_enabled = false;
                 b.switch_flash(o, now, 0);
                 o.play_motion_sound(10000, "SHIKIGAMI_BIRD_ATK");
             }
-            (Mode::Birds(b), 4) => {
+            (Mode::Birds(b), BIRDS_FINISH) => {
                 // 6B1349 仅清空主体，组 10000 由 6B1A0D 在爆炸时停止。
                 o.motion_emitters.clear();
                 o.animation = None;
@@ -1071,7 +1076,7 @@ impl MagicInstance {
                     res.layer(o, i, z, [0, dy], now)?;
                 }
             }
-            (Mode::Birds(b), 5) => {
+            (Mode::Birds(b), BIRDS_LEAVE) => {
                 // 切换到爆炸主体时由公共动作入口关闭上一声道。
                 res.body(o, 3, now)?;
                 b.switch_flash(o, now, 1);
@@ -1120,33 +1125,33 @@ impl MagicInstance {
     fn advance(&mut self, o: &mut PassiveObject, now: i32) -> Result<Option<u8>> {
         let res = &self.res;
         if let Mode::Birds(b) = &mut self.mode {
-            let active = o.received_state == Some(3);
+            let active = o.received_state == Some(MAGIC_ACTIVE);
             b.flock.advance(o, res, active, b.direction, now)?;
         }
-        let done = o.animation.as_ref().is_some_and(|a| a.finished);
+        let done = o.animation.as_ref().is_some_and(|a| IsEnd(a));
         let elapsed = now.wrapping_sub(self.phase_at);
         let layer = |o: &PassiveObject, i: usize| {
             o.attached
                 .iter()
-                .any(|l| res.clips[i].owns(&l.clock) && l.clock.finished)
+                .any(|l| res.clips[i].owns(&l.clock) && IsEnd(&l.clock))
         };
         match (&mut self.mode, o.received_state) {
-            (Mode::Charm { released, .. }, Some(2)) if done || *released => return Ok(Some(3)),
+            (Mode::Charm { released, .. }, Some(MAGIC_START)) if done || *released => return Ok(Some(MAGIC_ACTIVE)),
             (
                 Mode::Charm {
                     timer: Some(timer), ..
                 },
-                Some(3),
+                Some(MAGIC_ACTIVE),
             ) => {
                 let a = o.animation.as_ref().unwrap();
-                if timer.check(a.frame_start_ms + a.frame_elapsed_ms()) {
+                if timer.isOnEvent(a.frame_start_ms + a.frame_elapsed_ms()) {
                     o.history.reset_for_attack();
                 }
                 if done {
                     o.request_native_removal()?;
                 }
             }
-            (Mode::Dragon { from, .. }, Some(2)) => {
+            (Mode::Dragon { from, .. }, Some(MAGIC_START)) => {
                 let [x, y, _] = o.position();
                 let dx = if o.motion.right {
                     x - from[0] + 1
@@ -1156,7 +1161,7 @@ impl MagicInstance {
                 let dy = y + from[2] + 20 - from[1];
                 let distance = truncate_i32(f64::from(dx).hypot(f64::from(dy))) - 174;
                 for l in &mut o.attached {
-                    l.clock.image_position_offset[0] = match l.clock.frame {
+                    l.clock.image_position_offset[0] = match GetAnimationFrameIndex(&l.clock) {
                         Some(0) => -distance,
                         Some(1) => -(distance / 2),
                         _ => 0,
@@ -1164,18 +1169,18 @@ impl MagicInstance {
                 }
                 if o.attached
                     .first()
-                    .is_some_and(|l| l.clock.finished || l.clock.frame >= Some(2))
+                    .is_some_and(|l| IsEnd(&l.clock) || GetAnimationFrameIndex(&l.clock) >= Some(2))
                 {
-                    return Ok(Some(3));
+                    return Ok(Some(MAGIC_ACTIVE));
                 }
             }
-            (Mode::Dragon { flight, .. }, Some(3)) => {
+            (Mode::Dragon { flight, .. }, Some(MAGIC_ACTIVE)) => {
                 flight.explosion(o, &res.dragons, elapsed, now)?;
                 if done {
                     o.request_native_removal()?;
                 }
             }
-            (Mode::Birds(b), Some(2)) => {
+            (Mode::Birds(b), Some(MAGIC_START)) => {
                 if layer(o, 4) {
                     o.attached
                         .retain(|l| !res.clips[4].owns(&l.clock) && !res.clips[5].owns(&l.clock));
@@ -1189,20 +1194,20 @@ impl MagicInstance {
                     b.square(o, res, 10, 5, now)?;
                 }
                 if layer(o, 10) {
-                    return Ok(Some(if b.channel && b.duration > 0 { 3 } else { 4 }));
+                    return Ok(Some(if b.channel && b.duration > 0 { MAGIC_ACTIVE } else { BIRDS_FINISH }));
                 }
             }
-            (Mode::Birds(b), Some(3)) => {
+            (Mode::Birds(b), Some(MAGIC_ACTIVE)) => {
                 if elapsed >= 600 && self.emitted == 0 {
                     self.emitted = 1;
                     res.emit(o, 0, [-50, 0, 100], now);
                 }
-                if b.hit.check(elapsed) {
+                if b.hit.isOnEvent(elapsed) {
                     o.attack_enabled = true;
                     o.history.reset_for_attack();
                 }
                 if !o.remote {
-                    if b.repeat.check(elapsed) {
+                    if b.repeat.isOnEvent(elapsed) {
                         b.notify(o, res, 0, now)?;
                     }
                     if b.direction != b.input[1]
@@ -1211,16 +1216,16 @@ impl MagicInstance {
                         b.notify(o, res, 1, now)?;
                     }
                     if !b.channel || elapsed >= b.duration {
-                        return Ok(Some(4));
+                        return Ok(Some(BIRDS_FINISH));
                     }
                 }
             }
-            (Mode::Birds(b), Some(4)) => {
+            (Mode::Birds(b), Some(BIRDS_FINISH)) => {
                 let frame = o
                     .attached
                     .iter()
                     .find(|l| res.clips[14].owns(&l.clock))
-                    .and_then(|l| l.clock.frame)
+                    .and_then(|l| GetAnimationFrameIndex(&l.clock))
                     .unwrap_or(0);
                 let dy = match b.direction {
                     2 => -30,
@@ -1240,15 +1245,15 @@ impl MagicInstance {
                         .retain(|l| !(4..=10).any(|i| res.clips[i].owns(&l.clock)));
                 }
                 if layer(o, 14) {
-                    return Ok(Some(5));
+                    return Ok(Some(BIRDS_LEAVE));
                 }
             }
-            (Mode::Birds(b), Some(5)) => {
+            (Mode::Birds(b), Some(BIRDS_LEAVE)) => {
                 let frame = o
                     .attached
                     .iter()
                     .find(|l| res.clips[22].owns(&l.clock))
-                    .and_then(|l| l.clock.frame)
+                    .and_then(|l| GetAnimationFrameIndex(&l.clock))
                     .unwrap_or(0);
                 if self.emitted == 0 && frame >= 1 {
                     self.emitted = 1;
@@ -1314,7 +1319,7 @@ impl ObjectWorld {
                 && !o.dead
                 && o.peer_id == Some(p.identity)
                 && o.definition.index == u32::from(SHIKIGAMI)
-                && o.received_state == Some(3)
+                && o.received_state == Some(MAGIC_ACTIVE)
         }) else {
             return Ok(false);
         };
@@ -1331,6 +1336,7 @@ impl ObjectWorld {
 }
 
 #[cfg(test)]
+#[path = "exorcist_magic/exorcist_magic_test.rs"]
 mod tests;
 
 impl PassiveObject {

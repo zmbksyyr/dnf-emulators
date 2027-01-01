@@ -138,7 +138,7 @@ fn noirpera_fighter_super_armor_actual_peer_canvas()->Result<()> {
         now+=202;
         // 攻击者使用正常普攻入口和 ANI 框。只固定 STUCK 抽样输入，不扩大或注入接触框。
         owner.player.runtime.resources.now_ms=now;
-        owner.player.runtime.queue.request(CharacterState::NormalAttack,vec![0],0,true,false);
+        owner.player.runtime.queue.addSetStatePacket(CharacterState::NormalAttack,vec![0],0,true,false);
         let mut messages=Vec::new();owner.player.apply_notifications(Some(&mut messages))?;
         for message in equipment::tests::transfer(0,messages)? {assert!(peer.receive(9,message,&mut other,&assets.pvf)?);}
         let initial=host.combat.battle.apcs[0].player.runtime.hp.value;
@@ -213,7 +213,7 @@ fn noirpera_fighter_dash_actual_contacts_canvas() -> Result<()> {
     let mut rows = Vec::new();
     for right in [false, true] {
         for stuck in [false, true] {
-            let (mut room, mut active) = meteor_test::setup(&mut assets, 0)?;
+            let (mut room, mut active) = room_fixture_test::setup(&mut assets, 0)?;
             assets.mount("dungeon-noirpera-apc-resources.json")?;
             let point = room.world.ground_position([300, 340]);
             room.combat.battle.monsters.clear();
@@ -596,7 +596,7 @@ fn noirpera_fighter_temporary_equipment_canvas() -> Result<()> {
     let mut assets = Assets::open(&root)?;
     let mut rows = Vec::new();
     for right in [false, true] {
-        let (mut room, active) = meteor_test::setup(&mut assets, 0)?;
+        let (mut room, active) = room_fixture_test::setup(&mut assets, 0)?;
         assets.mount("dungeon-noirpera-apc-resources.json")?;
         let p = room.world.ground_position([300, 340]);
         room.combat.battle.monsters.clear();
@@ -781,7 +781,7 @@ fn noirpera_fighter_strongfist_actual_peer() -> Result<()> {
             source.runtime.attributes.attack_hit_pause_attribute,
             base.attack_hit_pause_attribute - 0.2_f32
         );
-        let key = source.runtime.resources.motions.current().unwrap().0;
+        let key = source.runtime.resources.motions.getCurrentAnimation().unwrap().0;
         assert_eq!(
             source
                 .runtime
@@ -825,7 +825,7 @@ fn noirpera_fighter_strongfist_actual_peer() -> Result<()> {
             source.runtime.attributes.attack_hit_pause_attribute,
             base.attack_hit_pause_attribute
         );
-        let key = source.runtime.resources.motions.current().unwrap().0;
+        let key = source.runtime.resources.motions.getCurrentAnimation().unwrap().0;
         assert_eq!(
             source
                 .runtime

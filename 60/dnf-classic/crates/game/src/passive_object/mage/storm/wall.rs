@@ -1,6 +1,14 @@
 //! 69F610、5FB300。五个墙体保留独立的场景槽位，命中历史和受击耐久归同一管理器。
 use super::*;
 
+impl PassiveObject {
+    /// 待发判断按所在世界的控制权；真正构造时还需复核本件的控制权和父身份。
+    pub(in crate::passive_object) fn pending_wall_piece(&self, remote: bool) -> bool {
+        self.definition.index == u32::from(ObjectWorld::ICE_WALL_PIECE)
+            && !remote && !self.dead && self.peer_id.is_none()
+    }
+}
+
 const PARTS: [(i32, i32, bool); 5] = [
     (90, 0, true),
     (10, 1, true),
@@ -12,12 +20,12 @@ const PARTS: [(i32, i32, bool); 5] = [
 /// 4A6AD0 与 4A6B00 先截断三角分量，再将纵轴乘场景的纵深百分比。
 fn placement(pos: [i32; 3], outer: i32, n: usize) -> ([i32; 3], i32, bool) {
     let (angle, level, right) = PARTS[n];
-    let radians = (angle.rem_euclid(360) as f64).to_radians();
+    let radians = crate::global::math::ToRadian(angle.rem_euclid(360) as f64);
     let distance = (outer - 20) as f32;
     (
         [
-            pos[0] + (radians.cos() as f32 * distance) as i32,
-            pos[1] + (radians.sin() as f32 * distance) as i32 * 29 / 100,
+            pos[0] + (crate::global::math::Cos(radians) as f32 * distance) as i32,
+            pos[1] + (crate::global::math::Sin(radians) as f32 * distance) as i32 * 29 / 100,
             0,
         ],
         level,
@@ -83,6 +91,8 @@ impl PassiveObject {
 }
 
 impl ObjectWorld {
+    pub(crate) const ICE_WALL_PIECE: u16 = 23022;
+
     /// 4FA3A0 从管理器取得子物件的创建者，五槽共享父攻击与历史，受击框仍由各自的原 ANI 提供。
     fn wall_piece(
         &mut self,
@@ -142,7 +152,7 @@ impl ObjectWorld {
     /// 同帧生成时父物件的网络号在本次发布中才分配，必须在父包已入队后再读取。
     pub(crate) fn publish_wall_piece(&mut self, i: usize) {
         let o = &self.instances[i];
-        if o.remote || o.peer_id.is_some() || o.dead {
+        if !o.pending_wall_piece(o.remote) {
             return;
         }
         let Some(StormObject::Piece { parent, .. }) = o.mage_storm.as_deref() else {
@@ -159,7 +169,7 @@ impl ObjectWorld {
         let p = StationaryObjectPacket {
             owner: Some(owner),
             identity: [u16::MAX, 0],
-            index: 23022,
+            index: ObjectWorld::ICE_WALL_PIECE,
             parameter: o.level,
             direction: o.motion.right.into(),
             position: o.position().map(|n| n as i16),
@@ -238,7 +248,7 @@ impl ObjectWorld {
         seat: u8,
         now: i32,
     ) -> Result<bool> {
-        if p.index != 23022
+        if p.index != ObjectWorld::ICE_WALL_PIECE
             || !p.direction.horizontal()
             || p.identity[0] != passive_network(seat)
             || p.identity[1] == u16::MAX

@@ -1,4 +1,22 @@
 //! 602D59、600768、600858 的三种枪炮师物件。飞行和爆炸使用同一个网络身份。
+/// 飞行后主弹分离，子弹着地爆炸。
+pub(super) const STINGER_FLYING: u8 = crate::passive_object::state::FIRST_CUSTOM;
+pub(super) const STINGER_IMPACT: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UraniumPhase {
+    Falling,
+    Impact,
+    Explosion,
+}
+
+use crate::character::active_status::ActiveStatus;
+use crate::global::animation::{GetAnifRotateAngle, IsEnd};
+use crate::global::attack::{
+    SetCurrentAttackBonusRate, SetCurrentAttackPower, SetCurrentAttacknUpForce,
+};
+use crate::global::object::GetZPos;
+use crate::global::skill::{GetLevelData, GetSkill};
 use super::*;
 use crate::{attack::AttackActiveStatus, skill::SkillSource};
 use factory::Class;
@@ -106,7 +124,7 @@ pub(super) enum Flight {
         ax: i32,
         damage: i32,
         scale: f32,
-        phase: u8,
+        phase: UraniumPhase,
     },
     Main {
         release: bool,
@@ -139,7 +157,7 @@ impl PassiveObject {
             ax: ax * sign,
             damage: i32::from(u16::from_le_bytes([data[3], data[4]])),
             scale: f32::from(u16::from_le_bytes([data[5], data[6]])) * 0.0025,
-            phase: 0,
+            phase: UraniumPhase::Falling,
         }));
         self.bomb_sound("DROP_04");
         Ok(())
@@ -189,9 +207,9 @@ impl PassiveObject {
             Class::CNStingerSub(c) => {
                 ensure!(matches!(data.len(), 8 | 12), "invalid StingerSub arguments");
                 let atk = self.attack.as_mut().context("missing StingerSub ATK")?;
-                atk.damage = u32::from_le_bytes(data[..4].try_into()?) as f32;
-                atk.damage_bonus = i16::from_le_bytes(data[4..6].try_into()?).into();
-                atk.lift_up = i16::from_le_bytes(data[6..8].try_into()?).into();
+                SetCurrentAttackPower(atk, u32::from_le_bytes(data[..4].try_into()?) as f32);
+                SetCurrentAttackBonusRate(atk, i16::from_le_bytes(data[4..6].try_into()?).into());
+                SetCurrentAttacknUpForce(atk, i16::from_le_bytes(data[6..8].try_into()?).into());
                 if data.len() == 12 {
                     atk.stuck = f32::from_le_bytes(data[8..12].try_into()?)
                 }
@@ -199,7 +217,7 @@ impl PassiveObject {
             }
             _ => anyhow::bail!("unexpected Stinger factory"),
         };
-        self.received_state = Some(2);
+        self.received_state = Some(STINGER_FLYING);
         self.attack_enabled = false;
         self.attached.push(layer.start(now, angle)?);
         self.animation
@@ -245,15 +263,19 @@ impl PassiveObject {
             return Ok(false);
         }
         ensure!(
-            self.received_state == Some(2) && state == 3,
+            self.received_state == Some(STINGER_FLYING) && state == STINGER_IMPACT,
             "invalid Stinger state"
         );
-        self.received_state = Some(3);
+        self.received_state = Some(STINGER_IMPACT);
         match (&def.class, self.launcher_bomb.as_deref_mut()) {
             (Class::CNStinger(c), Some(Flight::Main { split, .. })) => {
                 *split = Some(now);
-                let mut layer =
-                    c.clips[1].start(now, self.animation.as_ref().map_or(0., |a| a.rotation))?;
+                let mut layer = c.clips[1].start(
+                    now,
+                    self.animation
+                        .as_ref()
+                        .map_or(0., |a| GetAnifRotateAngle(a)),
+                )?;
                 layer.clock.detach_on_finish = false;
                 self.attached.push(layer);
             }
@@ -290,21 +312,21 @@ impl PassiveObject {
         let Class::CNUraniumBomb(c) = &def.class else {
             anyhow::bail!("invalid UraniumBomb explosion")
         };
-        let skill = source
-            .skills
-            .skills
-            .get(&45)
-            .context("missing UraniumBomb skill")?;
-        let mut col = |n| skill.level_data(n, self.level, Some(source.modifier));
+        let skill = GetSkill(source.skills, crate::jobs::gunner::URANIUM).context("missing UraniumBomb skill")?;
+        let mut col = |n| GetLevelData(skill, n, self.level, Some(source.modifier));
         let mut atk = c.explosion.clone();
-        atk.damage = damage as f32;
-        atk.active_status[0] = AttackActiveStatus {
-            status: 6,
-            probability: col(1) as f32 * 0.1,
-            level: col(2),
-            duration: col(3),
-            parameters: vec![col(4)],
-        };
+        SetCurrentAttackPower(&mut atk, damage as f32);
+        crate::global::attack::SetChangeStatusIntoAttackInfoWithEtc(
+            &mut atk,
+            0,
+            AttackActiveStatus {
+                status: ActiveStatus::Lightning as i32,
+                probability: col(1) as f32 * 0.1,
+                level: col(2),
+                duration: col(3),
+                parameters: vec![col(4)],
+            },
+        );
         self.history.reset_for_attack();
         self.attack = Some(atk);
         let body = &c.clips[1];
@@ -335,9 +357,9 @@ impl PassiveObject {
         source: Option<&mut SkillSource<'_>>,
     ) -> Result<()> {
         let controlling = self.native_controls();
-        let z = self.position()[2];
+        let z = GetZPos(self);
         let def = self.definition.clone();
-        let done = self.animation.as_ref().is_some_and(|a| a.finished);
+        let done = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         match (self.launcher_bomb.as_deref_mut(), &def.class) {
             (
                 Some(Flight::Main {
@@ -356,7 +378,7 @@ impl PassiveObject {
                         && self
                             .attached
                             .iter()
-                            .any(|s| s.layer == 2 && s.clock.finished)
+                            .any(|s| s.layer == 2 && IsEnd(&s.clock))
                     {
                         *emitted = true;
                         *pending = true;
@@ -371,9 +393,9 @@ impl PassiveObject {
                 }
             }
             (Some(Flight::Sub), Class::CNStingerSub(_)) => {
-                if controlling && self.received_state == Some(2) && z <= 0 {
+                if controlling && self.received_state == Some(STINGER_FLYING) && z <= 0 {
                     self.request_action(ActionTarget::Custom(1), now)?;
-                } else if controlling && self.received_state == Some(3) && done {
+                } else if controlling && self.received_state == Some(STINGER_IMPACT) && done {
                     self.destroy()?;
                 }
             }
@@ -386,9 +408,9 @@ impl PassiveObject {
                 }),
                 Class::CNUraniumBomb(c),
             ) => match *phase {
-                0 if z <= 0 => {
+                UraniumPhase::Falling if z <= 0 => {
                     *ax = 0;
-                    *phase = 1;
+                    *phase = UraniumPhase::Impact;
                     self.motion.position[2] = 0.;
                     self.motion.velocity = [0.; 3];
                     self.z_acceleration = Some(0);
@@ -404,12 +426,12 @@ impl PassiveObject {
                         Command::Shake(c.shake[0]),
                     ));
                 }
-                1 if self
+                UraniumPhase::Impact if self
                     .attached
                     .iter()
-                    .any(|v| v.layer == 1 && v.clock.finished) =>
+                    .any(|v| v.layer == 1 && IsEnd(&v.clock)) =>
                 {
-                    *phase = 2;
+                    *phase = UraniumPhase::Explosion;
                     let (damage, scale) = (*damage, *scale);
                     self.uranium_explosion(
                         now,
@@ -418,7 +440,7 @@ impl PassiveObject {
                         scale,
                     )?;
                 }
-                2 if controlling && done => self.destroy()?,
+                UraniumPhase::Explosion if controlling && done => self.destroy()?,
                 _ => {}
             },
             _ => {}
@@ -458,6 +480,6 @@ impl PassiveObject {
     pub(crate) fn stinger_splitting(&self) -> bool {
         !self.dead
             && matches!(self.definition.class, Class::CNStinger(_))
-            && self.received_state == Some(3)
+            && self.received_state == Some(STINGER_IMPACT)
     }
 }

@@ -1,4 +1,5 @@
 //! CNCrimeBuffaloNormal、CNCrimeBuffaloGeneral 通过场景登记表和原状态 17…19 协作。
+use crate::global::animation::IsEnd;
 use super::*;
 
 /// 7DFCDF 按同类的两个模板编号筛选队员。
@@ -173,10 +174,7 @@ impl Monster {
                 self.act_vertical = None;
                 self.position[2] = 0.;
                 if let Some(states) = &mut self.statuses {
-                    for kind in crate::character::active_status::ActiveStatus::ALL
-                        .into_iter()
-                        .take(18)
-                    {
+                    for kind in crate::character::active_status::ActiveStatus::ALL {
                         states.set_monster(kind, &Default::default(), Default::default(), now)?;
                     }
                 }
@@ -232,7 +230,7 @@ impl Monster {
         now: i32,
     ) -> Result<bool> {
         if self.state == State::Custom(1) {
-            if self.attack_motion.extra.is_none() || !self.animation.finished {
+            if self.attack_motion.extra.is_none() || !IsEnd(&self.animation) {
                 return Ok(true);
             }
             if player.runtime.damage.random_value() & 1 != 0 {

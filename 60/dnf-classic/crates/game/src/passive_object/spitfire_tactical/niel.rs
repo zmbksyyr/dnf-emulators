@@ -1,10 +1,19 @@
 //! 600AF0、600C10 的狙击准星与独立命中物件。
+/// 准星出现、瞄准、开枪、退出分开处理。Custom 的值另按 OBJ 动作表索引。
+const SCOPE_APPEAR: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const SCOPE_AIM: u8 = 3;
+const SCOPE_FIRE: u8 = 4;
+const SCOPE_EXIT: u8 = 5;
+
+use crate::global::animation::{GetAnimationFrameIndex, IsEnd, ProcAnimation};
+use crate::global::motion::{GetAccel, GetUniformVelocity};
+use crate::global::object::GetYPos;
 use super::*;
 use crate::{
     character::movement::MovementDirection as Direction,
     numeric::truncate_i32,
     physics::MotionAxis,
-    random::{interpolate_curve, interpolate_range},
+    random::interpolate_curve,
     world::CNRDMap,
 };
 
@@ -195,7 +204,7 @@ impl PassiveObject {
         }
         aim.ready = self.motion.spawn.at;
         self.last_class_reset = aim.ready;
-        self.received_state = Some(2);
+        self.received_state = Some(SCOPE_APPEAR);
         if control {
             self.class_sound("SNIPING_START");
         } else {
@@ -214,7 +223,7 @@ impl PassiveObject {
         self.additional.aim.is_some()
             && matches!(
                 (self.received_state, to),
-                (Some(2 | 4), 3) | (Some(3), 4) | (Some(3 | 4), 5)
+                (Some(SCOPE_APPEAR | SCOPE_FIRE), SCOPE_AIM) | (Some(SCOPE_AIM), SCOPE_FIRE) | (Some(SCOPE_AIM | SCOPE_FIRE), SCOPE_EXIT)
             )
     }
 
@@ -228,10 +237,10 @@ impl PassiveObject {
         let s = self.additional.aim.as_mut().unwrap();
         self.received_state = Some(state);
         self.last_class_reset = now;
-        if matches!(state, 4 | 5) {
+        if matches!(state, SCOPE_FIRE | SCOPE_EXIT) {
             s.origin = origin;
         }
-        if state == 4 {
+        if state == SCOPE_FIRE {
             ensure!(s.count < self.level, "spent scope");
             s.count += 1;
             if s.count < self.level {
@@ -251,9 +260,14 @@ impl PassiveObject {
         Ok(())
     }
 
+    /// 725932 只有瞄准和射击期间镜头跟随准星。
+    pub(crate) fn scope_focused(&self) -> bool {
+        matches!(self.received_state, Some(SCOPE_AIM | SCOPE_FIRE))
+    }
+
     /// 725932、67EF30 三个输入共用同一个冷却截止时间。
     pub(crate) fn scope_ready(&self, now: i32) -> bool {
-        self.received_state == Some(3)
+        self.received_state == Some(SCOPE_AIM)
             && self
                 .additional
                 .aim
@@ -272,7 +286,7 @@ impl PassiveObject {
         fire: bool,
         expired: bool,
     ) -> Result<Option<[i32; 3]>> {
-        if !self.native_controls() || self.received_state != Some(3) {
+        if !self.native_controls() || self.received_state != Some(SCOPE_AIM) {
             return Ok(None);
         }
         if expired {
@@ -308,7 +322,7 @@ impl PassiveObject {
         let Some(s) = self.additional.aim.as_mut() else {
             return false;
         };
-        let credit = s.count + i32::from(self.received_state == Some(3));
+        let credit = s.count + i32::from(self.received_state == Some(SCOPE_AIM));
         if !self.remote
             || s.delivered >= credit
             || s.delivered >= self.level
@@ -333,7 +347,7 @@ impl PassiveObject {
 
     /// 67E498…67E49D 掩码为 FF000000，只有消失段改透明度，保留本机和观察席 ANI 的 RGB。
     pub(super) fn scope_alpha(&self) -> Option<u8> {
-        (self.received_state == Some(5)).then_some(self.additional.aim.as_ref()?.alpha)
+        (self.received_state == Some(SCOPE_EXIT)).then_some(self.additional.aim.as_ref()?.alpha)
     }
 
     /// 67E040 运动用原 BC7400、BC7430。67EDC0 在动画表现后才派发状态。
@@ -347,7 +361,7 @@ impl PassiveObject {
             if !self.class_emitted
                 && let Some(map) = map
             {
-                let y = self.position()[1];
+                let y = GetYPos(self);
                 if let Some(ani) = &mut self.animation {
                     for frame in &mut Arc::make_mut(&mut ani.clip).frames {
                         project(&mut frame.attack_boxes, h.step, y, map.rows() as i32 * 12);
@@ -359,7 +373,7 @@ impl PassiveObject {
                 && self
                     .animation
                     .as_ref()
-                    .and_then(|a| a.frame)
+                    .and_then(|a| GetAnimationFrameIndex(a))
                     .is_some_and(|f| f >= 4)
             {
                 self.class_sound(
@@ -372,7 +386,7 @@ impl PassiveObject {
                 );
                 self.visual_index = 2;
             }
-            if control && self.attached.first().is_none_or(|a| a.clock.finished) {
+            if control && self.attached.first().is_none_or(|a| IsEnd(&a.clock)) {
                 self.destroy()?;
             }
             return Ok(true);
@@ -385,29 +399,29 @@ impl PassiveObject {
         };
         if let Some((_, layers)) = &mut s.shot {
             for layer in layers {
-                layer.clock.advance(now)?;
+                ProcAnimation(&mut layer.clock, now)?;
             }
         }
         let age = now.wrapping_sub(self.last_class_reset);
         let mut next = None;
         let arc = |h: i32, t: i32, n: i32| {
             if t <= n / 2 {
-                truncate_i32(interpolate_curve(0., h as f32, t, n / 2, true))
+                GetAccel(0., h as f32, t, n / 2, true)
             } else {
-                truncate_i32(interpolate_curve(h as f32, 0., t - n / 2, n / 2, false))
+                GetAccel(h as f32, 0., t - n / 2, n / 2, false)
             }
         };
         match self.received_state {
-            Some(2) => {
+            Some(SCOPE_APPEAR) => {
                 let [dx, dy, ms] = d.appear;
                 self.motion.position[0] =
-                    (s.origin[0] - truncate_i32(interpolate_range(dx as f32, 0., age, ms))) as f32;
+                    (s.origin[0] - GetUniformVelocity(dx as f32, 0., age, ms)) as f32;
                 self.motion.position[1] = (s.origin[1] - arc(dy, age, ms)) as f32;
                 if age >= ms {
                     next = Some(1);
                 }
             }
-            Some(4) => {
+            Some(SCOPE_FIRE) => {
                 let [height, delay, time] = d.recoil;
                 let t = age - delay;
                 let dy = if t <= time / 2 {
@@ -420,12 +434,11 @@ impl PassiveObject {
                     next = Some(if s.count >= self.level { 3 } else { 1 });
                 }
             }
-            Some(5) => {
+            Some(SCOPE_EXIT) => {
                 let [dy, delay, time] = d.vanish;
-                self.motion.position[1] = (s.origin[1]
-                    + truncate_i32(interpolate_range(0., dy as f32, age - delay, time)))
-                    as f32;
-                s.alpha = truncate_i32(interpolate_range(255., 0., age - delay, time)) as u8;
+                self.motion.position[1] =
+                    (s.origin[1] + GetUniformVelocity(0., dy as f32, age - delay, time)) as f32;
+                s.alpha = GetUniformVelocity(255., 0., age - delay, time) as u8;
                 if age >= delay + time && control {
                     self.destroy()?;
                 }

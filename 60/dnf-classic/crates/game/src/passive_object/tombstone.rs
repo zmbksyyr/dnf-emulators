@@ -1,23 +1,13 @@
 //! 649000 读取鬼剑士技能 44 的地下城等级列。怪物创建时没有玩家装备修正。
+use crate::jobs::constants::{job, swordman};
+use crate::global::motion::IsMovablePosCollisionObject;
+use crate::global::skill::GetLevelData;
 use super::*;
-use crate::skill::{CNRDSkill, SkillDataTables};
-use dnf_pvf::{appearance::numbered_paths, skill::SkillDocument};
+use crate::skill::{CNRDSkill, learning};
 
 /// 5658E0 通过职业和技能编号读取原脚本，不要求玩家学习技能。
 pub(crate) fn skill(pvf: &Archive) -> Result<CNRDSkill> {
-    let lists = numbered_paths(&pvf.read("skill/skilllist.lst")?)?;
-    let paths = numbered_paths(&pvf.read(&format!(
-        "skill/{}",
-        lists.get(&0).context("swordman skills")?
-    ))?)?;
-    let doc = SkillDocument::parse(&pvf.read(&format!(
-        "skill/{}",
-        paths.get(&44).context("tombstone rain")?
-    ))?)?;
-    Ok(CNRDSkill::new(
-        44,
-        SkillDataTables::from_document(&doc, 0, 0)?,
-    ))
+    learning::load_skill(pvf, job::SWORDMAN, swordman::TOMBSTONE_RAIN)
 }
 
 pub(crate) struct Rain {
@@ -33,7 +23,7 @@ impl Rain {
     /// 649000 用前三列决定半径、时长与每秒数量，首发时刻是零。
     pub(crate) fn load(pvf: &Archive, level: i32) -> Result<Self> {
         let script = skill(pvf)?;
-        let value = |i| script.level_data(i, level, None);
+        let value = |i| GetLevelData(&script, i, level, None);
         let rate = value(2);
         ensure!(
             rate > 0 && value(0) > 0 && value(1) > 0,
@@ -76,7 +66,7 @@ impl Rain {
                 h = mid;
             }
         }
-        let (s, c) = f64::from(random() % 360).to_radians().sin_cos();
+        let (s, c) = crate::global::math::ToRadian(f64::from(random() % 360)).sin_cos();
         let axis = |f: f64, m: i32| {
             crate::numeric::truncate_i32(
                 f64::from(f as f32) * f64::from(m) * f64::from(l) * f64::from(0.01_f32),
@@ -126,7 +116,8 @@ impl Shower {
             let [dx, dy] = def.offset(&mut random);
             let [x, y, z] = self.position;
             let position = [x + dx, y + dy, z];
-            if map.can_place_character(
+            if IsMovablePosCollisionObject(
+                map,
                 &crate::world::CollisionFootprint {
                     position,
                     width: 1,

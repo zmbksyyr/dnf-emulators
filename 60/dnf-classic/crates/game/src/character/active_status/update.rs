@@ -1,14 +1,18 @@
 //! CNRDActiveStatus 的属性、命中、到期及控制端数值消费者。
+use crate::global::attack::GetCurrentAttackeDamageAct;
+use crate::global::object::{GetState, IsMyControlObject};
+use crate::global::status::{IsSetActiveStatus, IsValidActiveStatus, ReleaseActiveStatus};
 use super::{ActiveStatus::*, *};
 use crate::attack::AttackInfo;
 use crate::character::attributes::AttributeValue;
+use dnf_pvf::character::STATUS_RESISTANCE_TAGS;
 
 #[derive(Clone, Debug, Default)]
 pub struct StatusModifiers {
     speed: [f32; 2],
     primary: [i32; 4],
     fire: i32,
-    resistance: [bool; 18],
+    resistance: [bool; STATUS_RESISTANCE_TAGS.len()],
     broken: [bool; 2],
 }
 impl StatusModifiers {
@@ -25,7 +29,7 @@ impl StatusModifiers {
                     if self.broken[i % 2] {
                         value.multiplier = 0.;
                     }
-                } else if let Some(i) = ATTRIBUTE_TAGS[19..].iter().position(|&s| s == tag)
+                } else if let Some(i) = STATUS_RESISTANCE_TAGS.iter().position(|&s| s == tag)
                     && self.resistance[i]
                 {
                     value.base = 1000;
@@ -42,6 +46,11 @@ impl ActiveStatuses {
         for (kind, s) in self.active() {
             for v in &s.instances {
                 let p = &v.parameters;
+                if matches!(kind, Freeze | Stun | Stone | Sleep | Hold)
+                    && let Some(i) = kind.resistance_index()
+                {
+                    m.resistance[i] = true;
+                }
                 match kind {
                     Slow | Haste => {
                         for (speed, &amount) in m.speed.iter_mut().zip(p) {
@@ -60,17 +69,8 @@ impl ActiveStatuses {
                             };
                         }
                     }
-                    Freeze => {
-                        m.fire = -20;
-                        m.resistance[1] = true;
-                    }
-                    Stun => m.resistance[3] = true,
-                    Stone => {
-                        m.primary[1] = m.primary[1].wrapping_add(100);
-                        m.resistance[7] = true;
-                    }
-                    Sleep => m.resistance[8] = true,
-                    Hold => m.resistance[15] = true,
+                    Freeze => m.fire = -20,
+                    Stone => m.primary[1] = m.primary[1].wrapping_add(100),
                     WeaponBreak | ArmorBreak if flags & 0x211 == 0x211 => {
                         m.broken[usize::from(kind == ArmorBreak)] = true
                     }
@@ -101,30 +101,36 @@ impl CharacterRuntime {
         attack: &AttackInfo,
         source: ActiveStatusSource,
     ) -> Result<()> {
-        if !self.controlling || self.hp.dead {
+        if !IsMyControlObject(self) || self.hp.dead {
             return Ok(());
         }
         // 472480 遍历当前攻击的整组元素，混合属性含火也生效。无属性和其它元素不解除。
         let fire = dnf_pvf::attack::elemental_property("[fire element]");
-        if self.has_active_status(Freeze) && attack.elemental_properties.contains(&fire) {
-            self.remove_active_status(Freeze, true)?;
+        if IsValidActiveStatus(self, Freeze) && attack.elemental_properties.contains(&fire) {
+            ReleaseActiveStatus(self, Freeze, true)?;
         }
-        let phase = (self.action.state == CharacterState::Damage).then_some(self.action.damage_phase);
-        if self.resources.statuses.wakes_on_attack(phase, attack.damage_reaction) {
-            self.remove_active_status(Sleep, true)?;
+        let phase =
+            (GetState(&self.action) == CharacterState::Damage).then_some(crate::global::state::GetDownState(&self.action));
+        if self
+            .resources
+            .statuses
+            .wakes_on_attack(phase, GetCurrentAttackeDamageAct(attack))
+        {
+            ReleaseActiveStatus(self, Sleep, true)?;
         }
         // 与 DamageEvent::initial_character 一致，当前角色接收者属于 [human armor]。
         let human =
             self.resources.statuses.uses_human_rate() && self.queue.object_flags & 0x111 == 0x111;
         for slot in &attack.active_status {
-            if human && slot.status != 18 {
+            if human && !slot.is_empty() {
                 let kind = ActiveStatus::from_id(slot.status)?;
-                self.try_active_status(
+                IsSetActiveStatus(
+                    self,
                     &kind.human_attack(slot, attack.human_active_status_rate),
                     source,
                 )?;
             } else {
-                self.try_active_status(slot, source)?;
+                IsSetActiveStatus(self, slot, source)?;
             }
         }
         Ok(())
@@ -139,15 +145,15 @@ impl CharacterRuntime {
         attacker: [u16; 2],
     ) -> Result<()> {
         if self.resources.statuses.get(Sleep).elapsed(None) > 200 {
-            self.remove_active_status(Sleep, false)?;
+            ReleaseActiveStatus(self, Sleep, false)?;
         }
         if stuck {
             return Ok(());
         }
-        if self.has_active_status(Stone) {
+        if IsValidActiveStatus(self, Stone) {
             self.resources.play("STONE_CUT");
         }
-        if !self.controlling
+        if !IsMyControlObject(self)
             || !enemy
             || self.hp.dead
             || !(attack.weapon_damage_apply || attack.damage > 0. || attack.absolute_damage > 0)
@@ -220,7 +226,7 @@ impl CharacterRuntime {
         if dirty {
             self.refresh_active_statuses()?;
         }
-        if damage > 0 && self.controlling {
+        if damage > 0 && IsMyControlObject(self) {
             self.request_hp(self.hp.value.saturating_sub(damage), immediate)?;
         }
         if self.hp.dead {

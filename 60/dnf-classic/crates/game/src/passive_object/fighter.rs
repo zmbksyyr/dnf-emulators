@@ -1,4 +1,15 @@
 //! D5D154 CNEnergyBall 和 D5D4EC CNThrowSand 的数据、碰撞、运动及销毁回调。
+/// 64EA69 念气波、接触爆炸和蓄念炮沿用各自动作。
+pub(super) const ENERGY_FLYING: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const ENERGY_BURST: u8 = 3;
+const ENERGY_CHARGED: u8 = 4;
+
+use crate::global::animation::{
+    GetAniFrameNumber, GetAnimationFrameIndex, GetFrameStartTime, IsEnd,
+    SetAnimationCurrentTimeByFrame, SetfRotateAngle,
+};
+use crate::global::attack::{SetCurrentAttackBonusRate, SetCurrentAttackPower};
+use crate::global::skill::{GetAttackBonusRate, GetLevelData, GetPower};
 use super::*;
 use crate::interval_timer::IntervalTimer;
 use crate::{
@@ -237,20 +248,20 @@ impl ObjectDefinition {
             "invalid ThrowSand status"
         );
         status.probability =
-            (f64::from(skill.level_data(0, rank, Some(modifier))) * f64::from(0.1f32)) as f32;
-        status.level = skill.level_data(1, rank, Some(modifier));
-        status.duration = skill.level_data(3, rank, Some(modifier));
+            (f64::from(GetLevelData(skill, 0, rank, Some(modifier))) * f64::from(0.1f32)) as f32;
+        status.level = GetLevelData(skill, 1, rank, Some(modifier));
+        status.duration = GetLevelData(skill, 3, rank, Some(modifier));
         status.parameters = vec![
-            skill.level_data(4, rank, Some(modifier)),
-            skill.level_data(5, rank, Some(modifier)),
+            GetLevelData(skill, 4, rank, Some(modifier)),
+            GetLevelData(skill, 5, rank, Some(modifier)),
         ];
-        let percent = skill.attack_percent(2, Some(modifier));
-        attack.damage_bonus = percent.wrapping_sub(100);
-        attack.damage = skill
-            .fixed_damage(6, Some(modifier))
-            .wrapping_mul(100)
-            .checked_div(percent)
-            .context("invalid ThrowSand damage divisor")? as f32;
+        let percent = GetAttackBonusRate(skill, 2, Some(modifier));
+        SetCurrentAttackBonusRate(&mut attack, percent.wrapping_sub(100));
+        SetCurrentAttackPower(
+            &mut attack,
+            crate::skill::normalized_power(percent, GetPower(skill, 6, Some(modifier)))
+                .context("invalid ThrowSand damage divisor")? as f32,
+        );
         Ok(attack)
     }
 }
@@ -263,14 +274,14 @@ impl PassiveObject {
             .animation
             .as_ref()
             .context("missing EnergyField motion")?;
-        let start = clock.frame_time_ms(2);
+        let start = GetFrameStartTime(clock, 2);
         let mut hits = IntervalTimer::new(
-            (clock.frame_time_ms(13) - start) / count,
+            (GetFrameStartTime(clock, 13) - start) / count,
             count - 1,
             false,
             false,
         );
-        hits.start(start);
+        hits.resetInstant(start);
         let mut reader = dnf_protocol::Reader::new(data);
         let probability = f32::from_bits(reader.u32()?);
         let _level = reader.u16()?;
@@ -302,9 +313,9 @@ impl PassiveObject {
             self.class_sound("ENERGY_EXPLOTION");
         }
         if let Some(f) = &mut self.additional.field {
-            if f.hits.check(self.motion.elapsed_ms(now)) {
+            if f.hits.isOnEvent(self.motion.elapsed_ms(now)) {
                 self.history.reset_for_attack();
-                if f.hits.count() == f.hits.limit()
+                if f.hits.count() == f.hits.getEventMaxCount()
                     && let Some(attack) = &mut self.attack
                 {
                     attack.active_status[0] = f.status.clone();
@@ -325,9 +336,13 @@ impl PassiveObject {
         }
         Ok(())
     }
-    /// 64F850 雷龙只接受状态二和单个方向下标。延至角色的同一更新入口再换向。
-    pub(crate) fn accepts_dragon_turn(&self, state: u8, args: &[i32]) -> bool {
-        self.definition.index == 21041 && state == 2 && matches!(args, [0..=9])
+    /// 雷龙出海的龙头转向状态号，参数为新的朝向。
+    const DRAGON_TURN: u8 = 2;
+
+    /// 64F850 仅认领龙头状态二，其他状态仍可交给 4AA9E0 的通用入口。
+    pub(crate) fn accepts_dragon_turn(&self, state: u8, args: &[i32]) -> Option<bool> {
+        (self.definition.index == 21041 && state == Self::DRAGON_TURN)
+            .then_some(matches!(args, [0..=9]))
     }
     /// 6508B3 发送龙头自身身份，身体、尾部沿相同历史轨迹运动。
     pub(crate) fn dragon_turn(&mut self, heading: u8) -> Result<()> {
@@ -337,7 +352,7 @@ impl PassiveObject {
                     dnf_protocol::peer::ObjectMessage::State(SetStatePacket {
                         network_id,
                         object_id,
-                        state: 2,
+                        state: Self::DRAGON_TURN,
                         arguments: vec![i32::from(heading)],
                     })
                     .message()?,
@@ -360,19 +375,19 @@ impl PassiveObject {
         quality: usize,
     ) -> Result<Vec<f32>> {
         if let Some(a) = &mut self.animation {
-            let frame = self.random.next_value() as usize % a.clip.frames.len();
-            a.seek_to_frame(frame as i32, now)?;
+            let frame = self.random.next_value() as usize % GetAniFrameNumber(a);
+            SetAnimationCurrentTimeByFrame(a, frame as i32, now)?;
         }
         if quality == 0 {
             return Ok(Vec::new());
         }
         let index = self.random.next_value() as usize % layers.len();
         let mut clip = layers[index].start(now, 0.)?;
-        let rotations: Vec<_> = (0..clip.clock.clip.frames.len())
+        let rotations: Vec<_> = (0..GetAniFrameNumber(&clip.clock))
             .map(|_| [1.57, 3.14, 4.71, 6.28][(self.random.next_value() % 4) as usize])
             .collect();
         if let Some(&v) = rotations.first() {
-            clip.clock.rotation = v;
+            SetfRotateAngle(&mut clip.clock, v);
         }
         self.attached.push(clip);
         Ok(rotations)
@@ -393,13 +408,13 @@ impl PassiveObject {
             anyhow::bail!("invalid charged EnergyBall class")
         };
         let mut atk = template.charged_attack.clone();
-        atk.damage_bonus = self.level;
-        atk.damage = data.fixed * self.fixed_damage_scale;
-        if let Some(slot) = atk.active_status.iter_mut().find(|s| s.status == 18) {
+        SetCurrentAttackBonusRate(&mut atk, self.level);
+        SetCurrentAttackPower(&mut atk, data.fixed * self.fixed_damage_scale);
+        if let Some(slot) = atk.first_empty_status() {
             *slot = data.status.clone();
         }
         self.attack = Some(atk);
-        self.received_state = Some(4);
+        self.received_state = Some(ENERGY_CHARGED);
         self.piercing_power = Some(100);
         self.install_motion(
             template.charged.path.clone(),
@@ -415,23 +430,26 @@ impl PassiveObject {
         target_y: i32,
         now: i32,
     ) -> Result<()> {
-        if self.received_state == Some(4)
+        if self.received_state == Some(ENERGY_CHARGED)
             && let Class::CNEnergyBall(template) = &self.definition.class
         {
             let [x, _, z] = contact.center();
             let mut hit = template
                 .hit
-                .independent(now, [x, target_y, z], self.motion.right)?;
-            hit.animation.rotation = crate::random::interpolate_range(
-                -0.8,
-                0.8,
-                (self.random.next_value() % 100) as i32,
-                100,
-            ) as f32;
+                .CreateDrawOnlyObject(now, [x, target_y, z], self.motion.right)?;
+            SetfRotateAngle(
+                &mut hit.animation,
+                crate::random::interpolate_range(
+                    -0.8,
+                    0.8,
+                    (self.random.next_value() % 100) as i32,
+                    100,
+                ) as f32,
+            );
             self.contact_effects.push(hit);
             return Ok(());
         }
-        if self.received_state != Some(2) || !self.native_controls() {
+        if self.received_state != Some(ENERGY_FLYING) || !self.native_controls() {
             return Ok(());
         }
         let point = contact.center();
@@ -440,7 +458,7 @@ impl PassiveObject {
                 dnf_protocol::peer::ObjectMessage::State(SetStatePacket {
                     network_id,
                     object_id,
-                    state: 3,
+                    state: ENERGY_BURST,
                     arguments: point.to_vec(),
                 })
                 .message()?,
@@ -452,8 +470,8 @@ impl PassiveObject {
     /// 只接受从飞行状态切换一次，状态参数必须是原三维坐标。
     pub(crate) fn accepts_energy_burst(&self, state: u8, args: &[i32]) -> bool {
         matches!(self.definition.class, Class::CNEnergyBall(_))
-            && self.received_state == Some(2)
-            && state == 3
+            && self.received_state == Some(ENERGY_FLYING)
+            && state == ENERGY_BURST
             && args.len() == 3
     }
 
@@ -464,10 +482,10 @@ impl PassiveObject {
             anyhow::bail!("unexpected EnergyBall transition")
         };
         let mut attack = template.attack.clone();
-        attack.damage_bonus = self.level;
+        SetCurrentAttackBonusRate(&mut attack, self.level);
         if let Some(data) = &self.additional.energy {
-            attack.damage = data.fixed * self.fixed_damage_scale;
-            if let Some(slot) = attack.active_status.iter_mut().find(|s| s.status == 18) {
+            SetCurrentAttackPower(&mut attack, data.fixed * self.fixed_damage_scale);
+            if let Some(slot) = attack.first_empty_status() {
                 *slot = data.status.clone();
             }
         }
@@ -477,7 +495,7 @@ impl PassiveObject {
         self.motion.velocity = [0.; 3];
         self.attack = Some(attack);
         self.history.reset_for_attack();
-        self.received_state = Some(3);
+        self.received_state = Some(ENERGY_BURST);
         self.install_motion(
             template.burst.path.clone(),
             Some(template.burst.clip.clone()),
@@ -494,19 +512,19 @@ impl PassiveObject {
 
     /// 656C60..656D70 两个场景粒子组只发射一次；64E2A0 仅在念气波爆炸动画结束后注销。
     pub(super) fn advance_fighter_projectile(&mut self, finished: bool, now: i32) -> Result<()> {
-        if self.received_state == Some(4)
+        if self.received_state == Some(ENERGY_CHARGED)
             && !self.class_emitted
             && let Some(clock) = &mut self.animation
             && let Some(life) = self.particle.as_ref().and_then(|p| p.life)
         {
             // 64E2EB 只在最后一段寿命进入第十帧，飞行中重复第 4..9 帧。
             if life - self.motion.elapsed_ms(now)
-                <= clock.clip.duration_ms() - clock.frame_time_ms(10)
+                <= clock.clip.duration_ms() - GetFrameStartTime(clock, 10)
             {
-                clock.seek_to_frame(10, now)?;
+                SetAnimationCurrentTimeByFrame(clock, 10, now)?;
                 self.class_emitted = true;
-            } else if clock.finished || clock.frame.is_some_and(|f| f >= 10) {
-                clock.seek_to_frame(4, now)?;
+            } else if IsEnd(clock) || GetAnimationFrameIndex(clock).is_some_and(|f| f >= 10) {
+                SetAnimationCurrentTimeByFrame(clock, 4, now)?;
             }
         }
         if matches!(self.definition.class, Class::CNThrowSand) && !self.class_emitted {
@@ -525,7 +543,7 @@ impl PassiveObject {
         }
         if finished
             && self.native_controls()
-            && (self.received_state == Some(3)
+            && (self.received_state == Some(ENERGY_BURST)
                 || matches!(self.definition.class, Class::CNThrowSand))
         {
             self.destroy()?;

@@ -1,4 +1,6 @@
 //! CNTemporaryHit 的 6BE920/6BE9D0：十八字节指定目标接触与原可选尾部，普通命中仍由 4FAF50 公共链结算。
+use crate::character::active_status::ActiveStatus;
+use crate::global::attack::{SetAddWeaponDamage, SetCurrentAttackBonusRate};
 use super::*;
 
 #[derive(Clone)]
@@ -60,9 +62,9 @@ impl Parameters {
             let duration=r.u32()? as i32;
             tail.status=Some(crate::attack::AttackActiveStatus {status,probability,
                 level:crate::numeric::truncate_i32(f64::from(level)),duration,parameters:Vec::new()});
-            tail.parameters=match status {
-                6=>Some(vec![r.u32()? as i32]),
-                9=>Some(vec![r.u32()? as i32,r.u32()? as i32,i32::from(r.u8()?),r.u32()? as i32]),
+            tail.parameters=match ActiveStatus::from_id(status) {
+                Ok(ActiveStatus::Lightning)=>Some(vec![r.u32()? as i32]),
+                Ok(ActiveStatus::Burn)=>Some(vec![r.u32()? as i32,r.u32()? as i32,i32::from(r.u8()?),r.u32()? as i32]),
                 _=>None,
             };
         }
@@ -162,8 +164,8 @@ impl PassiveObject {
     fn apply_temporary_tail(&mut self) {
         let Some(tail)=self.temporary.as_mut().and_then(|s|s.tail.take()) else {return};
         let attack=self.attack.get_or_insert_with(AttackInfo::default);
-        if let Some(v)=tail.weapon {attack.weapon_damage_apply=v;}
-        if let Some(v)=tail.bonus {attack.damage_bonus=v;}
+        if let Some(v)=tail.weapon {SetAddWeaponDamage(attack, v);}
+        if let Some(v)=tail.bonus {SetCurrentAttackBonusRate(attack, v);}
         if let Some(v)=tail.rate {attack.damage_rate_percent=v;}
         if let Some(mut status)=tail.status {
             status.parameters=tail.parameters.unwrap_or_else(||attack.active_status[0].parameters.clone());
@@ -179,7 +181,7 @@ impl ObjectWorld {
         let network=source.network.map(|id|id[0]);
         let identity=network.map(|net|self.allocate_summon(net,now)).transpose()?;
         let previous=std::mem::replace(&mut self.remote,false);
-        let result=self.spawn_registered(ObjectSpawn {definition:definition.clone(),level,master:Some(source.key)},None,
+        let result=crate::global::projectile::AddObject(self, ObjectSpawn {definition:definition.clone(),level,master:Some(source.key)},None,
             ParticleMotion::new(crate::particle::Spawn {object:0,at:now,position:position.map(|v|v as f32),
                 rotation:[0.;3],variation:Default::default()},right),false,identity.map(|id|(id[0],Some(id[1]))));
         self.remote=previous;let handle=result?;

@@ -1,4 +1,28 @@
 //! 603F70 → D867B4。远古粒子炮的状态、攻击时钟和 1Ah 通知。
+/// 65D6E0 装置的 05 状态与角色的乘坐阶段、1Ah 计量条各自独立。
+const WAITING: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const DEPLOYING: u8 = 3;
+pub(crate) const SUB_BEAM: u8 = 4;
+pub(crate) const MAIN_BEAM: u8 = 5;
+const FINISHING: u8 = 6;
+
+/// 每次进入新动作时重置；副炮第二次判交后仍须等到攻击动画结束。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BeamStep {
+    Pending,
+    Started,
+    SecondHit,
+    Complete,
+}
+
+/// 65B7D0 由按键次数换算计量档。退出时另发零档以隐藏装置。
+pub(crate) const GAUGE_EMPTY: u8 = 0;
+pub(crate) const GAUGE_FULL: u8 = 3;
+
+use crate::global::animation::{AnimationProc, IsEnd, ProcAnimation, Rewind};
+use crate::global::attack::SetCurrentAttackPower;
+use crate::global::motion::GetUniformVelocity;
+use crate::global::object::{GetXPos, GetYPos};
 use super::*;
 use crate::{character::pull::PullActor, interval_timer::IntervalTimer};
 use dnf_protocol::peer::SkillEffectPacket;
@@ -137,7 +161,7 @@ impl Resources {
             velocity: sd.int("at y velocity")?,
             fire: (1..=4)
                 .map(|i| {
-                    crate::particle_scene::GraphicSource::load(
+                    crate::global::particle::CreateParticleCreater(
                         a,
                         &format!("passiveobject/common/particle/fireexplosionparticle{i}.ptl"),
                     )
@@ -152,7 +176,7 @@ impl Resources {
 pub(super) struct Trigger {
     data: Parameters,
     start: i32,
-    step: u8,
+    step: BeamStep,
     count: u8,
     gauge: u8,
     local_view: bool,
@@ -205,13 +229,13 @@ impl PassiveObject {
             anyhow::bail!("invalid Ancient Trigger class")
         };
         self.attack_enabled = false;
-        self.received_state = Some(2);
+        self.received_state = Some(WAITING);
         self.ancient_trigger = Some(Box::new(Trigger {
             data: p,
             start: now,
-            step: 0,
+            step: BeamStep::Pending,
             count: 0,
-            gauge: 0,
+            gauge: GAUGE_EMPTY,
             local_view: false,
             background: Vec::new(),
             last_shake: None,
@@ -227,7 +251,7 @@ impl PassiveObject {
             before_dragon: None,
             pulls: BTreeMap::new(),
         }));
-        layers::poles(&mut self.attached, d, now, 0)
+        layers::poles(&mut self.attached, d, now, GAUGE_EMPTY)
     }
 
     /// 65D374 由来源退出动作通知物件。接收席等控制端的状态消息。
@@ -241,22 +265,17 @@ impl PassiveObject {
     pub(crate) fn ancient_camera_x(&self, now: i32) -> Option<i32> {
         let s = self.ancient_trigger.as_ref()?;
         let dx = match self.received_state? {
-            2 => 50,
-            3 => crate::numeric::truncate_i32(crate::random::interpolate_range(
-                50.,
-                250.,
-                now.wrapping_sub(s.start),
-                300,
-            )),
-            _ if s.gauge == 3 => 400,
+            WAITING => 50,
+            DEPLOYING => GetUniformVelocity(50., 250., now.wrapping_sub(s.start), 300),
+            _ if s.gauge == GAUGE_FULL => 400,
             _ => 250,
         };
-        Some(self.position()[0] + if self.motion.right { dx } else { -dx })
+        Some(GetXPos(self) + if self.motion.right { dx } else { -dx })
     }
 
     /// 65B7D0 用本次计数与上限的比例决定显示档，只有跨档才发送。
     pub(crate) fn press_ancient_trigger(&mut self, now: i32) -> Result<()> {
-        if !self.native_controls() || self.received_state != Some(5) {
+        if !self.native_controls() || self.received_state != Some(MAIN_BEAM) {
             return Ok(());
         }
         let Some(s) = self.ancient_trigger.as_mut() else {
@@ -266,7 +285,7 @@ impl PassiveObject {
             return Ok(());
         }
         s.count += 1;
-        let stage = (u16::from(s.count) * 3 / u16::from(s.data.presses)) as u8;
+        let stage = (u16::from(s.count) * u16::from(GAUGE_FULL) / u16::from(s.data.presses)) as u8;
         if stage > s.gauge {
             self.send_ancient_effect(stage, now)?;
         }
@@ -303,20 +322,20 @@ impl PassiveObject {
         if s.gone {
             return Ok(false);
         }
-        if stage == 0 {
-            if self.received_state != Some(6) {
+        if stage == GAUGE_EMPTY {
+            if self.received_state != Some(FINISHING) {
                 return Ok(false);
             }
             s.gone = true;
             self.ancient_disappear(d, now)?;
             return Ok(true);
         }
-        if stage > 3 || stage <= s.gauge || self.received_state != Some(5) {
+        if stage > GAUGE_FULL || stage <= s.gauge || self.received_state != Some(MAIN_BEAM) {
             return Ok(false);
         }
         s.gauge = stage;
         layers::poles(&mut self.attached, d, now, stage)?;
-        if stage == 3 {
+        if stage == GAUGE_FULL {
             let p = s.data;
             if s.local_view {
                 for i in 0..2 {
@@ -347,7 +366,7 @@ impl PassiveObject {
     /// 65DC5D、65DCB7、65C3D9 切换 ATK 副本，原创建的等级伤害不重新采样。
     fn ancient_attack(&mut self, d: &Resources, p: Parameters, slot: usize) {
         let mut atk = d.attack[slot].clone();
-        atk.damage = p.damage[slot] as f32;
+        SetCurrentAttackPower(&mut atk, p.damage[slot] as f32);
         atk.stuck += p.stuck;
         self.attack = Some(atk);
     }
@@ -361,9 +380,9 @@ impl PassiveObject {
             return;
         };
         if let Some(v) = s.before_dragon.take() {
-            atk.damage = v;
+            SetCurrentAttackPower(atk, v);
         }
-        if before && dragon && self.received_state == Some(5) {
+        if before && dragon && self.received_state == Some(MAIN_BEAM) {
             s.before_dragon = Some(atk.damage);
             atk.damage *= s.data.dragon;
         }
@@ -373,12 +392,17 @@ impl PassiveObject {
     pub(crate) fn ancient_pull_hit(&mut self, id: Identity, stuck: bool, fixture: bool, now: i32) {
         if !stuck
             && !fixture
-            && self.received_state == Some(4)
+            && self.received_state == Some(SUB_BEAM)
             && let Some(s) = self.ancient_trigger.as_mut()
-            && s.step >= 2
+            && matches!(s.step, BeamStep::SecondHit | BeamStep::Complete)
         {
             s.pulls.entry(id).or_insert((now, [0.; 2]));
         }
+    }
+
+    /// 65CA30 已有有效接触才需要牵引快照，未命中、STUCK 或已经清空的炮体均无需扫描。
+    pub(crate) fn has_ancient_pull(&self) -> bool {
+        !self.dead && self.ancient_trigger.as_ref().is_some_and(|s| !s.pulls.is_empty())
     }
 
     /// 5AC180 复用逐像素位移余数，Y 速度取 Gunner.sd，目标消失或进入固定状态时解绑。
@@ -388,7 +412,7 @@ impl PassiveObject {
         targets: &[PullActor],
         out: &mut Vec<(Identity, [i32; 2])>,
     ) {
-        let y = self.position()[1];
+        let y = GetYPos(self);
         let factory::Class::CNAncientTrigger(d) = &self.definition.class else {
             return;
         };
@@ -427,7 +451,7 @@ impl PassiveObject {
             && self.ancient_trigger.is_some()
             && matches!(
                 (self.received_state, next),
-                (Some(2), 3) | (Some(3), 4) | (Some(4), 5) | (Some(2..=5), 6)
+                (Some(WAITING), DEPLOYING) | (Some(DEPLOYING), SUB_BEAM) | (Some(SUB_BEAM), MAIN_BEAM) | (Some(WAITING..=MAIN_BEAM), FINISHING)
             )
     }
 
@@ -447,29 +471,29 @@ impl PassiveObject {
             .context("unbound Ancient Trigger")?;
         self.received_state = Some(next);
         s.start = now;
-        s.step = 0;
+        s.step = BeamStep::Pending;
         let p = s.data;
         self.attack_enabled = false;
         match next {
-            3 => self.ancient_body(d, now)?,
-            4 => {
+            DEPLOYING => self.ancient_body(d, now)?,
+            SUB_BEAM => {
                 // 65CB30 的副炮分别在第 11、13 帧重开判交。
                 self.begin_contact_series(2);
                 self.ancient_attack(d, p, 0);
                 self.history.reset_for_attack();
             }
-            5 => {
+            MAIN_BEAM => {
                 s.hit.reset();
                 self.begin_contact_series(usize::from(p.count));
                 self.ancient_attack(d, p, 1);
                 self.history.reset_for_attack();
                 self.ancient_prepare_main(d, now)?;
             }
-            6 => {
+            FINISHING => {
                 s.pulls.clear();
                 self.notified_contacts = None;
                 s.burst.reset();
-                let full = s.gauge == 3;
+                let full = s.gauge == GAUGE_FULL;
                 self.stop_motion_sound();
                 self.animation = None;
                 self.motion_path = None;
@@ -509,22 +533,22 @@ impl PassiveObject {
             .context("missing Ancient Trigger state")?;
         let age = now.wrapping_sub(s.start);
         for a in &mut s.background {
-            a.clock.advance_visual(now)?;
+            AnimationProc(&mut a.clock, now)?;
         }
-        s.background.retain(|a| !a.clock.finished);
+        s.background.retain(|a| !IsEnd(&a.clock));
         let mut next = None;
         let mut retire = false;
         match stage {
-            2 if age >= 160 => next = Some(3),
-            3 => {
+            WAITING if age >= 160 => next = Some(DEPLOYING),
+            DEPLOYING => {
                 self.ancient_sub_offsets(d);
                 let (frame, end) = self.ancient_frame(d, 5);
-                if frame >= 1 && s.step == 0 {
-                    s.step = 1;
+                if frame >= 1 && s.step == BeamStep::Pending {
+                    s.step = BeamStep::Started;
                     s.shake(self, now, [15, 100]);
                 }
-                if frame >= 6 && s.step == 1 {
-                    s.step = 2;
+                if frame >= 6 && s.step == BeamStep::Started {
+                    s.step = BeamStep::SecondHit;
                     s.shake(self, now, [5, 200]);
                     self.ancient_hit_motion(d, 0, now)?;
                     if let Some(a) = &mut self.attack {
@@ -533,71 +557,70 @@ impl PassiveObject {
                     self.ancient_appear(d, now)?;
                 }
                 if end {
-                    next = Some(4);
+                    next = Some(SUB_BEAM);
                 }
             }
-            4 => {
+            SUB_BEAM => {
                 self.ancient_sub_offsets(d);
                 let (frame, end) = self.ancient_frame(d, 30);
                 self.ancient_sub_lasers(d, frame, now, None)?;
-                if frame >= 11 && s.step == 0 {
+                if frame >= 11 && s.step == BeamStep::Pending {
                     self.ancient_hit_motion(d, 1, now)?;
                     self.play_motion_sound(10000, "ATRIGGER_1BEAM_LOOP");
-                    s.step = 1;
+                    s.step = BeamStep::Started;
                 }
-                if frame >= 13 && s.step == 1 {
+                if frame >= 13 && s.step == BeamStep::Started {
                     self.history.reset_for_attack();
                     if let Some(a) = &mut self.animation {
-                        a.restart(now)?;
-                        a.advance(now)?;
+                        Rewind(a, now)?;
+                        ProcAnimation(a, now)?;
                     }
-                    s.step = 2;
+                    s.step = BeamStep::SecondHit;
                 }
-                if s.step == 2 && self.animation.as_ref().is_some_and(|a| a.finished) {
+                if s.step == BeamStep::SecondHit && self.animation.as_ref().is_some_and(|a| IsEnd(a)) {
                     self.attack_enabled = false;
                     self.animation = None;
-                    s.step = 3;
+                    s.step = BeamStep::Complete;
                 }
                 if end {
-                    next = Some(5);
+                    next = Some(MAIN_BEAM);
                 }
             }
-            5 => {
+            MAIN_BEAM => {
                 self.ancient_sub_lasers(d, 14, now, Some(age))?;
-                if s.step == 0 && self.ancient_frame(d, 53).1 {
+                if s.step == BeamStep::Pending && self.ancient_frame(d, 53).1 {
                     self.ancient_hit_motion(d, 2, now)?;
                     self.ancient_main_layers(d, now)?;
                     s.shake(self, now, [15, 100]);
                     self.play_motion_sound(10000, "ATRIGGER_2BEAM_LOOP");
                     self.class_sound("ATRIGGER_2BEAM_SHOT");
-                    s.step = 1;
+                    s.step = BeamStep::Started;
                 }
-                if s.gauge == 3
+                if s.gauge == GAUGE_FULL
                     && s.last_shake
                         .is_none_or(|(t, duration)| now.wrapping_sub(t) >= duration)
                 {
                     s.shake(self, now, [4, 200]);
                 }
-                if s.step == 1 && s.hit.check(age) {
+                if s.step == BeamStep::Started && s.hit.isOnEvent(age) {
                     self.history.reset_for_attack();
                 }
-                if s.hit.count() >= s.hit.limit()
-                    && s.hit.previous().is_some_and(|t| age >= t + 200)
+                if s.hit.count() >= s.hit.getEventMaxCount()
+                    && s.hit.getLastEventTime().is_some_and(|t| age >= t + 200)
                 {
-                    next = Some(6);
+                    next = Some(FINISHING);
                 }
             }
-            6 => {
-                if s.burst.check(age) {
+            FINISHING => {
+                if s.burst.isOnEvent(age) {
                     let [x, y, z] = self.position();
                     let (dx, dz) =
                         [(110, 80), (-20, 120), (220, 130)][s.burst.count() as usize - 1];
                     let at = [x + if self.motion.right { dx } else { -dx }, y, z + dz];
                     for fire in &d.fire {
-                        self.motion_emitters
-                            .push(crate::particle_scene::MotionEmitter::new(
+                        crate::global::particle::AddParticleObject(crate::particle_scene::MotionEmitter::new(
                                 fire, at, 1.2, now,
-                            ));
+                            ), &mut self.motion_emitters);
                     }
                     s.shake(self, now, [3, 50]);
                     self.class_sound("FIRE_EXPLOSION_CREATE");
@@ -606,13 +629,13 @@ impl PassiveObject {
             }
             _ => {}
         }
-        if stage != 6 && (!alive || s.stopped) {
-            next = Some(6);
+        if stage != FINISHING && (!alive || s.stopped) {
+            next = Some(FINISHING);
         }
         self.ancient_trigger = Some(s);
         if self.native_controls() {
             if retire {
-                self.send_ancient_effect(0, now)?;
+                self.send_ancient_effect(GAUGE_EMPTY, now)?;
                 self.destroy()?;
             } else if let Some(state) = next {
                 if let Some(queue) = &mut self.action_requests {

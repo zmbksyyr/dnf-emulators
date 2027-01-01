@@ -1,7 +1,10 @@
 //! 通知 45 到 47 所有的决斗地图、控制角色及比赛时钟。
+use dnf_game::jobs::constants::job;
+use dnf_game::global::animation::{CreateAnimation, GetAnimationFrameIndex, IsEnd, ProcAnimation};
 use super::*;
 mod protection;
 #[cfg(test)]
+#[path = "pvp/team_render_test.rs"]
 pub(super) mod team_render;
 use dnf_game::animation::CNRDAnimation;
 use dnf_game::character::movement::MovementDirection;
@@ -111,12 +114,12 @@ impl Opening {
     /// A47838、A47860、A47888、A478B0 按实际帧号依次触发一次，跨帧不漏播。
     fn advance(&mut self, age: i32, audio: &mut crate::audio::SceneAudio) -> Result<()> {
         self.age = age;
-        if age < 0 || self.clock.finished {
+        if age < 0 || IsEnd(&self.clock) {
             return Ok(());
         }
-        self.clock.advance(age)?;
-        if !self.clock.finished
-            && let Some(index) = self.clock.frame
+        ProcAnimation(&mut self.clock, age)?;
+        if !IsEnd(&self.clock)
+            && let Some(index) = GetAnimationFrameIndex(&self.clock)
         {
             const CUES: [(usize, &str); 4] = [
                 (3, "HK1_COUNT_3"),
@@ -243,7 +246,27 @@ impl Battle {
     }
     /// 434EC6、434ED6 的 2500 毫秒保护在双方命中入口都生效。
     pub fn hittable(&self, id: u16, now: i32) -> bool {
-        self.live(id) && !self.reviving(id, now)
+        self.participation(id, now) == dnf_game::character::runtime::PvpParticipation::Active
+    }
+
+    /// 复活角色先回到场上，再由保护时钟单独限制命中。
+    fn participation(&self, id: u16, now: i32) -> dnf_game::character::runtime::PvpParticipation {
+        use dnf_game::character::runtime::PvpParticipation;
+        if !self.live(id) {
+            PvpParticipation::OffField
+        } else if self.reviving(id, now) {
+            PvpParticipation::Protected
+        } else {
+            PvpParticipation::Active
+        }
+    }
+
+    /// 56BF10、4DF210 分别登记阵营和场上身份，观察和保护均不改变阵营。
+    pub(super) fn install_participation(&self, actor: &mut ActiveCharacter, now: i32) -> Result<()> {
+        let runtime = &mut actor.player.runtime;
+        runtime.pvp_group = Some(self.team(actor.actor_id)?);
+        runtime.pvp_participation = self.participation(actor.actor_id, now);
+        Ok(())
     }
     /// 团队生存战按队扣次数，个人生存战按席位扣次数。
     fn pool(&self, i: usize) -> usize {
@@ -303,45 +326,33 @@ impl DungeonScene {
         duration: u32,
         now: i32,
     ) -> Result<Self> {
-        for bundle in [
-            "dungeon-resources.json",
-            "minimap-resources.json",
-            "dungeon-maps-resources.json",
-            "dungeon-breakable-resources.json",
-            "dungeon-mechanism-resources.json",
-            "dungeon-vehicle-resources.json",
-            "dungeon-tombstone-resources.json",
-            "dungeon-fairy-text.json",
+        for bundle in SHARED_MAP_RESOURCES.iter().copied().chain([
             "dungeon-pvp-resources.json",
             "dungeon-pvp-objects-resources.json",
-            // MagicOnCharge.img 同时用于法师的地面蓄力，首次直接进入决斗场也要挂载。
-            "dungeon-sealed-resources.json",
             "pvp-ui-resources.json",
             "pvp-match-resources.json",
             "pvp-bar-resources.json",
             "pvp-90cn-resources.json",
-        ] {
+        ]) {
             assets.mount(bundle)?;
         }
         // 直接进入决斗场也要能解析战斗法师的 IMG。复用已打包的炫纹、流星闪影击和公共特效。
-        if characters.values().any(|c| c.job==3 && c.grow_type()==3) {
+        if characters.values().any(|c| i32::from(c.job) == job::MAGE && c.grow_type()==3) {
             for bundle in [
                 "battle-mage-resources.json", "mage-resources.json", "skill-quickslot-resources.json",
-                "dungeon-noirpera-apc-resources.json", "dungeon-monster-objects-resources.json",
-                "dungeon-event-resources.json", "equipment-effect-resources.json",
+                "dungeon-noirpera-apc-resources.json", "equipment-effect-resources.json",
                 "hundredsword-resources.json", "illusion-resources.json",
             ] {
                 assets.mount(bundle)?;
             }
         }
         // 直接进场也会出现使魔、粉末、变异召唤及觉醒工厂。挂载 IMG 原来所在的清单，不在魔道包重复存放。
-        if characters.values().any(|c| c.job==3 && c.grow_type()==4) {
+        if characters.values().any(|c| i32::from(c.job) == job::MAGE && c.grow_type()==4) {
             for bundle in [
                 "witch-resources.json", "mage-resources.json", "elementalist-resources.json",
-                "common-skill-resources.json", "counted-gauge-resources.json",
-                "dungeon-noirpera-apc-resources.json", "dungeon-event-resources.json",
+                "common-skill-resources.json", "dungeon-noirpera-apc-resources.json",
                 "dungeon-monster-actions-resources.json", "dungeon-monster-equipment-resources.json",
-                "dungeon-monster-objects-resources.json", "dungeon-monsters-resources.json",
+                "dungeon-monsters-resources.json",
             ] {
                 assets.mount(bundle)?;
             }
@@ -403,7 +414,7 @@ impl DungeonScene {
             heartbeat: now,
             info,
             start: now.wrapping_add(ENTER_MS + START_MS),
-            opening: Opening::new(CNRDAnimation::new(clip, 0)?, ENTER_MS),
+            opening: Opening::new(CreateAnimation(clip, 0)?, ENTER_MS),
             revive_start: None,
             revive_digit: 0,
             finished: false,
@@ -579,10 +590,7 @@ impl DungeonScene {
         // 435013 → B1CF00 在新轮次清空 +108 的八个标志，包括未被选中的报名者。
         p.candidate.fill(false);
         p.request_pending = false;
-        p.opening = Opening::new(
-            CNRDAnimation::new(p.opening.clock.clip.clone(), 0)?,
-            TURN_MS,
-        );
+        p.opening = Opening::new(CreateAnimation(p.opening.clock.clip.clone(), 0)?, TURN_MS);
         p.start = now.wrapping_add(TURN_MS + START_MS);
         p.last_attacker = EMPTY;
         p.timeout_sent = false;
@@ -831,8 +839,8 @@ impl DungeonScene {
         let opening = &self.pvp.as_ref()?.opening;
         (opening.age >= 0
             && opening.age < START_MS
-            && opening.clock.frame.is_some()
-            && !opening.clock.finished)
+            && GetAnimationFrameIndex(&opening.clock).is_some()
+            && !IsEnd(&opening.clock))
             .then_some(&opening.clock)
     }
     /// A48E59 只显示本机等待复活的三、二、一。

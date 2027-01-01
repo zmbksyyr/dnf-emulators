@@ -1,4 +1,11 @@
 //! 578320、6A3370 的范围成员、创建预警、物件状态和附层。
+
+const TALISMAN_ACTIVE: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const TALISMAN_END: u8 = 3;
+
+use crate::global::animation::{
+    AnimationProc, GetAnimationFrameIndex, IsEnd, SetAnimationCurrentTimeByFrame,
+};
 use super::*;
 use dnf_protocol::peer::WarningData;
 
@@ -14,7 +21,7 @@ impl Resources {
     /// +FC 切换主体，+104 在同一个物件上追加图层。角色与物件不共享绘制时钟。
     pub(super) fn motion(&self, o: &mut PassiveObject, index: usize, now: i32) -> Result<()> {
         let c = self.clip(index)?;
-        let ground = if matches!(self.def.index, 24019 | 24020) {
+        let ground = if [u32::from(HYUNMOO), u32::from(BAEKHO)].contains(&self.def.index) {
             std::mem::take(&mut o.attached)
                 .into_iter()
                 .filter(|a| a.ground && a.layer < 0)
@@ -30,9 +37,9 @@ impl Resources {
     /// 6AA10E 和 6A4063 保留原地面实例，第三帧回到第一帧。6AA4E7、6A5896 从第四帧退场。
     pub(super) fn cycle_ground(&self, o: &mut PassiveObject, now: i32, exit: bool) -> Result<()> {
         for layer in o.attached.iter_mut().filter(|a| a.ground && a.layer < 0) {
-            if exit || layer.clock.frame == Some(3) {
-                layer.clock.seek_to_frame(if exit { 4 } else { 1 }, now)?;
-                layer.clock.advance_visual(now)?;
+            if exit || GetAnimationFrameIndex(&layer.clock) == Some(3) {
+                SetAnimationCurrentTimeByFrame(&mut layer.clock, if exit { 4 } else { 1 }, now)?;
+                AnimationProc(&mut layer.clock, now)?;
             }
         }
         Ok(())
@@ -59,9 +66,9 @@ impl Resources {
         sub.scale = scale;
         // 6AAFBE、6AAFE4 和 6A53E1…6A59BE 的式神地面层均屏蔽转身镜像。
         // 只有白虎 ETC 24…26 随动画结束自动卸下，其他地面层由换段或注销清理。
-        if ground && matches!(self.def.index, 24019 | 24020) {
+        if ground && [u32::from(HYUNMOO), u32::from(BAEKHO)].contains(&self.def.index) {
             sub.clock.ignore_parent_direction = true;
-            sub.clock.detach_on_finish = self.def.index == 24020 && matches!(index, 24..=26);
+            sub.clock.detach_on_finish = self.def.index == u32::from(BAEKHO) && matches!(index, 24..=26);
         }
         // 6A3904…6A3AB2 对本实例的四张地面图和落雷符背光调用 4BA080(3)。
         if matches!(self.def.index, 24010 | 24011)
@@ -87,9 +94,9 @@ impl Field {
         let Some(&[first, last]) = data.get(index * 2..index * 2 + 2) else {
             return Ok(());
         };
-        if exit || clock.frame.is_some_and(|n| n as i32 >= last) {
-            clock.seek_to_frame(if exit { last + 1 } else { first }, now)?;
-            clock.advance_visual(now)?;
+        if exit || GetAnimationFrameIndex(clock).is_some_and(|n| n as i32 >= last) {
+            SetAnimationCurrentTimeByFrame(clock, if exit { last + 1 } else { first }, now)?;
+            AnimationProc(clock, now)?;
         }
         Ok(())
     }
@@ -110,7 +117,7 @@ impl Field {
         let r = &self.res;
         let thunder = matches!(self.mode, Mode::Thunder { .. });
         let scale = (self.aura.aura.radius * 2) as f32 * (1. / 376.);
-        if state == 2 {
+        if state == TALISMAN_ACTIVE {
             o.class_sound("LIGH_OPEN");
             for index in [2, 0, 1, 3, 4, 5, 6, 7, 14, 13, 15, 16, 17, 18, 11, 12] {
                 if r.clips.get(index).and_then(Option::as_ref).is_none() {
@@ -147,8 +154,8 @@ impl Field {
             if thunder {
                 r.attach(o, 3, -1, -85, false, 1., now)?;
                 let clock = &mut o.attached.last_mut().unwrap().clock;
-                clock.seek_to_frame(1, now)?;
-                clock.advance_visual(now)?;
+                SetAnimationCurrentTimeByFrame(clock, 1, now)?;
+                AnimationProc(clock, now)?;
             } else {
                 r.attach(o, 19, 3, 0, false, 1., now)?;
             }
@@ -192,14 +199,14 @@ impl PassiveObject {
     /// 942C54 独立校验带参数的 05h，拒绝复用初始化状态以及非本阶段的目标编号。
     pub(crate) fn accepts_priest_field_state(&self, state: u8, args: &[i32]) -> Option<bool> {
         let f = self.additional.priest_field.as_ref()?;
-        if state == 1 {
+        if state == crate::passive_object::state::DAMAGE {
             return Some(
                 matches!(args,[_,hp,_,_,_,n,id] if *hp<=f.max_hp&&u16::try_from(*n).is_ok()&&u16::try_from(*id).is_ok()),
             );
         }
         Some(match &f.mode {
             Mode::Oppression { .. } | Mode::Thunder { .. } => {
-                self.received_state == Some(2) && state == 3 && args.is_empty()
+                self.received_state == Some(TALISMAN_ACTIVE) && state == TALISMAN_END && args.is_empty()
             }
             Mode::HyunMoo(h) => h.accepts(self, state, args),
             Mode::BaekHo(b) => b.accepts(self, &f.res, state, args),
@@ -218,10 +225,10 @@ impl PassiveObject {
             .priest_field
             .take()
             .context("missing Priest field")?;
-        let start = state == 2 && self.received_state.is_none() && args.is_empty();
+        let start = state == crate::passive_object::state::FIRST_CUSTOM && self.received_state.is_none() && args.is_empty();
         let result = match &mut field.mode {
             Mode::Oppression { .. } | Mode::Thunder { .. } => {
-                if start || self.received_state == Some(2) && state == 3 && args.is_empty() {
+                if start || self.received_state == Some(TALISMAN_ACTIVE) && state == TALISMAN_END && args.is_empty() {
                     field.talisman_motion(self, state, now)
                 } else {
                     Err(anyhow::anyhow!("invalid talisman state"))
@@ -277,7 +284,7 @@ impl PassiveObject {
         };
         let a = &mut field.aura;
         match &mut field.mode {
-            Mode::Oppression { rates, changes } if self.received_state == Some(2) => {
+            Mode::Oppression { rates, changes } if self.received_state == Some(TALISMAN_ACTIVE) => {
                 let scan = a.scan_field(now, 250, point, actors, true, 0x2a, source, out);
                 if !scan {
                     return;
@@ -314,8 +321,8 @@ impl PassiveObject {
                 limit,
                 remaining,
                 ..
-            } if self.received_state == Some(2) => {
-                if timer.check(now)
+            } if self.received_state == Some(TALISMAN_ACTIVE) => {
+                if timer.isOnEvent(now)
                     && a.scan_field_members(now, 0, point, actors.iter().copied(), true, None, out)
                 {
                     *remaining = *limit;
@@ -337,7 +344,7 @@ impl PassiveObject {
                     }
                 }
             }
-            Mode::HyunMoo(h) if self.received_state != Some(7) => {
+            Mode::HyunMoo(h) if self.received_state != Some(hyunmoo::HYUNMOO_LEAVE) => {
                 let scan = a.scan_field(now, 250, point, actors, false, 0x30, source, out);
                 let row = a.aura.change.clone();
                 out.maintain_single_field(source, 0x30, &a.members, scan, row.clone(), |old| {
@@ -345,7 +352,7 @@ impl PassiveObject {
                 });
                 h.defense(actors, out);
             }
-            Mode::BaekHo(b) if self.received_state == Some(4) => {
+            Mode::BaekHo(b) if self.received_state == Some(baekho::BAEKHO_AURA) => {
                 let scan = a.scan_field(now, 250, point, actors, false, 0x31, source, out);
                 if scan {
                     for &target in &a.members {
@@ -379,12 +386,12 @@ impl PassiveObject {
         };
         let expired = self.hp.is_some_and(|v| v <= 0)
             || now.wrapping_sub(self.motion.spawn.at) >= field.duration;
-        let finished = self.animation.as_ref().is_some_and(|v| v.finished);
+        let finished = self.animation.as_ref().is_some_and(|v| IsEnd(v));
         let state = self.received_state.unwrap_or_default();
         let next = (|| -> Result<_> {
             Ok(match &mut field.mode {
                 Mode::Oppression { .. } | Mode::Thunder { .. } => {
-                    if state == 2
+                    if state == TALISMAN_ACTIVE
                         && !field.looping
                         && self.attached.iter().any(|sub| {
                             field
@@ -393,7 +400,7 @@ impl PassiveObject {
                                 .get(2)
                                 .and_then(Option::as_ref)
                                 .is_some_and(|c| c.path == sub.path)
-                                && sub.clock.frame.is_some_and(|f| f >= 3)
+                                && GetAnimationFrameIndex(&sub.clock).is_some_and(|f| f >= 3)
                         })
                     {
                         self.play_motion_sound(
@@ -406,19 +413,19 @@ impl PassiveObject {
                         );
                         field.looping = true;
                     }
-                    if state == 2 {
+                    if state == TALISMAN_ACTIVE {
                         field.cycle_talisman(self, now)?;
                     }
-                    if state == 3
+                    if state == TALISMAN_END
                         && field
                             .slots
                             .iter()
                             .zip(&self.attached)
-                            .any(|(&i, layer)| i == 7 && layer.clock.finished)
+                            .any(|(&i, layer)| i == 7 && IsEnd(&layer.clock))
                     {
                         self.destroy()?;
                     }
-                    (state == 2 && expired).then_some((3, vec![]))
+                    (state == TALISMAN_ACTIVE && expired).then_some((TALISMAN_END, vec![]))
                 }
                 Mode::HyunMoo(h) => h.advance(
                     self,
@@ -454,7 +461,7 @@ impl PassiveObject {
     /// 6AB910 在普通命中确认后处理可抓受体，STUCK 不产生拘束。
     pub(in crate::passive_object) fn hyunmoo_hit(&mut self, now: i32) -> Result<()> {
         if self.remote
-            || self.received_state != Some(4)
+            || self.received_state != Some(hyunmoo::HYUNMOO_POUNCE)
             || self.definition.index != u32::from(HYUNMOO)
         {
             return Ok(());
@@ -462,7 +469,7 @@ impl PassiveObject {
         if let Some(key @ (Key::Character(id) | Key::Monster(id))) = self.hit_target
             && self.hyunmoo_can_hold(key, id)
         {
-            self.request_priest_state(5, &[packed(id)], now)?;
+            self.request_priest_state(hyunmoo::HYUNMOO_HOLD, &[packed(id)], now)?;
         }
         Ok(())
     }
@@ -532,7 +539,7 @@ impl ObjectWorld {
     }
 
     /// 944CEE 接受来自本席位现存落雷符的一次真实预警，不为观察端再次抽取随机目标。
-    pub(super) fn receive_talisman_warning(
+    pub(crate) fn receive_talisman_warning(
         &mut self,
         p: StationaryObjectPacket<0>,
         data: &[u8],
@@ -545,7 +552,7 @@ impl ObjectWorld {
             return Ok(false);
         };
         let Some(index) = self.instances.iter().position(|o| {
-            !o.dead && o.remote && o.peer_id == p.owner && o.received_state == Some(2)
+            !o.dead && o.remote && o.peer_id == p.owner && o.received_state == Some(TALISMAN_ACTIVE)
         }) else {
             return Ok(false);
         };

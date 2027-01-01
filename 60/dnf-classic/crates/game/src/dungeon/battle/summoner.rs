@@ -1,4 +1,5 @@
 //! CNMage 直接召唤的怪物。+164 从施法者取技能参数，+664 则读 16h 保存的技能等级。
+use crate::global::attack::{SetCurrentAttackBonusRate, SetCurrentAttackPower};
 use super::*;
 pub(super) mod casillas;
 mod contracts;
@@ -8,9 +9,16 @@ pub(super) use king::King;
 pub(super) mod explosion;
 pub(super) use casillas::{Casillas, Slash};
 
+use crate::jobs::constants::mage::SUMMON_ECHEVERRA as KING_SKILL;
+
+/// 精灵王伊伽贝拉的怪物登记号。
+const ELEMENTAL_KING: u16 = 904;
+/// 7F3F47 工厂读原值，发射时再按持有人的修正重读。
+const WAVE_INTERVAL: i32 = 9;
+
 /// 这些登记来自 DDBD48 各 SKL 的 S2，排除同类地图怪物和纯设备来源。
 pub(super) fn mage_monster(index: u16) -> bool {
-    matches!(index, 900..=904 | 60006..=60009 | 60020..=60024 | 60030)
+    matches!(index, 900..=ELEMENTAL_KING | 60006..=60009 | 60020..=60024 | 60030)
 }
 
 pub(super) struct SkillData {
@@ -52,7 +60,7 @@ pub(super) fn projectiles(
             3,
             [70, 0, 63],
         ),
-        (904, 1) => (
+        (ELEMENTAL_KING, 1) => (
             30553,
             "monster/spikeking/particle/grandwave.ptl",
             4,
@@ -98,8 +106,8 @@ fn unlocked(mob: &Doc, id: u16, level: u8, slot: usize) -> Result<bool> {
         (901, 5..=6) => slot + 10,
         (902, 1..=5) => slot + 11,
         (903, 1..=2) => slot + 4,
-        (904, 2) => 29,
-        (904, 5) => 30,
+        (ELEMENTAL_KING, 2) => 29,
+        (ELEMENTAL_KING, 5) => 30,
         (60020, 1) => 2,
         (60021 | 60023, 1) => 1,
         (60022, 1) => 5,
@@ -140,14 +148,14 @@ impl Template {
             match (id, slot) {
                 // 828C35、828E51、8290A9 写 +244，比例 100 对应零加成。
                 (60020, 1) => {
-                    attack.damage_bonus = columns[3] - 100;
+                    SetCurrentAttackBonusRate(attack, columns[3] - 100);
                     attack.active_status[0].probability = columns[4] as f32 * 0.1;
                     attack.active_status[0].level = columns[5];
                 }
-                (60021 | 60023, 0..=1) => attack.damage_bonus = columns[slot + 2] - 100,
+                (60021 | 60023, 0..=1) => SetCurrentAttackBonusRate(attack, columns[slot + 2] - 100),
                 // 860C66、860CFE 写 +234 固定伤害。针和火球由独立 OBJ 取 L8、L9。
-                (60030, 0) => attack.damage = columns[3] as f32,
-                (60030, 3) => attack.damage = columns[6] as f32,
+                (60030, 0) => SetCurrentAttackPower(attack, columns[3] as f32),
+                (60030, 3) => SetCurrentAttackPower(attack, columns[6] as f32),
                 _ => {}
             }
         }
@@ -166,8 +174,10 @@ impl Template {
             data.departure_limit = [ints.integer(7)?.try_into()?, ints.integer(8)?.try_into()?];
             data.meteor = Some(Box::new(braze::Meteor::load(pvf, 30362, ints.integer(9)?)?));
         }
-        if id == 904 {
-            data.wave_interval = crate::skill::learning::load(pvf, 3, 47)?.static_data[9] as u16;
+        if id == ELEMENTAL_KING {
+            let skill = crate::skill::learning::load(pvf, crate::jobs::constants::job::MAGE as u8, KING_SKILL as u8)?;
+            data.wave_interval = *skill.static_data.get(WAVE_INTERVAL as usize)
+                .context("missing elemental king wave interval")? as u16;
             let ints = mob.field("[int data]")?;
             data.thunder = [ints.integer(25)?, ints.integer(26)?, ints.integer(27)?];
         }

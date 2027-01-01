@@ -1,4 +1,5 @@
 //! ServerSession.Guild、CharacterStore.Guild 与 SocialAndGuildRules 的登记、升级和公会技能。
+use dnf_game::jobs::constants::common::EXPERIENCE_UP;
 use crate::{Session, Store};
 use anyhow::{Context, Result};
 use dnf_protocol::{Frame, Reader, guild::*, inventory::Item};
@@ -42,7 +43,7 @@ impl ExperienceRates {
         let lists = dnf_pvf::appearance::numbered_paths(&pvf.read("skill/skilllist.lst")?)?;
         let mut table = Vec::new();
         for job in 0..lists.len() {
-            let data = dnf_game::skill::learning::load(pvf, job.try_into()?, 201)?;
+            let data = dnf_game::skill::learning::load(pvf, job.try_into()?, EXPERIENCE_UP as u8)?;
             let [column] = data.level_info.as_slice() else {
                 anyhow::bail!("invalid guild experience columns")
             };
@@ -57,7 +58,7 @@ impl ExperienceRates {
     }
     /// 两个经验入口在入账事务读取当前成员级别和技能。组队分项和通关各项奖励不再乘一次。
     pub(super) fn bonus(&self, db: &Connection, id: i64, job: u8, base: u32) -> Result<u32> {
-        let level=db.prepare_cached("SELECT skill_level FROM guild_members JOIN guild_skills USING(guild_id) WHERE character_id=?1 AND grade<>0 AND skill_id=201")?.query_row([id],|r|r.get::<_,usize>(0)).optional()?;
+        let level=db.prepare_cached("SELECT skill_level FROM guild_members JOIN guild_skills USING(guild_id) WHERE character_id=?1 AND grade<>0 AND skill_id=?2")?.query_row(params![id, EXPERIENCE_UP],|r|r.get::<_,usize>(0)).optional()?;
         let Some(index) = level else { return Ok(0) };
         let rate = self
             .0
@@ -388,67 +389,6 @@ impl Session {
         store.publish_guild(id, Some(id), master != id)?;
         Ok(result)
     }
-}
-
-/// 以原公会参数核对两次疲劳、跨图重置、无资格结算、重放和等级上限。
-#[test]
-fn common_skill_guild_experience() -> Result<()> {
-    let pvf = dnf_pvf::Archive::open(
-        std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../dnf-client/Script.pvf"
-        )),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let rules = dnf_pvf::guild::GuildRules::load(&pvf)?;
-    let fixture = crate::db::TestDatabase::new()?;
-    let db = fixture.connect(&[1, 2])?;
-    db.execute("UPDATE characters SET level=15", [])?;
-    db.execute("INSERT INTO guilds VALUES(1,'Citris','citris')", [])?;
-    db.execute("INSERT INTO guild_state(guild_id,master) VALUES(1,1)", [])?;
-    db.execute("INSERT INTO guild_members VALUES(1,1,1)", [])?;
-    let rates = ExperienceRates::load(&pvf)?;
-    assert_eq!(rates.bonus(&db, 1, 0, 199)?, 0);
-    db.execute("INSERT INTO guild_members VALUES(2,1,0)", [])?;
-    db.execute("INSERT INTO guild_skills VALUES(1,201,1)", [])?;
-    for job in 0..6 {
-        assert_eq!(rates.bonus(&db, 1, job, 199)?, 1);
-        assert_eq!(rates.bonus(&db, 2, job, 199)?, 0);
-    }
-    db.execute("UPDATE guild_members SET grade=4 WHERE character_id=2", [])?;
-    db.execute("UPDATE guild_skills SET skill_level=20", [])?;
-    assert_eq!(rates.bonus(&db, 2, 0, 199)?, 39);
-    assert_eq!(rates.bonus(&db, 2, 0, u32::MAX)?, u32::MAX / 5);
-    db.execute("DELETE FROM guild_members WHERE character_id=2", [])?;
-    db.execute("DELETE FROM guild_skills", [])?;
-    assert_eq!(rates.bonus(&db, 2, 0, 199)?, 0);
-    charge(&db, &rules, 1, true)?;
-    charge(&db, &rules, 1, false)?;
-    let frame = settle(&db, &rules, 1, true)?.context("missing guild settlement")?;
-    assert_eq!(GuildInfo::parse(&frame.body)?.experience, 7);
-    assert!(settle(&db, &rules, 1, true)?.is_none());
-    charge(&db, &rules, 1, true)?;
-    assert!(settle(&db, &rules, 1, false)?.is_none());
-    assert!(settle(&db, &rules, 1, true)?.is_none());
-    charge(&db, &rules, 1, true)?;
-    db.execute("UPDATE characters SET level=16", [])?;
-    charge(&db, &rules, 1, true)?;
-    let frame = settle(&db, &rules, 1, true)?.context("missing second guild settlement")?;
-    assert_eq!(GuildInfo::parse(&frame.body)?.experience, 8);
-    db.execute(
-        "UPDATE guild_state SET experience=?1",
-        [rules.levels[0][1] - 1],
-    )?;
-    charge(&db, &rules, 1, true)?;
-    charge(&db, &rules, 1, false)?;
-    let frame = settle(&db, &rules, 1, true)?.context("missing capped settlement")?;
-    assert_eq!(
-        GuildInfo::parse(&frame.body)?.experience,
-        rules.levels[0][1]
-    );
-    charge(&db, &rules, 1, true)?;
-    assert!(settle(&db, &rules, 1, true)?.is_none());
-    Ok(())
 }
 
 pub(super) struct Invitation {
@@ -899,3 +839,6 @@ impl Session {
         Ok(Some(b))
     }
 }
+
+#[cfg(test)]
+include!("guild_test.rs");

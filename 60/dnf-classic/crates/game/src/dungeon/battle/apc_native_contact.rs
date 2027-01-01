@@ -1,4 +1,5 @@
 //! 玩家和 APC 更新产生的 4FAF50 在同一帧交给地图怪物，不重新运行通常 ANI 碰撞。
+use crate::global::object::IsMyControlObject;
 use super::*;
 use crate::action::Key;
 
@@ -15,8 +16,7 @@ impl Battle {
             })).collect::<Vec<_>>();
         for (source, id) in queue {
             let team = player.runtime.combat_team();
-            let participating = player.runtime.regeneration_scene.pvp_elapsed_ms.is_none()
-                || player.runtime.pvp_group.is_some();
+            let participating = player.runtime.scene_allows_hit();
             let Some(index) = self.monsters.iter().position(|m| m.identity() == id && m.active()
                 && m.hp > 0 && !m.acknowledged && !player.runtime.hp.dead && participating
                 && !m.lord_copy() && m.enemy_of_character(player, team))
@@ -54,8 +54,17 @@ impl Battle {
                 player_object_count:player.objects.instances.len(),projectile_count:0,target_hit:&mut self.target_hit,
                 equipment_hits:&mut self.equipment_hits,hits:&mut self.hits,score:&mut self.score};
             for actor in &mut self.apcs {
-                if !actor.player.runtime.controlling {continue;}
-                let sources=actor.player.objects.instances.iter().enumerate().filter_map(|(i,o)|o.has_native_contact_for(key).then_some(i)).collect::<Vec<_>>();
+                if !IsMyControlObject(&actor.player.runtime) {
+                    continue;
+                }
+                let sources = actor
+                    .player
+                    .objects
+                    .instances
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, o)| o.has_native_contact_for(key).then_some(i))
+                    .collect::<Vec<_>>();
                 for source in sources {
                     if actor.acknowledged || actor.unsummoning() || actor.player.runtime.hp.dead || monster.hp<=0
                         || monster.acknowledged || !monster.active() || !monster.enemy_of_character(&actor.player,actor.team) {

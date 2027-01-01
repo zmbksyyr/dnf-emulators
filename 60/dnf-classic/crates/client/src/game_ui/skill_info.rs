@@ -1,4 +1,7 @@
 //! CNRDSkillInfoWindow，快捷栏上下文 0。预览对象不进入战斗技能集合。
+use crate::global::draw::releaseClip;
+use dnf_game::global::object::getJob;
+use dnf_game::global::skill::GetCastTime;
 use super::{
     info::{InfoPage, decimal},
     quickslot::SkillIcon,
@@ -7,13 +10,16 @@ use crate::{assets::Assets, canvas::Canvas, font::Font, scene::Scene};
 use anyhow::{Context, Result};
 use dnf_game::{
     character::player_skill_environment::PlayerSkillEnvironment,
-    skill::{CNRDSkill, SkillDataTables, SkillModifierChain, SkillOwner, SkillType},
+    skill::{CNRDSkill, SkillCollection, SkillDataTables, SkillDocuments, SkillModifierChain, SkillMpRates, SkillOwner, SkillType},
 };
 use dnf_pvf::{
-    appearance::numbered_paths,
     skill::{MODE_TAGS, SkillDocument, SkillProperty},
 };
 use serde::Serialize;
+
+#[cfg(test)]
+#[path = "skill_info/tower_material_test.rs"]
+mod tower_material;
 
 const WHITE: u32 = 0xffffffff;
 const HINT: u32 = 0xfffab65e;
@@ -73,6 +79,7 @@ impl SkillInfoReport {
         let data = SkillDataTables::from_document(doc, owner.modifier.job as usize, self.mode)?;
         let mut skill = CNRDSkill::new(self.skill, data);
         skill.level = self.levels.level;
+        owner.rates.apply(&mut skill);
         let maximum = skill.data.maximum_level;
         let description = &skill.data.description;
         let text = |value: &Option<dnf_pvf::character::TextValue>| -> Result<String> {
@@ -117,7 +124,7 @@ impl SkillInfoReport {
             );
         }
         self.page.rows += 1;
-        let cast = skill.casting_time(&mut owner.modifier);
+        let cast = GetCastTime(&skill, &mut owner.modifier);
         let casting = if cast > 0 {
             seconds(strings.getStr(0x47a)?, cast)
         } else {
@@ -203,6 +210,7 @@ impl SkillInfoReport {
             self.page
                 .line(&line, if remaining > 0 { HINT } else { RED });
         }
+        // 9D9D9B、9D9DB6、9D9DE7 直接以求值原号查库存和取名。4EED1F 的塔内替换仅用于使用检查。
         for (id, n) in items {
             let key = u32::try_from(id)?;
             let name = super::GameUi::item_definition_name(assets, key)?;
@@ -223,9 +231,11 @@ impl SkillInfoReport {
                 },
             );
         }
-        if matches!(self.context, 2 | 3) {
+        if matches!(self.context, 2 | 3) && !skill.data.learning.pre_required_skill.is_empty() {
+            let mut docs = SkillDocuments::for_job(&assets.pvf, owner.modifier.job.try_into()?)?;
             for &[index, level] in &skill.data.learning.pre_required_skill {
-                let Some(raw) = skill_script(assets, owner.modifier.job.try_into()?, index)? else {
+                let Some(docs) = &mut docs else { break };
+                let Some(raw) = docs.script(index as u32)? else {
                     continue;
                 };
                 let table = SkillDataTables::from_document(
@@ -375,6 +385,7 @@ fn property_text(
 /// 已学习技能的预览仅需所有者修正和倍率，不持有施放、输入、时钟或网络引用。
 #[derive(Debug)]
 struct PreviewOwner {
+    rates: SkillMpRates,
     modifier: SkillModifierChain,
     weapon: [f32; 4],
     mp: f32,
@@ -430,10 +441,11 @@ impl CNRDSkillInfoWindow {
     pub(super) fn bind(
         &mut self,
         player: &PlayerSkillEnvironment,
+        skills: &SkillCollection,
         counts: &std::collections::BTreeMap<i32, i32>,
     ) {
-        if let Some(old) = &self.owner {
-            if old.modifier.job != player.job {
+        if let Some(old) = &mut self.owner {
+            if old.modifier.job != getJob(player) {
                 let materials = std::mem::take(&mut self.materials);
                 *self = Self {
                     materials,
@@ -445,13 +457,19 @@ impl CNRDSkillInfoWindow {
                 && self.counts == *counts
                 && old.modifier == player.modifier
             {
+                if old.rates.sync(skills) {
+                    self.current = None;
+                }
                 return;
             }
         }
         self.current = None;
         self.counts.clone_from(counts);
         self.mode.get_or_insert(player.modifier.mode as usize);
+        let mut rates = self.owner.take().map_or_else(SkillMpRates::default, |o| o.rates);
+        rates.sync(skills);
         self.owner = Some(PreviewOwner {
+            rates,
             modifier: player.modifier.clone(),
             weapon: player.weapon_multipliers,
             mp: player.skill_mp_multiplier,
@@ -622,17 +640,17 @@ impl Scene {
             let x = if right + w <= view.left + view.width { right } else { sx - w - 9 };
             visible.rect = [x.clamp(view.left,view.left+view.width-w), (sy-h/2).clamp(0,480-h), w,h];
             window.touch_rect = Some(visible.rect);
-            let clip = canvas.clip(None);
+            let clip = releaseClip(canvas, None);
             let result = visible.draw(assets,font,canvas);
-            canvas.clip(clip);
+            releaseClip(canvas, clip);
             result?;
             report.page = visible;
             return Ok(Some(report));
         }
         let report = window.show(assets, font, skill)?;
-        let clip = canvas.clip(None);
+        let clip = releaseClip(canvas, None);
         let result = report.page.draw(assets, font, canvas);
-        canvas.clip(clip);
+        releaseClip(canvas, clip);
         result?;
         Ok(Some(report.clone()))
     }
@@ -643,13 +661,8 @@ const TOUCH_LINES: i32 = 18;
 
 /// 物品的技能等级词条与技能快捷栏共用职业注册表，失效的可选引用不占行。
 pub(super) fn skill_script(assets: &Assets, job: u32, id: i32) -> Result<Option<Vec<u8>>> {
-    let lists = numbered_paths(&assets.pvf.read("skill/skilllist.lst")?)?;
-    let Some(list) = lists.get(&job) else {
+    let Some(mut docs) = SkillDocuments::for_job(&assets.pvf, job)? else {
         return Ok(None);
     };
-    let paths = numbered_paths(&assets.pvf.read(&format!("skill/{list}"))?)?;
-    let Some(path) = paths.get(&(id as u32)) else {
-        return Ok(None);
-    };
-    Ok(Some(assets.pvf.read(&format!("skill/{path}"))?))
+    docs.script(id as u32)
 }

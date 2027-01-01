@@ -1,7 +1,14 @@
 //! 844EA0 的投掷附加效果。状态 17 的主体先结束，受体仍须独立推进到落地。
+use crate::character::damage::FallKind;
+use crate::global::motion::{GetVelocity, IsMovablePosCollisionObject};
+use crate::global::object::{GetObjectWeight, GetState, GetZPos, IsMyControlObject};
+use crate::global::state::AddSetStatePacketActiveObject;
 use super::*;
 use crate::character::state::{CharacterState, GravityMode};
 use dnf_protocol::peer::{ObjectDirection, StationaryObjectPacket, passive_network};
+
+/// 844096 在被抛者名下创建空附加区预警，不等同于技能使用的有附加区报文。
+pub(super) const THROW_WARNING: u16 = crate::passive_object::MAGIC_TARGET_WARNING as u16;
 
 pub(super) struct Throw {
     target: [u16; 2],
@@ -43,7 +50,7 @@ fn bind_body(player: &mut PlayerCharacter, target: [u16; 2], value: u32) -> Resu
         .context("missing thrown body")?;
     let r = &player.runtime;
     let key = packed(target) as u32;
-    o.install_body_hit(key, key, value, r.resources.attributes.weight)?;
+    o.install_body_hit(key, key, value, GetObjectWeight(&r.resources.attributes))?;
     o.follow_thrown_body(r)
 }
 
@@ -59,7 +66,7 @@ impl Battle {
         let Some(id) = player.runtime.network_identity else {
             return Ok(());
         };
-        if !player.runtime.controlling {
+        if !IsMyControlObject(&player.runtime) {
             return Ok(());
         }
         let Some(m) = self
@@ -76,7 +83,7 @@ impl Battle {
         if matches!(t.phase, Phase::Contact | Phase::Received(..)) {
             return Ok(());
         }
-        if r.hp.dead || r.action.state != CharacterState::Damage {
+        if r.hp.dead || GetState(&r.action) != CharacterState::Damage {
             if std::mem::take(&mut r.throw_hidden) {
                 r.resources.motions.set_shadow(true);
                 player.effects.camouflaged = false;
@@ -85,8 +92,8 @@ impl Battle {
             return Ok(());
         }
         match t.phase {
-            Phase::Rising(start) if r.position()[2] > 480 => {
-                r.action.set_gravity(
+            Phase::Rising(start) if GetZPos(r) > 480 => {
+                r.action.SetZAccel(
                     GravityMode::WeightAdjusted,
                     0,
                     &mut r.physics,
@@ -100,13 +107,13 @@ impl Battle {
                 player.effects.camouflaged = true;
                 t.phase = Phase::Suspended(start);
             }
-            Phase::Rising(_) if r.position()[2] == 0 && r.physics.axes[2].velocity <= 0. => {
+            Phase::Rising(_) if GetZPos(r) == 0 && GetVelocity(&r.physics, 2) <= 0. => {
                 m.native.thrown = None
             }
             Phase::Suspended(start) if now.wrapping_sub(start) >= 7000 => {
                 r.throw_hidden = false;
                 player.effects.camouflaged = false;
-                r.action.set_gravity(
+                r.action.SetZAccel(
                     GravityMode::WeightAdjusted,
                     0,
                     &mut r.physics,
@@ -130,11 +137,11 @@ impl Battle {
                     .unwrap_or([x, y, z]);
                 let mut foot = r.collision_footprint();
                 foot.position[2] = 480;
-                let [x, y] = CNRDMap::find_position([point[0], point[1]], 480, |a, b| {
+                let [x, y] = crate::global::motion::SimpleMoveToNearMovablePos([point[0], point[1]], 480, |a, b| {
                     let mut f = foot;
                     f.position[0] = a;
                     f.position[1] = b;
-                    map.can_place_character(&f, r.floating_height, &[])
+                    IsMovablePosCollisionObject(map, &f, r.floating_height, &[])
                 })
                 .unwrap_or([x, y]);
                 r.physics.axes[0].position = x as f32;
@@ -142,9 +149,13 @@ impl Battle {
                 r.resources.motions.set_shadow(true);
                 r.resources.play("FALL_DOWN");
                 let online = !others.is_empty();
-                if r.queue
-                    .request(CharacterState::Damage, vec![4, 0, 1, 0, 0], 3, true, false)
-                {
+                if AddSetStatePacketActiveObject(
+                    &mut r.queue,
+                    CharacterState::Damage,
+                    FallKind::Power.impact(0, 0),
+                    3,
+                    true,
+                ) {
                     player.apply_state_notification(online.then_some(&mut self.summons.created))?;
                 }
                 let seat = self
@@ -157,7 +168,7 @@ impl Battle {
                 let defs = &m.data.attack_motion.stationary;
                 let pos = [x, y, z];
                 let uid = player.objects.create_stationary(
-                    defs[&30250].clone(),
+                    defs[&THROWN_BODY].clone(),
                     pos,
                     true,
                     packed(id),
@@ -170,7 +181,7 @@ impl Battle {
                         StationaryObjectPacket {
                             owner: Some(id),
                             identity: [net, uid as u16],
-                            index: 30250,
+                            index: THROWN_BODY,
                             parameter: packed(id),
                             direction: ObjectDirection::Neutral,
                             position: pos.map(|v| v as i16),
@@ -180,7 +191,7 @@ impl Battle {
                     );
                 }
                 let uid = player.objects.create_stationary(
-                    defs[&48012].clone(),
+                    defs[&THROW_WARNING].clone(),
                     [x, y, 0],
                     false,
                     1,
@@ -192,7 +203,7 @@ impl Battle {
                         StationaryObjectPacket {
                             owner: Some(id),
                             identity: [net, uid as u16],
-                            index: 48012,
+                            index: THROW_WARNING,
                             parameter: 1,
                             direction: ObjectDirection::Left,
                             position: [x as i16, y as i16, 0],
@@ -246,7 +257,7 @@ impl Battle {
         let m = &mut self.monsters[i];
         let t = m.native.thrown.as_mut().unwrap();
         let defs = &m.data.attack_motion.stationary;
-        if h.index == 30250 {
+        if h.index == THROWN_BODY {
             let Ok(p) = StationaryObjectPacket::<4>::decode_body(body) else {
                 return Ok(Some(false));
             };
@@ -258,12 +269,12 @@ impl Battle {
                 || !(0..map.columns() as i32 * 16).contains(&x)
                 || !(0..map.rows() as i32 * 12).contains(&y)
                 || z < 0
-                || player.runtime.action.state != CharacterState::Damage
+                || GetState(&player.runtime.action) != CharacterState::Damage
             {
                 return Ok(Some(false));
             }
             player.objects.create_stationary(
-                defs[&30250].clone(),
+                defs[&THROWN_BODY].clone(),
                 [x, y, z],
                 true,
                 p.parameter,
@@ -272,7 +283,7 @@ impl Battle {
             )?;
             bind_body(player, id, u32::from_le_bytes(p.data))?;
             t.phase = Phase::Received([p.position[0], p.position[1]]);
-        } else if h.index == 48012 {
+        } else if h.index == THROW_WARNING {
             let Phase::Received([x, y]) = t.phase else {
                 return Ok(None);
             };
@@ -283,7 +294,7 @@ impl Battle {
                 return Ok(Some(false));
             }
             player.objects.create_stationary(
-                defs[&48012].clone(),
+                defs[&THROW_WARNING].clone(),
                 p.position.map(i32::from),
                 false,
                 1,

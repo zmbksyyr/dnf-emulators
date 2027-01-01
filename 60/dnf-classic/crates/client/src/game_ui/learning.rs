@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use dnf_game::skill::{
     SkillDataTables,
     learning::{
-        guild_price, has_prereqs, load, prepare_with_allowance, price, steal_limit, student_level,
+        guild_price, has_prereqs, load_batch, prepare_with_allowance, price, steal_limit, student_level,
         teacher_limit,
     },
 };
@@ -22,7 +22,16 @@ use dnf_pvf::ui::{
 };
 
 const WINDOW: WindowKind = WindowKind::Resident(4);
-const CONFIRM: WindowKind = WindowKind::Popup(32);
+const CONFIRM_ID: u16 = 32;
+const CONFIRM: WindowKind = WindowKind::Popup(CONFIRM_ID);
+
+/// A1161 为已通过预览的技能学习计划打开确认窗口。打开成功后保存待确认计划，此时尚未购买技能。
+#[allow(non_snake_case)]
+pub(crate) fn requestBuySkill(ui: &mut GameUi, plan: Learned, position: [i32; 2]) -> Result<()> {
+    crate::global::window::OpenPopupWindow(&mut ui.manager, CONFIRM_ID, position)?;
+    ui.learning.pending = Some(plan);
+    Ok(())
+}
 
 /// 98B345..98B443 的普通、悬停、条件不足三套四位数字，BB6E80 起向右绘制。
 fn shop_numbers(value: i32, insufficient: bool, hover: bool) -> NumberSet {
@@ -64,7 +73,7 @@ fn preview(
     gold: u32,
     allowance: u8,
 ) -> Result<Learned, (i32, u32)> {
-    if !(200..=211).contains(&id) {
+    if !dnf_protocol::skill::is_guild_skill(id) {
         return prepare_with_allowance(table, id, actor, info, allowance).map_err(|code| (code, 0));
     }
     let g = guild.ok_or((1250, 0))?;
@@ -133,7 +142,7 @@ impl GameUi {
     }
     /// 收回学习确认，清除本 NPC 的候选技能。
     pub(super) fn close_learning(&mut self) -> Result<()> {
-        self.manager.close_popup_type(32)?;
+        self.manager.close_popup_type(CONFIRM_ID)?;
         if let Some(h) = self.manager.find(WINDOW) {
             self.manager.close(h)?;
         }
@@ -187,11 +196,12 @@ impl GameUi {
         self.close_npc()?;
         self.close_storage()?;
         let mut rows = vec![];
+        let mut load = load_batch(&assets.pvf, job);
         for id in ids {
             if rows.iter().any(|(k, _, _)| *k == id) {
                 continue;
             }
-            let Ok(table) = load(&assets.pvf, job, id) else {
+            let Ok(table) = load(id) else {
                 continue;
             };
             let Some(name) = table.description.name.as_ref() else {
@@ -239,7 +249,7 @@ impl GameUi {
                         .is_some_and(|h| Some(h.generation) == e.window_generation)
                 {
                     self.learning.pending = None;
-                    self.manager.close_popup_type(32)?;
+                    self.manager.close_popup_type(CONFIRM_ID)?;
                     self.manager.proc();
                     if e.name == "learn:accept"
                         && self.learning.rows.iter().any(|(id, _, t)| {
@@ -315,9 +325,9 @@ impl GameUi {
                         allowance,
                     ) {
                         Ok(plan) => {
-                            self.manager
-                                .open(CONFIRM, scene.pointer.unwrap_or_default())?;
-                            self.learning.pending = Some(plan);
+                            crate::global::window::requestBuySkill(
+                                self, plan, scene.pointer.unwrap_or_default(),
+                            )?;
                         }
                         Err((code, amount)) => {
                             *modal = Some(Modal::Notice {
@@ -377,7 +387,7 @@ impl GameUi {
             .learning
             .rows
             .iter()
-            .all(|r| (200..=211).contains(&r.0));
+            .all(|r| dnf_protocol::skill::is_guild_skill(r.0));
         let title = assets
             .strings
             .getStr(if guild { 21570 } else { 21062 })?
@@ -631,3 +641,6 @@ impl GameUi {
         frame.finish(scene, w.handle.generation, focused)
     }
 }
+
+#[cfg(test)]
+include!("learning_test.rs");

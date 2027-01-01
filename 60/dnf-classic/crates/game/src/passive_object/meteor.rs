@@ -1,4 +1,5 @@
 //! 606C30 / 606D10 / 606E00。陨石、爆炸和火焰精灵生成器均为独立的原生对象。
+use crate::global::animation::{GetAnimationFrameIndex, IsEnd};
 use super::*;
 use dnf_protocol::peer::{StationaryObjectPacket, SummonPacket};
 
@@ -115,7 +116,7 @@ impl PassiveObject {
         if self
             .animation
             .as_ref()
-            .and_then(|a| a.frame)
+            .and_then(|a| GetAnimationFrameIndex(a))
             .is_some_and(|f| f > 0)
         {
             self.destroy()?;
@@ -179,7 +180,7 @@ impl PassiveObject {
                         n += 1;
                     }
                 }
-                if controls && self.animation.as_ref().is_some_and(|a| a.finished) {
+                if controls && self.animation.as_ref().is_some_and(|a| IsEnd(a)) {
                     state.children.push((generator.clone(), [x, y, z], 0));
                     self.destroy()?;
                 }
@@ -298,50 +299,5 @@ impl ObjectWorld {
     }
 }
 
-/// 逐项核对原4FA3A0最终入参，覆盖左右、负偏移、不同高度和两次抽样的顺序。
-#[test]
-fn noirpera_braze_original_earth_fire() -> Result<()> {
-    let evidence: serde_json::Value = serde_json::from_slice(&std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/pvf-script/evidence/noirpera-ador.json"
-    ))?)?;
-    let mut checked = 0;
-    for r in evidence["original_meteor"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["entry"] == "6C4130")
-    {
-        let sample = r["sample"].as_i64().unwrap() as i32;
-        let expected = earth_fire_position(
-            [400, 300, r["z"].as_i64().unwrap() as i32],
-            r["right"] == 1,
-            sample % 100 - 50,
-        );
-        let mut count = 0;
-        for e in r["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e[0] == "stationary" && e[1] == 40003)
-        {
-            assert_eq!(
-                expected,
-                std::array::from_fn(|i| e[3 + i].as_i64().unwrap() as i32),
-                "{r}"
-            );
-            count += 1;
-        }
-        assert_eq!(
-            count,
-            if r["started"] == 0 && r["controller"] == 1 {
-                (sample & 3) + 2
-            } else {
-                0
-            }
-        );
-        checked += count;
-    }
-    assert!(checked > 0);
-    Ok(())
-}
+#[cfg(test)]
+include!("meteor_test.rs");

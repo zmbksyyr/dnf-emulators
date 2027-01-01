@@ -1,5 +1,14 @@
 //! 5DA180、5E4AA0、751249：由直接来源选择召唤物，控制者只决定 HP 和对象的结算权。
+use dnf_pvf::equipment::change_status as stat;
+use crate::jobs::constants::{job, mage as skill_id};
+use crate::global::animation::IsEnd;
+use crate::global::object::{GetDirection, GetObjectHeight, IsMyControlObject, getJob};
+use crate::global::skill::{GetLevelData, GetSkill, GetSkillLevel};
 use super::*;
+use crate::character::state::CharacterState;
+
+/// 8295C6 下级精灵的献祭通知，参数包括等级和目标名单。
+pub(super) const SACRIFICE_STATE: u8 = 21;
 use crate::{
     action::{Identity, Key},
     jobs::mage::summoner_support::{Frenzy, Sacrifice, flat},
@@ -82,11 +91,11 @@ impl Monster {
         now: i32,
     ) -> Result<()> {
         let current = owner
-            .filter(|p| p.skill_environment.job == 3)
+            .filter(|p| getJob(&p.skill_environment) == job::MAGE)
             .and_then(|p| {
                 let r = &p.runtime;
-                let (age, life) = r.common_skills.effect_clock(30, now)?;
-                let s = r.skills.skills.get(&30).filter(|s| s.level > 0)?;
+                let (age, life) = r.common_skills.effect_clock(skill_id::FOLLOW, now)?;
+                let s = GetSkill(&r.skills, crate::jobs::mage::buffs::FOLLOW).filter(|s| s.level > 0)?;
                 Some((s, life - age, r.common_skills.follow_contact))
             });
         if orders.follow.is_some_and(|(_, end)| {
@@ -104,11 +113,15 @@ impl Monster {
         let Some((s, left, contact)) = current else {
             return Ok(());
         };
-        let level = |col| s.level_data(col, s.level, None);
+        let level = |col| GetLevelData(s, col, s.level, None);
         let clips = owner.and_then(|p| p.summon_layers().0);
         if orders.follow.is_none() {
             self.attach_stat_group(
-                vec![flat(5, level(7)), flat(32, level(8)), flat(3, level(9))],
+                vec![
+                    flat(stat::PHYSICAL_DEFENSE, level(7)),
+                    flat(stat::MAGICAL_DEFENSE, level(8)),
+                    flat(stat::VITALITY, level(9)),
+                ],
                 left,
                 now,
                 true,
@@ -121,10 +134,10 @@ impl Monster {
             if let Some(clips) = clips {
                 // 5DBB10 启动的图形独立于头顶旗帜。缩放常数 D49580=1/105。
                 let height = self.hit_height();
-                let mut a = clips[2].following(now, self.position(), [0, 1, 0], true)?;
+                let mut a = clips[2].AddDrawOnlyAniFromParent(now, self.position(), [0, 1, 0], true)?;
                 a.scale = (height + 30 + self.position()[2]) as f32 * (1. / 105.);
                 self.objects.effects.push(a);
-                let flag = clips[0].following(now, self.position(), [0, 0, height], true)?;
+                let flag = clips[0].AddDrawOnlyAniFromParent(now, self.position(), [0, 0, height], true)?;
                 orders.flag = Some((flag.registration, false));
                 self.objects.effects.push(flag);
             }
@@ -134,9 +147,9 @@ impl Monster {
                 .objects
                 .effects
                 .iter()
-                .all(|fx| fx.registration != id || fx.animation.finished)
+                .all(|fx| fx.registration != id || IsEnd(&fx.animation))
         {
-            let flag = clips[1].following(now, self.position(), [0, 0, self.hit_height()], true)?;
+            let flag = clips[1].AddDrawOnlyAniFromParent(now, self.position(), [0, 0, self.hit_height()], true)?;
             orders.flag = Some((flag.registration, true));
             self.objects.effects.push(flag);
         }
@@ -153,7 +166,7 @@ impl Monster {
             self.assign_ai_target(Some(key), at, false);
             self.changes.retain(|c| Some(c.order) != orders.anger);
             self.attach_stat_group(
-                vec![flat(11, level(2)), flat(10, level(3))],
+                vec![flat(stat::MOVE_SPEED, level(2)), flat(stat::ATTACK_SPEED, level(3))],
                 level(1).min(left + now.wrapping_sub(at)),
                 at,
                 true,
@@ -199,7 +212,71 @@ impl Monster {
     }
 }
 
+/// 召唤物索敌使用受体原坐标，周期附伤才沿当前朝向偏移到半身高。
+struct MarkTarget {
+    id: Identity,
+    position: [i32; 3],
+    right: bool,
+    height: i32,
+    master: Option<u16>,
+}
+
+impl MarkTarget {
+    /// 5D9BFB…5D9C73 在 4A8E70 确认受体控制权后取朝向、水平距离和半高。
+    fn contact(&self) -> (Identity, [i32; 3]) {
+        let [x, y, z] = self.position;
+        let x = crate::global::motion::GetDistancePos(x, self.right, 10);
+        (self.id, [x, y, z + self.height / 2])
+    }
+}
+
 impl Battle {
+    /// 按原双标识查找仍存活的印记受体。索敌要求活动怪物，跨席交付则核对实际控制者。
+    fn mark_target<'a>(
+        &self,
+        key: Key,
+        mut players: impl Iterator<Item = &'a PlayerCharacter>,
+        eligible: impl Fn(&Monster) -> bool,
+    ) -> Option<MarkTarget> {
+        match key {
+            Key::Monster(id) => {
+                let m = self.monsters.iter().find(|m| {
+                    m.identity() == id && !m.acknowledged && m.hp > 0 && eligible(m)
+                })?;
+                Some(MarkTarget {
+                    id,
+                    position: m.position(),
+                    right: m.right,
+                    height: m.hit_height(),
+                    master: m.master(),
+                })
+            }
+            Key::Character(id) => {
+                let p = players.find(|p| p.runtime.network_identity == Some(id) && !p.runtime.hp.dead)?;
+                let r = &p.runtime;
+                Some(MarkTarget {
+                    id,
+                    position: r.position(),
+                    right: GetDirection(&r.resources) == crate::character::movement::MovementDirection::Right,
+                    height: GetObjectHeight(r),
+                    master: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// 5D9BDB 跨席只处理本机角色和本机控制的怪物，决斗可命中性继续由场景决定。
+    pub fn controlled_mark_position(
+        &self,
+        key: Key,
+        local: &PlayerCharacter,
+        actor_id: u16,
+    ) -> Option<(Identity, [i32; 3])> {
+        self.mark_target(key, std::iter::once(local), |m| m.master() == Some(actor_id))
+            .map(|target| target.contact())
+    }
+
     /// 在目标控制端按直接施法者及目标领取一次附伤。施法者更换目标后不复用旧碰撞。
     pub fn take_mark_hits(
         &mut self,
@@ -239,38 +316,12 @@ impl Battle {
             let Some(mark) = p.summoner_orders().0 else {
                 continue;
             };
-            let found = match mark.target {
-                Key::Monster(id) => self
-                    .monsters
-                    .iter()
-                    .find(|m| m.identity() == id && m.active() && !m.acknowledged && m.hp > 0)
-                    .map(|m| (id, m.position(), m.right, m.hit_height())),
-                Key::Character(id) => participants
-                    .clone()
-                    .find(|p| p.runtime.network_identity == Some(id) && !p.runtime.hp.dead)
-                    .map(|p| {
-                        (
-                            id,
-                            p.runtime.position(),
-                            p.runtime.resources.facing
-                                == crate::character::movement::MovementDirection::Right,
-                            p.runtime.height,
-                        )
-                    }),
-                _ => None,
-            };
-            if let Some((identity, mut pos, right, height)) = found {
-                marks.push((p.runtime.network_identity, mark.target, pos, mark.radius));
-                if std::ptr::eq(p, &*player)
-                    && matches!(mark.target, Key::Monster(_))
-                    && self
-                        .monsters
-                        .iter()
-                        .any(|m| m.identity() == identity && m.master() == Some(self.roster.local))
+            if let Some(target) = self.mark_target(mark.target, participants.clone(), Monster::active) {
+                marks.push((p.runtime.network_identity, mark.target, target.position, mark.radius));
+                if crate::global::object::IsMyCharacter(p, player)
+                    && target.master == Some(self.roster.local)
                 {
-                    pos[0] += if right { 10 } else { -10 };
-                    pos[2] += height / 2;
-                    tick = Some((identity, pos));
+                    tick = Some(target.contact());
                 }
             }
         }
@@ -287,7 +338,7 @@ impl Battle {
             if m.summoner_support.is_none()
                 && owner.is_none_or(|p| {
                     let (mark, frenzy) = p.summoner_orders();
-                    mark.is_none() && frenzy.is_none() && !p.runtime.common_skills.active(30)
+                    mark.is_none() && frenzy.is_none() && !p.runtime.common_skills.active(skill_id::FOLLOW)
                 })
             {
                 continue;
@@ -300,20 +351,20 @@ impl Battle {
                 orders.marked = marked;
             }
             orders.target = mark
-                .filter(|(_, _, pos, radius)| object_distance(m.position(), *pos) <= *radius)
+                .filter(|(_, _, pos, radius)| crate::global::motion::GetDistanceObject(m.position(), *pos, false) <= *radius)
                 .map(|v| v.1);
             m.sync_follow(&mut orders, owner, now)?;
             let frenzy = owner.and_then(|p| {
                 p.summoner_orders()
                     .1
-                    .filter(|f| object_distance(p.runtime.position(), m.position()) <= f.radius)
+                    .filter(|f| crate::global::motion::GetDistanceObject(p.runtime.position(), m.position(), false) <= f.radius)
             });
             if orders.frenzy.is_none()
                 && frenzy.is_some()
                 && let Some(clips) = owner.and_then(|p| p.summon_layers().1)
             {
                 for clip in clips {
-                    m.objects.effects.push(clip.following(
+                    m.objects.effects.push(clip.AddDrawOnlyAniFromParent(
                         now,
                         m.position(),
                         [0, 0, m.hit_height()],
@@ -357,9 +408,9 @@ impl Monster {
         if self.source().is_none()
             || self.hp <= 0
             || self.acknowledged
-            || self.state_packet().state == 9
+            || self.state_packet().state == CharacterState::Down.native_code() as u8
             || [p.network_id, p.object_id] != self.identity()
-            || p.state != 21
+            || p.state != SACRIFICE_STATE
         {
             return Some(false);
         }
@@ -435,12 +486,7 @@ impl Battle {
             _ => return Ok(false),
         };
         let levels = [49, id].map(|skill| {
-            player
-                .runtime
-                .skills
-                .skills
-                .get(&skill)
-                .map_or(0, |s| s.level)
+            GetSkillLevel(&player.runtime.skills, skill)
         });
         // 预警未传受体 ID，允许两席看到略有差异的位置，但次数不能超过房间可选敌方数。
         let targets = (id == 54).then(|| {
@@ -506,7 +552,7 @@ fn enemies(
                 && !m.acknowledged
                 && m.hp > 0
                 && m.team() != team
-                && object_distance(sac.center, m.position()) <= sac.radius
+                && crate::global::motion::GetDistanceObject(sac.center, m.position(), false) <= sac.radius
         })
         .map(|m| m.identity())
         .chain(
@@ -515,7 +561,7 @@ fn enemies(
                 .filter(|p| {
                     !p.runtime.hp.dead
                         && p.runtime.combat_team() != team
-                        && object_distance(sac.center, p.runtime.position()) <= sac.radius
+                        && crate::global::motion::GetDistanceObject(sac.center, p.runtime.position(), false) <= sac.radius
                 })
                 .filter_map(|p| p.runtime.network_identity),
         )
@@ -554,8 +600,8 @@ pub(super) fn deliver(
             let (sac, targets) = if controls {
                 let Some(sac) = release else { continue };
                 if m.hp <= 0
-                    || m.state_packet().state == 9
-                    || object_distance(sac.center, m.position()) > sac.radius
+                    || m.state_packet().state == CharacterState::Down.native_code() as u8
+                    || crate::global::motion::GetDistanceObject(sac.center, m.position(), false) > sac.radius
                 {
                     continue;
                 }
@@ -570,7 +616,7 @@ pub(super) fn deliver(
                     .outgoing = Some(SetStatePacket {
                     network_id,
                     object_id,
-                    state: 21,
+                    state: SACRIFICE_STATE,
                     arguments,
                 });
                 (
@@ -604,12 +650,12 @@ pub(super) fn deliver(
             };
             let mut pos = monsters[slot].position();
             let right = monsters[slot].right;
-            let change = flat(20 + col, -sac.resist[col as usize]);
+            let change = flat(stat::FIRE_RESISTANCE + col, -sac.resist[col as usize]);
             let thunder = (id == 54 && controls)
-                .then(|| players[i].runtime.skills.skills.get(&id))
+                .then(|| GetSkill(&players[i].runtime.skills, id))
                 .flatten()
                 .filter(|s| s.level > 0)
-                .map(|s| s.level_data(0, s.level, None));
+                .map(|s| GetLevelData(s, 0, s.level, None));
             let mut strikes = Vec::new();
             for target in monsters
                 .iter_mut()
@@ -624,7 +670,7 @@ pub(super) fn deliver(
                         Some((19 + col, sac.limit)),
                     );
                 }
-                if thunder.is_some_and(|r| object_distance(pos, target.position()) <= r) {
+                if thunder.is_some_and(|r| crate::global::motion::GetDistanceObject(pos, target.position(), false) <= r) {
                     strikes.push(target.position());
                 }
             }
@@ -645,13 +691,13 @@ pub(super) fn deliver(
                         vec![change.clone()],
                     );
                 }
-                if thunder.is_some_and(|r| object_distance(pos, p.runtime.position()) <= r) {
+                if thunder.is_some_and(|r| crate::global::motion::GetDistanceObject(pos, p.runtime.position(), false) <= r) {
                     strikes.push(p.runtime.position());
                 }
             }
             pos[2] += monsters[slot].hit_height() / 2;
             if controls && sac.derivatives[col as usize] > 0 {
-                if players[i].runtime.controlling {
+                if IsMyControlObject(&players[i].runtime) {
                     players[i].sacrifice_attack(id, pos, right, &strikes)?;
                 } else if let Some(seat) = seat
                     && let Some(j) = players

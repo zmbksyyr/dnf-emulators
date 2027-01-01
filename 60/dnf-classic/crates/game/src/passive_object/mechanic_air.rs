@@ -1,4 +1,15 @@
 //! CNMechaDrop 和 CNSparrowFactory。15h 冻结投放参数，16h 仍由实际角色创建。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Appearing,
+    Active,
+    Waiting,
+    Dispatch,
+    Destroyed,
+}
+
+use crate::global::animation::{GetFrameStartTime, IsEnd};
+use crate::global::attack::{SetCurrentAttackBonusRate, SetCurrentAttackPower};
 use super::*;
 use crate::{
     interval_timer::IntervalTimer,
@@ -93,7 +104,7 @@ pub(crate) struct Flight {
 
 pub(crate) struct Field {
     settings: Arc<Settings>,
-    phase: i32,
+    phase: Phase,
     origin: [i32; 3],
     right: bool,
     born: i32,
@@ -128,7 +139,7 @@ impl Field {
         matches!(self.kind, Kind::Factory { .. })
     }
     /// 6829FA 只在正常到期的状态五向仍登记的拦截机下发终结指令。
-    pub(crate) fn dispatching(&self)->bool { self.factory() && self.phase==5 }
+    pub(crate) fn dispatching(&self)->bool { self.factory() && self.phase == Phase::Dispatch }
     /// 统计直接来源与工厂都相同且仍在场的拦截机，已退场槽位允许后续再生。
     pub(crate) fn live(&mut self, count: i32) {
         if let Kind::Factory { live, .. } = &mut self.kind {
@@ -148,7 +159,7 @@ impl Field {
                 rows,
                 ..
             } => {
-                let count = self.timer.limit();
+                let count = self.timer.getEventMaxCount();
                 let dx = if count >= 2 {
                     width * slot / (count - 1)
                 } else {
@@ -173,7 +184,7 @@ impl Field {
             ..
         } = &mut self.kind
         {
-            let count = self.timer.limit();
+            let count = self.timer.getEventMaxCount();
             for _ in 0..*special_count {
                 let mut slot = (draw() % count as u32) as i32;
                 while slots.contains(&slot) {
@@ -245,7 +256,7 @@ impl Field {
                 {
                     return None;
                 }
-                let slot = (next..self.timer.limit()).find(|i| {
+                let slot = (next..self.timer.getEventMaxCount()).find(|i| {
                     let [x, y, z] = self.point(*i);
                     (pos[0] - x).abs() <= 10 && (pos[1] - y).abs() <= 10 && pos[2] == z
                 })?;
@@ -255,7 +266,7 @@ impl Field {
                 Some([0; 2])
             }
             Kind::Factory { range, .. } => {
-                if index != 60025 || self.point(0) != pos || self.phase >= 5 {
+                if index != 60025 || self.point(0) != pos || matches!(self.phase, Phase::Dispatch | Phase::Destroyed) {
                     return None;
                 }
                 Some(*range)
@@ -327,7 +338,7 @@ impl PassiveObject {
         };
         self.mechanic_air = Some(Box::new(Field {
             settings,
-            phase: 2,
+            phase: Phase::Appearing,
             origin: self.position(),
             right: self.motion.right,
             born: now,
@@ -386,33 +397,33 @@ impl PassiveObject {
         let Some(mut f) = self.mechanic_air.take() else {
             return Ok(());
         };
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         let mut release = false;
         let controls = self.native_controls();
         match &mut f.kind {
             Kind::Drop { term, size, .. } => {
-                if f.phase == 2 && finished {
+                if f.phase == Phase::Appearing && finished {
                     let clip = &f.settings.drop[0];
                     self.install_motion(clip.path.clone(), Some(clip.clip.clone()), now)?;
-                    f.phase = 3;
+                    f.phase = Phase::Active;
                     f.started = now;
                 }
-                if f.phase >= 3 {
+                if matches!(f.phase, Phase::Active | Phase::Waiting) {
                     let elapsed = now.wrapping_sub(f.started);
-                    let duration = (f.timer.limit() - 1) * *term / 3;
+                    let duration = (f.timer.getEventMaxCount() - 1) * *term / 3;
                     let dx = if duration > 0 {
                         size[0] as f32 * elapsed as f32 / duration as f32
                     } else {
                         size[0] as f32
                     };
                     self.motion.position[0] = f.origin[0] as f32 + if f.right { dx } else { -dx };
-                    if f.phase == 3 && dx >= size[0] as f32 {
+                    if f.phase == Phase::Active && dx >= size[0] as f32 {
                         let clip = &f.settings.drop[1];
                         self.install_motion(clip.path.clone(), Some(clip.clip.clone()), now)?;
-                        f.phase = 4;
+                        f.phase = Phase::Waiting;
                     }
                     if elapsed >= 500 {
-                        release = f.timer.check(elapsed - 500);
+                        release = f.timer.isOnEvent(elapsed - 500);
                     }
                 }
             }
@@ -425,48 +436,48 @@ impl PassiveObject {
             } => {
                 let clips = &f.settings.factory;
                 let age = now.wrapping_sub(f.born);
-                if self.hp.is_some_and(|x| x <= 0) && f.phase < 5 {
+                if self.hp.is_some_and(|x| x <= 0) && !matches!(f.phase, Phase::Dispatch | Phase::Destroyed) {
                     self.factory_debris();
                     self.stop_motion_sound();
                     if controls {
                         self.destroy()?;
                     }
-                    f.phase = 6;
-                } else if f.phase == 2 && finished
-                    || f.phase == 4
+                    f.phase = Phase::Destroyed;
+                } else if f.phase == Phase::Appearing && finished
+                    || f.phase == Phase::Waiting
                         && age < *life - 2000
                         && now.wrapping_sub(f.started) >= *cooldown
                         && *live < *cap
                 {
-                    let count = if f.phase == 2 { *cap } else { 1 };
-                    if f.phase==2 {self.factory_motion(clips, 0, 1, now)?;}
+                    let count = if f.phase == Phase::Appearing { *cap } else { 1 };
+                    if f.phase==Phase::Appearing {self.factory_motion(clips, 0, 1, now)?;}
                     let effect = clips[4].start(now, 0.)?;
-                    let delay = effect.clock.frame_time_ms(3);
+                    let delay = GetFrameStartTime(&effect.clock, 3);
                     self.attached.push(effect);
-                    f.phase = 3;
+                    f.phase = Phase::Active;
                     f.started = now;
-                    f.timer.configure(f.settings.term, count, false, true);
-                    f.timer.start(now.wrapping_add(delay));
+                    f.timer.setParameter(f.settings.term, count, false, true);
+                    f.timer.resetInstant(now.wrapping_add(delay));
                     self.play_motion_sound(10000, "SPARROW_CREATE_LOOP");
-                } else if f.phase == 3 {
-                    release = f.timer.check(now);
-                    if f.timer.count() == f.timer.limit()
+                } else if f.phase == Phase::Active {
+                    release = f.timer.isOnEvent(now);
+                    if f.timer.count() == f.timer.getEventMaxCount()
                         && f.timer
-                            .previous()
+                            .getLastEventTime()
                             .is_some_and(|t| now.wrapping_sub(t) >= f.settings.after)
                     {
                         self.stop_motion_sound();
                         self.attached.retain(|a|a.path!=clips[4].path);
                         self.attached.push(clips[5].start(now,0.)?);
-                        f.phase = 4;
+                        f.phase = Phase::Waiting;
                     }
-                } else if f.phase == 4 && age >= *life {
+                } else if f.phase == Phase::Waiting && age >= *life {
                     self.factory_motion(clips, 6, 7, now)?;
                     self.factory_debris();
                     self.attack_enabled = true;
                     self.damage_box_enabled = false;
-                    f.phase = 5;
-                } else if f.phase == 5 && finished && controls {
+                    f.phase = Phase::Dispatch;
+                } else if f.phase == Phase::Dispatch && finished && controls {
                     self.destroy()?;
                 }
             }
@@ -481,7 +492,7 @@ impl PassiveObject {
     pub(crate) fn finish_air_delivery(&mut self) -> Result<()> {
         if self.mechanic_air.as_ref().is_some_and(|f| {
             matches!(f.kind, Kind::Drop { .. })
-                && f.timer.count() == f.timer.limit()
+                && f.timer.count() == f.timer.getEventMaxCount()
                 && f.pending.is_empty()
         }) && self.native_controls()
         {
@@ -500,14 +511,14 @@ impl PassiveObject {
             .context("missing air projectile attack")?;
         match &self.definition.class {
             factory::Class::CNTempesterGunBullet(etc) => {
-                atk.damage = parameter as f32;
+                SetCurrentAttackPower(atk, parameter as f32);
                 // 5F7CB0 在挂接直接来源时查机体 +3008，只有狂风经 +FC 选择 ETC 0。
                 if gail_force {
                     self.install_motion(etc.path.clone(), Some(etc.clip.clone()), now)?;
                 }
             }
             factory::Class::CNSparrowBullet(layer) => {
-                atk.damage_bonus = parameter;
+                SetCurrentAttackBonusRate(atk, parameter);
                 let [yaw, pitch, _] = self.motion.spawn.rotation;
                 self.attached
                     .push(layer.start(now, crate::particle::screen_rotation([yaw, pitch]))?);

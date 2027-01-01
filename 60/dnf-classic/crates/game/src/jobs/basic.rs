@@ -1,4 +1,11 @@
 //! 初始职业的动作表与职业状态入口。数值证据见 docs/resources/jobs.md。
+use crate::global::animation::{CurrentAnimationProc, GetCurrentFrameIndex, setCurrentAnimationFromCutomIndex};
+use crate::global::attack::{
+    GetCurrentAttackBonusRate, SetCurrentAttackBonusRate, SetCurrentAttackPower, SetCurrentAttacknUpForce,
+};
+use crate::global::object::GetState;
+use crate::global::skill::{GetAttackBonusRate, GetBonusRateWithPassive, GetLevelData, GetPower, GetSkill};
+use crate::global::state::AddSetStatePacketActiveObject;
 use super::{JumpFrames, at_gunner, fighter, gunner, mage, priest};
 use crate::character::{
     action_entry::{ActionEntryEnvironment, ActionEntryRequest, CommonActionState},
@@ -20,18 +27,19 @@ pub(super) struct LaunchValues<'a> {
 impl LaunchValues<'_> {
     /// 浮空、推力和速度不进入伤害换算。
     pub(super) fn level(&mut self, column: i32) -> i32 {
-        self.skill.level_data(column, self.skill.level, Some(self.modifier))
+        GetLevelData(self.skill, column, self.skill.level, Some(self.modifier))
     }
     /// 武器攻击比例列。
     pub(super) fn percent(&mut self, column: i32) -> i32 {
-        self.skill.attack_percent(column, Some(self.modifier))
+        GetAttackBonusRate(self.skill, column, Some(self.modifier))
     }
     /// 固定攻击力列。
     pub(super) fn damage(&mut self, column: i32) -> i32 {
-        self.skill.fixed_damage(column, Some(self.modifier))
+        GetPower(self.skill, column, Some(self.modifier))
     }
 }
 
+/// 共用起手动作的五张静态表。角色的六种运行时主体由 player::Profession 表示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BasicJob {
     Fighter,
@@ -41,8 +49,13 @@ pub enum BasicJob {
     AtGunner,
 }
 
+/// 各职业只登记一次原编号。显式判别值让编译器检查重号，空号仍由该职业拒收。
 macro_rules! job_state {
-    ($job:ident,$($variant:ident,$code:literal),+) => {
+    (pub enum $job:ident { $($(#[$attr:meta])* $variant:ident = $code:literal),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(i32)]
+        pub enum $job { $($(#[$attr])* $variant = $code,)+ }
+
         impl JobState for $job {
             /// 只在所属职业内解释已确认的状态。
             fn from_native(value: i32) -> Option<Self> {
@@ -50,11 +63,34 @@ macro_rules! job_state {
             }
             /// 状态报文以原职业编号写回。
             fn native_code(self) -> i32 {
-                match self { $(Self::$variant => $code,)+ }
+                self as i32
             }
         }
     };
 }
+/// 5609F0 → 548E20，缺少技能时不提交震屏。负一沿用 SKL 声明的时长。
+pub(super) fn skill_shake(r: &CharacterRuntime, w: &mut crate::passive_object::ObjectWorld, id: i32) {
+    if let Some(skill) = GetSkill(&r.skills, id) {
+        queue_shake(r, w, skill.shake_screen(-1));
+    }
+}
+
+/// 以角色本体为震源，保留攻击方向。独立物件仍按自己的位置提交。
+pub(super) fn queue_shake(
+    r: &CharacterRuntime,
+    w: &mut crate::passive_object::ObjectWorld,
+    shake: Option<[i32; 2]>,
+) {
+    if let Some(shake) = shake {
+        w.outputs.push((
+            0,
+            r.position(),
+            crate::global::object::GetDirection(&r.resources) == MovementDirection::Right,
+            crate::action::Command::Shake(shake),
+        ));
+    }
+}
+
 /// 仅在控制端处理站立、奔跑和可取消的普通攻击。具体技能仍须通过允许表。
 pub(super) fn ground_skill_allowed(
     control: &crate::character::actions::CommonActionControl,
@@ -90,7 +126,13 @@ pub(super) fn request_matched_skill(
     if !input.use_skill(skill, SkillUseOptions::STANDARD)? {
         return Ok(false);
     }
-    Ok(queue.request(state, arguments.to_vec(), 1, true, false))
+    Ok(AddSetStatePacketActiveObject(
+        queue,
+        state,
+        arguments.to_vec(),
+        1,
+        true,
+    ))
 }
 
 /// 7945B3、6F2708、677811 等入口将两列参数换算后写入独立的攻击副本。
@@ -100,16 +142,16 @@ pub(super) fn set_skill_damage(
     fixed: i32,
 ) -> Result<()> {
     let (bonus, damage) = skill_damage_parts(percent, fixed)?;
-    info.damage_bonus = bonus;
-    info.damage = damage as f32;
+    SetCurrentAttackBonusRate(info, bonus);
+    SetCurrentAttackPower(info, damage as f32);
     Ok(())
 }
 
+pub(super) use crate::skill::normalized_power;
+
 /// 77864D…778673 主动攻击与 15h 的定点对象共用整数换算，写入攻击实例时才转单精度。
 pub(super) fn skill_damage_parts(percent: i32, fixed: i32) -> Result<(i32, i32)> {
-    let damage = fixed
-        .wrapping_mul(100)
-        .checked_div(percent)
+    let damage = normalized_power(percent, fixed)
         .context("invalid skill damage percentage")?;
     Ok((percent.wrapping_sub(100), damage))
 }
@@ -120,33 +162,45 @@ pub(super) fn begin_motion(r: &mut CharacterRuntime, motion: usize, attack: u32)
 }
 
 /// +FC → AD9BC0 共用同一主体与装备层，阶段切换只换动作，不重新安装 ATK 或清除命中历史。
-pub(super) fn select_extra_motion(r:&mut CharacterRuntime,index:usize)->Result<()> {
-    let res=&mut r.resources;
-    let body=res.motions.body_motion(crate::character::action_entry::ActionMotion::Extra,index).context("missing extra motion")?;
-    res.motions.select_body(Some(body))?;
+pub(super) fn select_extra_motion(r: &mut CharacterRuntime, index: usize) -> Result<()> {
+    let res = &mut r.resources;
+    setCurrentAnimationFromCutomIndex(&mut res.motions, index)?;
     res.motions.restart(res.now_ms)?;
     res.motions.change_speed(res.animation_percent,res.now_ms)?;
-    res.motions.advance(res.now_ms)?;
+    CurrentAnimationProc(&mut res.motions, res.now_ms)?;
     Ok(())
 }
 
 /// 70E948/6778CB 用追加百分比乘现有倍率，保持此前归一化的固定攻击力容器不变。
-pub(super) fn multiply_skill_damage(attack:&mut crate::attack::AttackInfo,additional:i32) {
-    attack.damage_bonus=additional.wrapping_add(100)
-        .wrapping_mul(attack.damage_bonus.wrapping_add(100))/100-100;
+pub(super) fn multiply_skill_damage(attack: &mut crate::attack::AttackInfo, additional: i32) {
+    let bonus = GetBonusRateWithPassive(GetCurrentAttackBonusRate(attack), Some(additional));
+    SetCurrentAttackBonusRate(attack, bonus);
 }
 
 /// 79426A 格挡和其他职业额外动作共用入口。无攻击资料时清除前一动作的攻击框。
 pub(super) fn begin_extra(r: &mut CharacterRuntime, motion: usize, attack: Option<u32>) -> Result<()> {
     let res = &mut r.resources;
-    r.character.begin_common_entry(r.action.state, res);
+    r.character.begin_common_entry(GetState(&r.action), res);
     r.action.begin_common_entry(res);
-    let body = res
-        .motions
-        .body_motion(crate::character::action_entry::ActionMotion::Extra, motion)
-        .context("job motion missing")?;
-    res.motions.select_body(Some(body))?;
+    setCurrentAnimationFromCutomIndex(&mut res.motions, motion)?;
     res.install_attack_info(attack)
+}
+
+/// 7112B5、712E20 都先选择额外动作，再停轴、停方向、应用同源倍率，最后启动主体时钟。
+pub(super) fn stationary_extra(
+    r: &mut CharacterRuntime,
+    request: ActionEntryRequest,
+    motion: usize,
+    attack: Option<u32>,
+    source: crate::character::movement_control::RateSource,
+) -> Result<()> {
+    begin_extra(r, motion, attack)?;
+    CommonActionState::zero_axes(&mut r.movement, &mut r.physics)?;
+    directions(r, [MovementDirection::Stopped; 2])?;
+    r.movement.SetStaticSpeedInfo(
+        [source as i32; 2], [1000; 2], [1.; 2], &mut r.physics, &mut r.resources,
+    )?;
+    finish_motion(r, request)
 }
 
 /// 职业动作写完运动与攻击参数后，再启动主体时钟与角色回调。
@@ -179,7 +233,7 @@ macro_rules! initial_job {
             }
             /// 连段表不包括最后一段之后的窗口。
             fn combo_accept_frame(&self, _: (), index: i32) -> Result<Option<i32>> {
-                Ok(TABLE.combo.get(index as usize).copied())
+                Ok(TABLE.combo.GetAttackCancelStartFrame(index))
             }
             /// 职业强制技能和公共后跳分别检查对应被动。
             fn set_cancel_availability(
@@ -218,9 +272,30 @@ macro_rules! initial_job {
     };
 }
 pub(super) use {initial_job, job_state};
+/// A750、A751 普攻衔接窗口。只借职业选定的切片，不含最后一击或武器行末尾的填充值。
+#[derive(Clone, Copy, Debug)]
+pub struct AttackCancelFrames(pub(super) &'static [i32]);
+
+#[allow(non_snake_case)]
+impl AttackCancelFrames {
+    /// 77EA80 统计可接下一段的窗口数，最后一击的段号可以等于该数。
+    pub(super) fn GetAttackCancelStartFrameSize(self) -> usize {
+        self.0.len()
+    }
+
+    /// 781950 由当前普攻段号查询衔接起帧。负段号、末段及未开放的段都没有下一次窗口。
+    pub(super) fn GetAttackCancelStartFrame(self, index: i32) -> Option<i32> {
+        self.0.get(usize::try_from(index).ok()?).copied()
+    }
+}
+
+#[cfg(test)]
+#[path = "attack_cancel_frames_test.rs"]
+mod attack_cancel_frames_test;
+
 pub struct ActionTable {
     pub jump: JumpFrames,
-    pub combo: &'static [i32],
+    pub combo: AttackCancelFrames,
     pub dash: i32,
     pub release: [i32; 2],
     pub forward: [i32; 2],
@@ -233,6 +308,8 @@ pub struct Launch {
     pub passive: i32,
     pub arguments: &'static [i32],
     pub motion: usize,
+    /// 主动作之后按职业表顺序预载的其他 CHR 动作，右端不含。
+    pub preload: std::ops::Range<usize>,
     pub attack: usize,
     pub effects: &'static [&'static str],
 }
@@ -250,10 +327,9 @@ impl BasicJob {
     /// 普攻状态通知和连段允许帧共用同一职业资料，静态职业直接使用构造表。
     pub fn normal_attack(self, r: &CharacterRuntime, index: i32, modifier: &crate::skill::SkillModifierChain) -> ActionTable {
         match self {
-            Self::Priest if r.skill_effects.priest_13 => priest::monk::basic_attack::table(r, modifier, index),
-            Self::Priest if priest::exorcist_mastery::force_active(r) => priest::exorcist_mastery::force_table(),
+            Self::Priest => priest::normal_attack(r, index, modifier),
             Self::Mage => mage::normal_attack(r, index),
-            Self::Fighter => fighter::nen_aura::normal_attack(r),
+            Self::Fighter => fighter::normal_attack(r),
             _ => self.table(),
         }
     }
@@ -277,119 +353,22 @@ impl BasicJob {
         control: &crate::character::actions::CommonActionControl,
         input: &mut (impl PlayerSkillInput + CastingSkillValues),
         queue: &mut crate::character::StateRequestQueue,
+        basic_attack: bool,
     ) -> Result<bool> {
-        // 7218DF 保留回旋状态十九的查询，实际允许位由 702420 的三重控制等级门提供。
-        if self.gunner() && control.controlling && control.pause_kind!=PauseKind::Full
-            && control.state.job::<gunner::GunnerState>()==Some(gunner::GunnerState::Windmill)
-            && request_skill(input,queue,gunner::FAST_KNEE,
-                CharacterState::for_job(gunner::GunnerState::FastKnee),&[])? {
-            return Ok(true);
+        match self {
+            Self::Gunner | Self::AtGunner => gunner::process_ground(self, control, input, queue, basic_attack),
+            Self::Fighter => fighter::Fighter::process_ground(control, input, queue),
+            Self::Mage => mage::process_ground(control, input, queue),
+            Self::Priest => priest::process_ground(control, input, queue),
         }
-        if self.gunner() && control.controlling && control.pause_kind!=PauseKind::Full
-            && control.state.job::<gunner::GunnerState>()==Some(gunner::GunnerState::FastKnee)
-            && request_skill(input,queue,gunner::LIFT_SHOT,
-                CharacterState::for_job(gunner::GunnerState::NormalAttackSkill),&[1,gunner::LIFT_SHOT])? {
-            return Ok(true);
-        }
-        // 724EE9 两性共用状态 19 的成功命中窗口，三重控制先查瞬踢。
-        if self.gunner() && control.controlling && control.pause_kind != PauseKind::Full
-            && control.state.job::<gunner::GunnerState>() == Some(gunner::GunnerState::Windmill)
-            && request_skill(input, queue, gunner::at_ranger_sonic::ID,
-                CharacterState::for_job(gunner::GunnerState::AirRaid), &[])? {
-            return Ok(true);
-        }
-        // 6DCCBE 为已学疾风追击的冲刺攻击和状态 55 打开职业强制表，具体仍查 23、47。
-        let fighter_cancel = self == Self::Fighter
-            && control.controlling && control.pause_kind != PauseKind::Full
-            && (control.state == CharacterState::DashAttack
-                || fighter::striker_status::shift_state(control.state)
-                || control.state.job::<fighter::FighterState>() == Some(fighter::FighterState::DashAfterDash));
-        // 736DB8 的龙牙命中开放天击，未命中时由技能的允许位阻止消费。
-        let thrust = self == Self::Mage && control.controlling && control.pause_kind != PauseKind::Full
-            && control.state.job::<mage::MageState>()==Some(mage::MageState::Thrust);
-        if ground_skill_allowed(control) || fighter_cancel || thrust {
-            if self.gunner() && request_skill(input,queue,3,
-                CharacterState::for_job(gunner::GunnerState::Windmill),&[3])? {
-                return Ok(true);
-            }
-            let z = self.launch();
-            if request_skill(input, queue, z.skill, z.state, z.arguments)? {
-                return Ok(true);
-            }
-            // 721739 的 BBQ 也使用膝撞状态，确认抓取后才会进入重火器阶段。
-            if self.gunner() && request_skill(input, queue, 14,
-                CharacterState::for_job(gunner::GunnerState::AerialKnee), &[14])? {
-                return Ok(true);
-            }
-            // 72193F…721999 先于踏射/浮空弹查询公共 FastKnee，普通形态请求状态二十三且不携带参数。
-            if self.gunner() && request_skill(input, queue, gunner::FAST_KNEE,
-                CharacterState::for_job(gunner::GunnerState::FastKnee), &[])? {
-                return Ok(true);
-            }
-            // 721A1B 的普通踏射试探不携带目标，命中回调再发送组合身份。
-            if self.gunner() && request_skill(input, queue, 6,
-                CharacterState::for_job(gunner::GunnerState::TryTread), &[])? {
-                return Ok(true);
-            }
-            match self {
-                Self::Priest => {
-                    return request_skill(
-                        input,
-                        queue,
-                        priest::SMASHER,
-                        priest::smasher::state(),
-                        &[0],
-                    );
-                }
-                Self::Mage => {
-                    let id = mage::MAGIC_MISSILE;
-                    if input.match_skill(id)?.is_some()
-                        && input.use_skill(
-                            id,
-                            SkillUseOptions {
-                                show_alerts: true,
-                                consume_mp: true,
-                                consume_items: true,
-                            },
-                        )?
-                    {
-                        let args = crate::character::casting::Casting::arguments(
-                            id,
-                            input.casting_time(id)?,
-                            input.static_skill_data(id, 0)?,
-                            0,
-                        );
-                        return Ok(queue.request(CharacterState::Casting, args.to_vec(), 1, true, false));
-                    }
-                }
-                Self::Fighter => {
-                    return request_skill(
-                        input,
-                        queue,
-                        fighter::SINGLE_KICK,
-                        CharacterState::for_job(fighter::FighterState::SingleKick),
-                        &[],
-                    );
-                }
-                Self::Gunner | Self::AtGunner => {
-                    return gunner::ranger::request(input,queue);
-                }
-            }
-        }
-        Ok(false)
     }
     /// 装载职业声明引用的 ANI 和 ATK，保留原 etc 下标。
     pub fn load(self, runtime: &mut CharacterRuntime, archive: &Archive) -> Result<u32> {
         let z = self.launch();
         let res = &mut runtime.resources;
         res.motions.load_extra(archive, z.motion, res.now_ms)?;
-        if self == Self::Mage {
-            res.motions.load_extra(archive, 0, res.now_ms)?;
-        }
-        if self.gunner() {
-            for index in 0..=8 {
-                res.motions.load_extra(archive, index, res.now_ms)?;
-            }
+        for index in z.preload {
+            res.motions.load_extra(archive, index, res.now_ms)?;
         }
         res.load_attack(
             archive,
@@ -397,44 +376,51 @@ impl BasicJob {
         )?
         .context("job attack missing")
     }
-    /// 原各入口对当前攻击资料副本写入等级列，动作状态保留职业值。
-    pub fn enter(
+    /// 沿用职业原状态号，只有职业动作能决定起手、附层以及是否保留下一帧工作。
+    pub(super) fn enter(
         self,
         r: &mut CharacterRuntime,
         request: ActionEntryRequest,
         attack: u32,
         modifier: &mut crate::skill::SkillModifierChain,
+        effects: &mut super::player::PlayerEffects,
     ) -> Result<LaunchPhase> {
-        let z = self.launch();
+        match self {
+            Self::Fighter => fighter::onSetState_LiftUpper(r, request, attack, modifier, effects),
+            Self::Gunner | Self::AtGunner => {
+                gunner::onSetState_AerialKnee(self, r, request, attack, modifier, effects)
+            }
+            Self::Mage => mage::onSetState_UpperSwing(r, request, attack, modifier, effects),
+            Self::Priest => priest::onSetState_AntiairUpper(r, request, attack, modifier),
+        }
+    }
+}
+impl Launch {
+    /// 原 6F02CB、70DA8A 等入口共用的安装顺序。职业直接在本次 ATK 上解释等级列。
+    pub(super) fn begin(
+        self,
+        r: &mut CharacterRuntime,
+        request: &ActionEntryRequest,
+        attack: u32,
+        modifier: &mut crate::skill::SkillModifierChain,
+        source: crate::character::movement_control::RateSource,
+        columns: impl FnOnce(&mut LaunchValues<'_>, &mut crate::attack::AttackInfo) -> (i32, i32, i32, f32),
+    ) -> Result<()> {
         ensure!(
-            request.state == z.state && request.arguments == z.arguments,
+            request.state == self.state && request.arguments == self.arguments,
             "invalid job state or arguments"
         );
-        begin_motion(r, z.motion, attack)?;
-        let skill = r.skills.skills.get(&z.skill).context("job skill missing")?;
-        let mut value = LaunchValues { skill, modifier };
+        begin_motion(r, self.motion, attack)?;
+        let skill = GetSkill(&r.skills, self.skill).context("job skill missing")?;
         let res = &mut r.resources;
         let info = &mut res.motions.attack;
-        let (percent, fixed, lift, rate) = match self {
-            Self::Fighter => fighter::parameters(&mut value),
-            Self::Gunner | Self::AtGunner => gunner::parameters(&mut value),
-            Self::Mage => mage::parameters(&mut value, info),
-            Self::Priest => priest::parameters(&mut value),
-        };
+        let (percent, fixed, lift, rate) = columns(&mut LaunchValues { skill, modifier }, info);
         set_skill_damage(info, percent, fixed)?;
-        info.lift_up = lift;
+        SetCurrentAttacknUpForce(info, lift);
         CommonActionState::zero_axes(&mut r.movement, &mut r.physics)?;
-        let source = if self.gunner() { 3 } else { 2 };
-        r.movement
-            .set_rates([source; 2], [1000; 2], [rate; 2], &mut r.physics, res)?;
-        let phase = match self {
-            Self::Fighter => fighter::start(r)?,
-            Self::Gunner | Self::AtGunner => gunner::start(r, self == Self::AtGunner)?,
-            Self::Mage => mage::start(r)?,
-            Self::Priest => priest::start(r)?,
-        };
-        finish_motion(r, request)?;
-        Ok(phase)
+        r.movement.SetStaticSpeedInfo(
+            [source as i32; 2], [1000; 2], [rate; 2], &mut r.physics, res,
+        )
     }
 }
 impl BasicJob {
@@ -443,10 +429,7 @@ impl BasicJob {
         match self {
             Self::Fighter => r.refresh_availability(&fighter::CNFighter),
             Self::Gunner => r.refresh_availability(&gunner::CNGunner),
-            Self::Mage => {
-                r.refresh_availability(&mage::CNMage)?;
-                mage::battle_mage::teana::refresh_skills(r)
-            }
+            Self::Mage => mage::refresh_availability(r),
             Self::Priest => r.refresh_availability(&priest::CNPriest),
             Self::AtGunner => r.refresh_availability(&at_gunner::CNAtGunner),
         }
@@ -458,12 +441,22 @@ impl BasicJob {
 pub(super) enum LaunchPhase {
     #[default]
     Complete,
-    LiftUpper,
-    AerialKnee,
-    UpperSwing(MovementDirection),
-    AntiairUpper,
+    Fighter(fighter::LiftUpper),
+    Gunner(gunner::AerialKnee),
+    Mage(mage::UpperSwing),
+    Priest(priest::AntiairUpper),
 }
 impl LaunchPhase {
+    /// 状态重入也丢弃待处理阶段，只摘当前动作的非持久层。
+    pub(super) fn leave(
+        &mut self, job: BasicJob, r: &CharacterRuntime, effects: &mut super::player::PlayerEffects,
+    ) {
+        *self = Self::Complete;
+        if GetState(&r.action) == job.launch().state {
+            effects.clear_layers_from(0);
+        }
+    }
+
     /// 公共角色完成时钟更新后，职业按状态时间或实际主体帧推进一次。
     pub fn update(
         &mut self,
@@ -474,25 +467,16 @@ impl LaunchPhase {
         let Some(body) = r.resources.motions.motion_snapshot() else {
             return Ok(());
         };
-        let elapsed = r
-            .resources
-            .now_ms
-            .wrapping_sub(r.resources.state_started_ms);
-        match *self {
-            Self::LiftUpper if fighter::swing(r, elapsed)? => {}
-            Self::AerialKnee if gunner::kick(r, body.frame)? => {}
-            Self::UpperSwing(vertical) if mage::swing(r, vertical, body.frame)? => {}
-            Self::AntiairUpper => {
-                let crate::character::weapon::WeaponSubType::Priest(kind) = weapon else {
-                    anyhow::bail!("invalid antiair upper weapon");
-                };
-                if !priest::swing(r, effects, kind, body.frame)? {
-                    return Ok(());
-                }
-            }
-            _ => return Ok(()),
+        let done = match self {
+            Self::Complete => return Ok(()),
+            Self::Fighter(action) => action.onProc_LiftUpper(r)?,
+            Self::Gunner(action) => action.onProc_AerialKnee(r, GetCurrentFrameIndex(&body))?,
+            Self::Mage(action) => action.onProc_UpperSwing(r, GetCurrentFrameIndex(&body))?,
+            Self::Priest(action) => action.onProc_AntiairUpper(r, effects, weapon, GetCurrentFrameIndex(&body))?,
+        };
+        if done {
+            *self = Self::Complete;
         }
-        *self = Self::Complete;
         Ok(())
     }
 }
@@ -513,7 +497,7 @@ pub(super) fn decelerate_axis(
     diagonal_speed: i32,
     acceleration: i32,
 ) -> Result<()> {
-    r.movement.set_axis_parameters(
+    r.movement.SetStaticMoveInfo(
         axis,
         MovementAxisControl {
             parameters: MovementAxisParameters {

@@ -1,4 +1,5 @@
 //! 5100F0 的精英元素和 +26F0 属性序列。仅在建怪时推进房间种子，不依赖帧率和控制权。
+use crate::global::attack::GetAttackType;
 use super::{Doc, Monster, State, native_rtti};
 use crate::random::next_15_bits;
 
@@ -131,7 +132,7 @@ impl MonsterDisplay {
         &self,
         values: &mut dnf_pvf::monster::BaseParameter,
         rates: &mut health::Rates,
-        resistances: &mut [i32; 18],
+        resistances: &mut [i32; ActiveStatus::ALL.len()],
         down: &mut Option<Motion>,
     ) {
         if self.element.is_none() {
@@ -158,14 +159,17 @@ impl MonsterDisplay {
         {
             for clip in [&mut motion.clip, &mut motion.body_clip] {
                 if let Some(last) = Arc::make_mut(clip).frames.last_mut() {
-                    last.delay_ms = 0;
+                    crate::global::animation::SetFrameDelayTime(last, 0);
                 }
             }
         }
         // 92ABC0 将抗性列转为异常编号。510B34 跳过武器破坏、非异常属性和编号大于 15 的项。
         if self.option(27) {
-            for (id, value) in resistances.iter_mut().enumerate() {
-                if matches!(id, 0..=9 | 11 | 15) {
+            for (kind, value) in ActiveStatus::ALL.into_iter().zip(resistances) {
+                if kind <= ActiveStatus::Confuse
+                    && kind != ActiveStatus::WeaponBreak
+                    && kind.resistance_tag().is_some()
+                {
                     *value = value.wrapping_add(100i32.wrapping_sub(*value) / 4);
                 }
             }
@@ -177,8 +181,8 @@ impl MonsterDisplay {
         if self.properties.is_empty() {
             return false;
         }
-        (attack.attack_type == 1 && self.option(0))
-            || (attack.attack_type == 0 && self.option(1))
+        (GetAttackType(attack) == 1 && self.option(0))
+            || (GetAttackType(attack) == 0 && self.option(1))
             || attack.elemental_properties.iter().any(|&e| match e {
                 0..=3 => self.option([4, 5, 7, 6][e as usize]),
                 _ => false,
@@ -274,34 +278,5 @@ impl Monster {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 与 test_monster_overhead.py 隔离执行的 926B40、929270 比较完整编号序列。
-    #[test]
-    fn champion_properties() -> anyhow::Result<()> {
-        let data: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../docs/resources/evidence/monster-overhead.json"
-        ))?;
-        assert_eq!(serde_json::json!(PROPERTIES), data["properties"]);
-        for sample in data["samples"].as_array().unwrap() {
-            let mut script = String::from("[common champion elemental property] ");
-            for id in sample["elements"].as_array().unwrap() {
-                let name = ["fire", "water", "dark", "light", "no"][id.as_u64().unwrap() as usize];
-                script.push_str(&format!("`[{name} element]` "));
-            }
-            script.push_str("[/common champion elemental property]");
-            let doc = Doc::parse(script.as_bytes())?;
-            let codes: Vec<u32> = serde_json::from_value(sample["declared"].clone())?;
-            let (element, result) = select(
-                &doc,
-                sample["level"].as_u64().unwrap() as u8,
-                sample["seed"].as_u64().unwrap() as u32,
-                &codes,
-            );
-            assert_eq!(element, sample["element"]);
-            assert_eq!(serde_json::json!(result), sample["codes"]);
-        }
-        Ok(())
-    }
-}
+#[path = "champion_test.rs"]
+mod tests;

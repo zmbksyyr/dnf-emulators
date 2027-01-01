@@ -1,4 +1,35 @@
 //! 618E2A 的跳转表在实例化时选择派生类，不能按文件名或是否有字符串表推测。
+use crate::jobs::constants::{fighter as fighter_id, job, mage as mage_id};
+use crate::global::animation::{
+    CreateAnimation, GetAnimationFrameIndex, GetFrameStartTime, IsEnd, ProcAnimation,
+    SetfRotateAngle,
+};
+use crate::global::attack::{
+    SetCurrentAttackBonusRate, SetCurrentAttackDirection, SetCurrentAttackPower,
+};
+use crate::global::motion::GetUniformVelocity;
+use crate::global::object::{GetState, GetZPos};
+use crate::global::skill::GetIntData;
+use crate::global::status::ReleaseActiveStatus;
+
+// OBJ 表使用 DWORD，协议模板使用 WORD。在工厂入口扩宽，不截掉未知模板的高位。
+use dnf_protocol::peer::SpitfireObject;
+const SPIRAL_NEN: u32 = nen_guard::SPIRAL_NEN as u32;
+const NEN_GUARD: u32 = nen_guard::NEN_GUARD as u32;
+const ROSE_MANAGER: u32 = spitfire_squad_rose::ROSE_MANAGER as u32;
+const ROSE_FIRST: u32 = spitfire_squad_rose::ROSE_FIRST as u32;
+const ROSE_LAST: u32 = spitfire_squad_rose::ROSE_LAST as u32;
+const SPEAR_OF_VICTORY: u32 = crate::jobs::player::SPEAR_OF_VICTORY as u32;
+const GAEBOLG_PUNCH: u32 = dnf_protocol::peer::GAEBOLG_PUNCH as u32;
+const DOUBLE_GUNHAWK: u32 = PassiveObject::DOUBLE_GUNHAWK as u32;
+const G0_BODY: u32 = dnf_protocol::peer::G0_BODY as u32;
+pub(super) const G0_MISSILE: u32 = dnf_protocol::peer::G0_MISSILE as u32;
+pub(super) const G0_LASER: u32 = dnf_protocol::peer::G0_LASER as u32;
+const FLASH_MINE: u32 = SpitfireObject::FlashMine as u32;
+const FLASH_EXPLOSION: u32 = SpitfireObject::FlashExplosion as u32;
+const C4_REMOTE: u32 = SpitfireObject::C4Remote as u32;
+const NIEL_SCOPE: u32 = SpitfireObject::NielScope as u32;
+const NIEL_HIT: u32 = SpitfireObject::NielHit as u32;
 use super::*;
 use crate::character::active_status::ActiveStatus;
 use warning::Falling;
@@ -7,7 +38,7 @@ type IceWaveParticles = Box<[Arc<crate::particle_scene::GraphicSource>; 3]>;
 
 /// 44ED96…44EE10 在 108C430、108C434、108C438 登记全局发射器，鬼剑士与精灵献祭共用。
 fn ice_wave_particles(pvf: &Archive) -> Result<IceWaveParticles> {
-    let particle = |suffix: &str| crate::particle_scene::GraphicSource::load(
+    let particle = |suffix: &str| crate::global::particle::CreateParticleCreater(
         pvf, &format!("passiveobject/character/swordman/particle/icewaveparticle{suffix}.ptl"));
     Ok(Box::new([particle("smoke")?, particle("")?, particle("star")?]))
 }
@@ -19,11 +50,11 @@ impl PassiveObject {
         // 6C9310 在原 4AAE90 前检查结束位，6C9290 的落地命中音不等待接收 17。
         match self.definition.class {
             // 6617AA…6617CB 队员单独观察离场 ANI 的结束位。管理者可能已按 SD 期限先行注销。
-            Class::CNBlackRose(_) if self.received_state == Some(5)
-                && self.animation.as_ref().is_some_and(|a| a.finished) => return self.destroy_with_request(false),
-            Class::CNBoneOnLand if self.animation.as_ref().is_some_and(|a| a.finished)
+            Class::CNBlackRose(_) if self.received_state == Some(spitfire_squad_rose::ROSE_EXIT)
+                && self.animation.as_ref().is_some_and(|a| IsEnd(a)) => return self.destroy_with_request(false),
+            Class::CNBoneOnLand if self.animation.as_ref().is_some_and(|a| IsEnd(a))
                 && self.native_controls() => return self.destroy(),
-            Class::CNFallingBone(_) if self.position()[2] <= 0 && !self.class_emitted => {
+            Class::CNFallingBone(_) if GetZPos(self) <= 0 && !self.class_emitted => {
                 self.class_emitted = true;
                 self.class_sound("BONE_HIT_01");
             }
@@ -48,8 +79,13 @@ impl PassiveObject {
         self.prepare_sunken();
         self.advance_overgrowth(self.last)?;
         self.advance_temporary()?;
-        if self.dead {return Ok(());}
-        let frame = self.animation.as_ref().and_then(|a| a.frame);
+        if self.dead {
+            return Ok(());
+        }
+        let frame = self
+            .animation
+            .as_ref()
+            .and_then(|a| GetAnimationFrameIndex(a));
         if self.definition.index == 814 {
             self.update_water_drop()?;
         } else if self.definition.map_native.is_some() && let Some(frame) = frame {
@@ -90,14 +126,21 @@ impl PassiveObject {
             20031=>return Ok(()),
             _=>anyhow::bail!("invalid blood blast object"),
         };
-        self.attack.as_mut().context("missing blast attack")?.lift_up=skill.static_data(column,Some(modifier));
-        let count=skill.static_data(0,Some(modifier));
-        if count>1 {
-            let a=self.animation.as_ref().context("missing blast motion")?;
-            let start=a.frame_time_ms(first);
-            let interval=(a.frame_time_ms(last)-start)/count;
-            ensure!(interval>0,"invalid blast interval");
-            self.hit_reset=Some((self.motion.spawn.at.wrapping_add(start+interval),interval,(count-1).try_into()?));
+        self.attack
+            .as_mut()
+            .context("missing blast attack")?
+            .lift_up = GetIntData(skill, column, Some(modifier));
+        let count = GetIntData(skill, 0, Some(modifier));
+        if count > 1 {
+            let a = self.animation.as_ref().context("missing blast motion")?;
+            let start = GetFrameStartTime(a, first);
+            let interval = (GetFrameStartTime(a, last) - start) / count;
+            ensure!(interval > 0, "invalid blast interval");
+            self.hit_reset = Some((
+                self.motion.spawn.at.wrapping_add(start + interval),
+                interval,
+                (count - 1).try_into()?,
+            ));
         }
         Ok(())
     }
@@ -162,7 +205,7 @@ impl PassiveObject {
     pub fn grand_wave_alpha(&self, now: i32) -> Option<u8> {
         if !matches!(self.definition.class, Class::GrandWave(_)) { return None; }
         let remaining = self.particle.as_ref()?.life? - self.motion.elapsed_ms(now);
-        Some(crate::numeric::truncate_i32(crate::random::interpolate_range(0., 255., remaining, 200)) as u8)
+        Some(GetUniformVelocity(0., 255., remaining, 200) as u8)
     }
 
     /// 645F00 是 D74FEC 的 +264，645F30 和 646080 经 +2B8 访问所有者装备。
@@ -174,14 +217,14 @@ impl PassiveObject {
     pub(crate) fn before_contact(&mut self, random: impl FnOnce() -> u32) {
         if (self.illusion_contact() || matches!(self.definition.class,Class::CNSwordRain(_)))
             && let Some(attack) = &mut self.attack {
-            attack.attack_direction = (random() % 3) as i32;
+            SetCurrentAttackDirection(attack, (random() % 3) as i32);
         }
     }
 
     /// 645EB0 将 15 的四字节动画速度恢复到主体，动作结束由 OBJ 销毁条件处理。
     pub(crate) fn illusion_melee(&mut self, speed: f32, now: i32) -> Result<()> {
         ensure!(matches!(self.definition.class, Class::IllusionMelee), "unexpected illusion object");
-        self.animation.as_mut().context("missing illusion clip")?.change_speed(speed, now)?;
+        self.animation.as_mut().context("missing illusion clip")?.setSpeedRate(speed, now)?;
         Ok(())
     }
 
@@ -478,13 +521,13 @@ impl Class {
             21020 => Self::CNPoisonMasteryBlood,
             21029 => Self::CNJunkSpinObject,
             21006 => Self::CNEnergyField,
-            21007 => Self::CNSpiralNen(super::nen_guard::SpiralTail::load(pvf)?),
+            SPIRAL_NEN => Self::CNSpiralNen(super::nen_guard::SpiralTail::load(pvf)?),
             21021 => Self::CNNenFlowerBlast(super::nen_flower::Clips::load(pvf,owner,d)?),
             // 613A3E → 5F7870，D6942C 继承 4AAE90。未声明销毁条件，透明末帧保留身份。
             21022 => Self::CNStrongestLowKickSub,
             // 61377E → 5F3560，D5FC9C 的独立命中历史。
             21009 => Self::CNClosePunchSub,
-            21010 => Self::CNNenGuard(Box::new(super::nen_guard::Guard::layers(pvf, owner, d)?)),
+            NEN_GUARD => Self::CNNenGuard(Box::new(super::nen_guard::Guard::layers(pvf, owner, d)?)),
             // 613382 → 5F23F0。原类的首帧尘土独立登记，不能与冲击波共享寿命。
             21001 | 21003 | 21008 | 21016 => Self::CNSuplexSub(super::grappler::clips(pvf,index)?),
             21012 => Self::CNGrabCannonSub,
@@ -499,7 +542,7 @@ impl Class {
             21013 => {
                 let dust=EffectClip::load(pvf,"passiveobject/character/fighter/animation/blockbusterdust.ani")?;
                 let glow=EffectClip::load(pvf,"passiveobject/character/fighter/animation/blockbusterpieceglow.ani")?;
-                let mut pieces=crate::particle_scene::GraphicSource::load(pvf,"passiveobject/character/fighter/particle/blockbusterpiece.ptl")?;
+                let mut pieces=crate::global::particle::CreateParticleCreater(pvf,"passiveobject/character/fighter/particle/blockbusterpiece.ptl")?;
                 Arc::make_mut(&mut pieces).oriented_layer(glow.path,glow.clip,-1,f32::from_bits(0x4048f5c3));
                 Self::CNBlockBusterSub(dust,pieces)
             }
@@ -545,9 +588,9 @@ impl Class {
             30545=>Self::CNNugolNeedle(d.motions.iter().map(|name|AttachedClip::load(pvf,owner,name,0,0)).collect::<Result<_>>()?),
             8663 | 30544 => Self::CNNugolBall(Box::new(super::nugol_ball::Resources::load(pvf,owner,d)?)),
             // 5F7950 → 6753E0，本次只安装已核对参数的无属性手雷。
-            22269 | 22271 | 22272 => Self::CNG0(super::at_mechanic::Resources::load(pvf, owner, d, index)?),
-            22228 => Self::CNGaebolgPunch(super::mechanic_gaebolg::Resources::load(pvf,owner,d)?),
-            22247..=22252 => Self::GSeries(Box::new(super::mechanic_gseries::Resources::load(pvf,owner,d,index)?)),
+            G0_BODY | G0_MISSILE | G0_LASER => Self::CNG0(super::at_mechanic::Resources::load(pvf, owner, d, index)?),
+            GAEBOLG_PUNCH => Self::CNGaebolgPunch(super::mechanic_gaebolg::Resources::load(pvf,owner,d)?),
+            mechanic_gseries::CORONA_MANAGER..=mechanic_gseries::DRONE => Self::GSeries(Box::new(super::mechanic_gseries::Resources::load(pvf,owner,d,index)?)),
             22209 | 22258 => Self::CNNapalmBomb(super::spitfire_napalm::Resources::load(pvf,owner,d,index==22258)?),
             22210 | 22259 => Self::CNNapalmBombExplosion(Box::new(AttachedClip::load(pvf,owner,
                 d.motions.first().context("missing NapalmBombExplosion layer")?,0,-1)?)),
@@ -574,31 +617,31 @@ impl Class {
             30513 => Self::CNBubbleBullet(super::vapor::Bubble::load(pvf,owner,d)?),
             30517 => Self::CNVehomosNenGuard(super::nen_guard::Guard::load(pvf, owner, d)?),
             30514 => Self::CNSteamChaser(super::vapor::Steam::load(pvf,owner,d)?),
-            22244 => Self::CNC4Remote(super::spitfire_tactical::c4::Remote::load(pvf,owner,d)?),
-            22245 => Self::CNNielSnipingScope(super::spitfire_tactical::niel::Scope::load(pvf,owner,d)?),
-            22246 => Self::CNNielSnipingHit(super::spitfire_tactical::niel::Hit::load(pvf,owner,d)?),
-            22242 => Self::CNFlashMine(super::spitfire_tactical::FlashMine::load(pvf,owner,d)?),
+            C4_REMOTE => Self::CNC4Remote(super::spitfire_tactical::c4::Remote::load(pvf,owner,d)?),
+            NIEL_SCOPE => Self::CNNielSnipingScope(super::spitfire_tactical::niel::Scope::load(pvf,owner,d)?),
+            NIEL_HIT => Self::CNNielSnipingHit(super::spitfire_tactical::niel::Hit::load(pvf,owner,d)?),
+            FLASH_MINE => Self::CNFlashMine(super::spitfire_tactical::FlashMine::load(pvf,owner,d)?),
             22206 => Self::CNUraniumBomb(super::launcher_bomb::Uranium::load(pvf,owner,d)?),
             22240 | 22260 => Self::CNStinger(super::launcher_bomb::Main::load(pvf,owner,d)?),
             22241 | 22261 => Self::CNStingerSub(super::launcher_bomb::Sub::load(pvf,owner,d,index == 22261)?),
-            22254 => Self::CNDoubleGunhawk(super::ranger_hawk::Clips::load(pvf)?),
+            DOUBLE_GUNHAWK => Self::CNDoubleGunhawk(super::ranger_hawk::Clips::load(pvf)?),
             22270 => Self::CNAncientTrigger(super::at_launcher::Resources::load(pvf, owner, d)?),
             22207 => Self::CNTreadShootSub,
             // 610710 → 603B00，六个入口共用 CNVeiledCut。
             22263..=22268 => Self::CNVeiledCut,
-            22273 | 22274 => Self::TwinBlade(super::at_ranger::Blade::load(pvf, index==22274)?),
-            22275..=22277 => Self::TwinBullet(EffectClip::load(pvf,
+            TWIN_BLADE | TWIN_TRACE => Self::TwinBlade(super::at_ranger::Blade::load(pvf, index==TWIN_TRACE)?),
+            TWIN_GUN..=TWIN_JUMP_GUN => Self::TwinBullet(EffectClip::load(pvf,
                 "passiveobject/character/gunner/animation/twingunblade/gunhit.ani")?),
-            22229 => Self::CNBlackRoseManager(super::spitfire_squad_rose::Manager::load(pvf)?),
-            22230..=22233 => Self::CNBlackRose(super::spitfire_squad_rose::Member::load(pvf,owner,d)?),
+            ROSE_MANAGER => Self::CNBlackRoseManager(super::spitfire_squad_rose::Manager::load(pvf)?),
+            ROSE_FIRST..=ROSE_LAST => Self::CNBlackRose(super::spitfire_squad_rose::Member::load(pvf,owner,d)?),
             22234 => Self::CNBlackRoseBulletShotGun,
             22235 => Self::CNBlackRoseBulletRifle,
-            22236 => Self::CNBlackRoseBulletGrenade(super::spitfire_squad_rose::Grenade::load(pvf,owner,d)?),
+            spitfire_squad_rose::ROSE_GRENADE => Self::CNBlackRoseBulletGrenade(super::spitfire_squad_rose::Grenade::load(pvf,owner,d)?),
             22253 => Self::CNCrossShoot,
             8172 | 22205 | 30423 => Self::CNDropBomb(super::drop_bomb::Resources::load(pvf,owner,index,d)?),
             30068 | 30069 | 48009 => Self::CNSunkenRock(super::sunken::Resources::load(pvf,owner,d)?),
             // 60FD60、6CCE00：同类两份 OBJ 共用原 PoisonBug.ptl，创建参数传给发射器方向。
-            30349 | 30350 => Self::CNPoisonBug(crate::particle_scene::GraphicSource::load(
+            30349 | 30350 => Self::CNPoisonBug(crate::global::particle::CreateParticleCreater(
                 pvf, "passiveobject/monster/monsterflower/particle/poisonbug.ptl")?),
             // 5F0670、5EC690：创建参数覆盖本实例攻击力，前两份地面附层和可选的闪光分开绘制。
             30022 | 50590 => Self::CNFlyBombSub(
@@ -634,7 +677,7 @@ impl Class {
             // 61592D→61ADFC。附加区由 CNPriest 和收到的 15 共用。
             24004 => Self::CNDeflectWall,
             24005 => Self::CNFlashGlobe,
-            24022 => Self::CNSpearOfVictory,
+            SPEAR_OF_VICTORY => Self::CNSpearOfVictory,
             24023 => Self::CNHammerOfContrition,
             24026 => Self::CNJudgement,
             24002 => {
@@ -645,7 +688,7 @@ impl Class {
             }
             // 5FBD90、5FCA90 的参数分别是百分比修正和固定伤害。
             20015 => Self::TombStone(Box::new(tombstone::skill(pvf)?)),
-            20045 | 20046 => Self::KallaShadow(Box::new([
+            n if u16::try_from(n).is_ok_and(|id| super::kalla::SHADOWS.contains(&id)) => Self::KallaShadow(Box::new([
                 EffectClip::load(pvf, "character/swordman/effect/animation/kalla/expeffect1.ani")?,
                 EffectClip::load(pvf, "character/swordman/effect/animation/kalla/expeffect2.ani")?,
             ])),
@@ -744,18 +787,18 @@ impl Class {
                     paths
                         .iter()
                         .map(|p| {
-                            crate::particle_scene::GraphicSource::load(pvf, &p.to_ascii_lowercase())
+                            crate::global::particle::CreateParticleCreater(pvf, &p.to_ascii_lowercase())
                         })
                         .collect::<Result<_>>()?,
                     0..0,
                 )
             }
             // 605985、D8D598。烟雾按导弹背后的偏移持续产生，运动 PTL 仍由投掷者提供。
-            30200 => Self::AraclothoMissile(crate::particle_scene::GraphicSource::load(
+            30200 => Self::AraclothoMissile(crate::global::particle::CreateParticleCreater(
                 pvf, "passiveobject/monster/spider/particle/bossmissilesmog.ptl",
             )?),
             // 61861A 和 6186D3 均为有时限地火，6B7910 两种样式共用同一粒子。
-            8176 | 30046 | 30051 | 30052 | 40003 | 40006 => Self::EarthFire(crate::particle_scene::GraphicSource::load(
+            8176 | 30046 | 30051 | 30052 | 40003 | 40006 => Self::EarthFire(crate::global::particle::CreateParticleCreater(
                 pvf,
                 "passiveobject/common/particle/firemissileparticlefloor.ptl",
             )?),
@@ -766,7 +809,9 @@ impl Class {
                 let child=d.int_data.first().copied().unwrap_or(0xffff);
                 Self::CNCreateOnDestroyObject(if child==0xffff{None}else{Some(ObjectDefinition::load(pvf,child.try_into()?)?.into())},d.int_data.get(1).copied().unwrap_or_default())
             }
-            30110 => Self::CNThrowWebByMonster(Box::new(crate::skill::CNRDSkill::new(52,crate::skill::learning::load(pvf,1,52)?))),
+            30110 => Self::CNThrowWebByMonster(Box::new(crate::skill::learning::load_skill(
+                pvf, job::FIGHTER, fighter_id::WEB,
+            )?)),
             // 60AA60 和 60A9F0 共用 6B7FC0，+390 对创建者和队伍的处理不同。
             30322 => Self::CNOlreksExplosiveOil(super::explosive_oil::Definition::load(pvf,index,owner,d)?),
             50755 | 50756 => Self::CNBentinckExplosiveOil(super::explosive_oil::Definition::load(pvf,index,owner,d)?),
@@ -805,7 +850,7 @@ impl Class {
                     .collect::<Result<Vec<_>>>()?;
                 ensure!(!clips.is_empty(), "missing tracking wave animations");
                 let path = relative(owner, "Particle/IceWaveMovePath.ptl")?;
-                let doc = ParticleDocument::parse_for_playback(&pvf.read(&path)?)?;
+                let doc = crate::global::particle::GetParticleInfo(pvf, &path)?;
                 ensure!(doc.diagnostics.is_empty(), "invalid IceWaveMovePath");
                 Self::TrackingIceWave(clips, Arc::new(doc))
             }
@@ -825,7 +870,9 @@ impl Class {
             30540 => Self::CNHeadlessSkeletonHead,
             30065 | 30321 | 40007 => Self::RedRock,
             // 68C85F 直接查 5658E0(3,3)，ACT 的创建者也可以是没有职业技能表的怪物。
-            23001 => Self::Decoy(Box::new(crate::skill::CNRDSkill::new(3,crate::skill::learning::load(pvf,3,3)?))),
+            23001 => Self::Decoy(Box::new(crate::skill::learning::load_skill(
+                pvf, job::MAGE, mage_id::WARP_ON_DAMAGE,
+            )?)),
             23008 => {
                 let [moving, _, fire, ..] = d.motions.as_slice() else {
                     anyhow::bail!("missing JOL motions")
@@ -864,7 +911,10 @@ impl Class {
             23002..=23006|23037=>Self::CNChaser(mage::ChaserDefinition::load(pvf,owner,&d.motions,index)?),
             23030=>Self::CNChasersExplosion(EffectClip::load(pvf,"passiveobject/character/mage/animation/chasersexplosion/exp.ani")?),
             23023 => Self::FlameStrike(mage::FlameDefinition::load(pvf,owner,&d.motions)?),
-            23047..=23049|23052..=23054|23056|23058|23062|23063|23065..=23067=>Self::Device(mage::DeviceDefinition::load(pvf,index,owner,&d.motions)?),
+            device::ANTI_GRAVITY_STARTER..=23049
+            | device::MEGA_DRILL..=device::FLUORE_COLLIDER
+            | device::HEATING_FURNACE | 23058 | device::FLUORE_RASA | device::LANTERN_FACTORY
+            | device::FROST_SPIN_MACHINE..=device::FUSION_END => Self::Device(mage::DeviceDefinition::load(pvf,index,owner,&d.motions)?),
             23020..=23022|23027=>Self::Storm(mage::StormDefinition::load(pvf,index,owner,&d.motions)?),
             23033..=23036 => Self::CNElementalShower(mage::ShowerDefinition::load(pvf,owner,d)?),
             21024..=21027 => Self::MountSub(EffectClip::load(
@@ -989,7 +1039,7 @@ impl Class {
                 Self::ShootingStar(Arc::new(ObjectDefinition::load(pvf, index + 1)?))
             }
             // 618743、6BBFAD 的模式 1 跳过随机派生，仍插值攻击力并在主体结束后回收。
-            30067 | 30363 | 40005 | 40008 | 48031 => Self::ShootingStarExplosion,
+            n if super::shooting_star_explosion(n) => Self::ShootingStarExplosion,
             48045 | 48049 | 48053 => Self::SnowFall,
             1070
             | 8175
@@ -1003,7 +1053,7 @@ impl Class {
             | 22226
             | 22227
             | 22239
-            | 22243
+            | FLASH_EXPLOSION
             | 22257
             | 22262
             | 23016
@@ -1082,7 +1132,7 @@ pub(super) fn level_value(values: &[i32], level: i32, i: usize) -> f64 {
 /// 6BAF4C、6BEED0 都写入 +5D8 内攻击力、首个异常概率和等级，保留 ATK 中的种类和时长。
 pub(super) fn interpolate_attack(attack: &mut AttackInfo, level: i32, values: &[i32]) {
     let pair = |i| level_value(values, level, i);
-    attack.damage = pair(1) as f32;
+    SetCurrentAttackPower(attack, pair(1) as f32);
     attack.active_status[0].probability = pair(3) as f32;
     attack.active_status[0].level = crate::numeric::truncate_i32(pair(5));
 }
@@ -1091,8 +1141,8 @@ impl ThunderBolt {
     fn install(&self, attack: &mut AttackInfo, level: i32, values: &[i32]) {
         match self {
             Self::Interpolate => interpolate_attack(attack, level, values),
-            Self::Damage => attack.damage = level as f32,
-            Self::Bonus => attack.damage_bonus = level,
+            Self::Damage => SetCurrentAttackPower(attack, level as f32),
+            Self::Bonus => SetCurrentAttackBonusRate(attack, level),
             Self::EarthQuake(_) => {}
         }
     }
@@ -1273,15 +1323,25 @@ impl PassiveObject {
             let angle=super::projectile_direction(origin,target.position);
             self.motion.right=!(90<angle && angle<270);
             let angle=if self.motion.right{angle}else{180-angle};
-            self.gunner_rotation=Some(-f64::from(angle).to_radians() as f32);
+            self.gunner_rotation=Some(-crate::global::math::ToRadian(f64::from(angle)) as f32);
         }
         if let Some(clips)=&self.gunner_headshot {
             // 679440 的两份 ANI 独立登记在目标前后，位置读取目标原身高。
-            let position=[x+if self.motion.right {15}else{-15},y,z+target.height-10];
-            for (i,clip) in clips.iter().enumerate() {
-                let reference=target.identity.map(|id|super::GraphicReference{object:super::GraphicObject::Network(id),before:(i==0)==before});
-                let mut effect=clip.referenced(now,position,self.motion.right,reference)?;
-                effect.animation.rotation=self.gunner_rotation.unwrap_or_default();
+            let position = [
+                x + if self.motion.right { 15 } else { -15 },
+                y,
+                z + target.height - 10,
+            ];
+            for (i, clip) in clips.iter().enumerate() {
+                let reference = target.identity.map(|id| super::GraphicReference {
+                    object: super::GraphicObject::Network(id),
+                    before: (i == 0) == before,
+                });
+                let mut effect = clip.referenced(now, position, self.motion.right, reference)?;
+                SetfRotateAngle(
+                    &mut effect.animation,
+                    self.gunner_rotation.unwrap_or_default(),
+                );
                 self.contact_effects.push(effect);
             }
         }
@@ -1293,14 +1353,18 @@ impl PassiveObject {
         }
         if let Class::BlastBlood(_,Some(clips))=&self.definition.class && z == 0 {
             for clip in clips.iter() {
-                self.contact_effects.push(clip.place(now,target.position,self.motion.right)?);
+                self.contact_effects.push(clip.CreatePooledObject(now,target.position,self.motion.right)?);
             }
         }
-        if let Class::IllusionWave(_,clip)=&self.definition.class {
-            let [x,_,z]=contact.center();
-            let mut fx=clip.place(now,[x,y,z],self.motion.right)?;
-            let random=crate::random::next_time_random(None,&mut self.random,&mut ||now as u32);
-            fx.animation.rotation=crate::random::interpolate_range(-0.8,0.8,(random%100) as i32,99) as f32;
+        if let Class::IllusionWave(_, clip) = &self.definition.class {
+            let [x, _, z] = contact.center();
+            let mut fx = clip.CreatePooledObject(now, [x, y, z], self.motion.right)?;
+            let random =
+                crate::random::next_time_random(None, &mut self.random, &mut || now as u32);
+            SetfRotateAngle(
+                &mut fx.animation,
+                crate::random::interpolate_range(-0.8, 0.8, (random % 100) as i32, 99) as f32,
+            );
             self.contact_effects.push(fx);
         }
         Ok(())
@@ -1327,9 +1391,9 @@ impl PassiveObject {
             self.spiral_contact()?;
         }
         if self.short_fuse_contact()
-            || self.received_state == Some(2)
-                && (self.additional.tempester.is_some() || self.definition.index == 22248)
-            || self.received_state != Some(2)
+            || self.received_state == Some(crate::passive_object::state::FIRST_CUSTOM)
+                && (self.additional.tempester.is_some() || self.definition.index == mechanic_gseries::CORONA_BULLET)
+            || self.received_state != Some(spitfire_squad_rose::ROSE_DETONATE)
                 && matches!(self.definition.class, Class::CNBlackRoseBulletGrenade(_))
         {
             self.pending_impact = true;
@@ -1343,7 +1407,7 @@ impl PassiveObject {
             self.class_emitted = true;
         }
         if let Class::CNDollMasterBubble(clip) = &self.definition.class {
-            self.contact_effects.push(clip.independent(now, self.position(), self.motion.right)?);
+            self.contact_effects.push(clip.CreateDrawOnlyObject(now, self.position(), self.motion.right)?);
             self.class_sound("CLAY_HIT");
         }
         Ok(())
@@ -1376,9 +1440,9 @@ impl PassiveObject {
         target: &mut crate::character::runtime::CharacterRuntime,
     ) -> Result<()> {
         use crate::character::state::CharacterState;
-        if target.position()[2] != 0
+        if GetZPos(target) != 0
             || matches!(
-                target.action.state,
+                GetState(&target.action),
                 CharacterState::Jump | CharacterState::JumpAttack
             )
         {
@@ -1429,7 +1493,7 @@ impl PassiveObject {
                     scene.emit_following(source, clock, [x, y, z + 70], now, None)?;
                 }
             }
-            Class::CNNugolBall(r) if self.received_state==Some(2) => {
+            Class::CNNugolBall(r) if self.received_state == Some(nugol_ball::NUGOL_FLYING) => {
                 let clock = self.vehicle_emitter.get_or_insert_with(|| Box::new(scene.emitter(self.motion.spawn.at)));
                 scene.emit_directed(&r.trail, clock, point, self.motion.right, now, None)?;
             }
@@ -1495,16 +1559,22 @@ impl PassiveObject {
         // 6553F0 与 5EB930 均写固定攻击、关闭攻击停顿并对主体调用 4BA080(3)。
         if matches!(self.definition.class,Class::BroomSpinCrash(_) | Class::CNSuplexSub(_)) {self.apply_native_damage_parameter();}
         // 5EC350 和 5EBA90 只设置构造攻击力及 +214，保留主体和附层各自的翻转属性。
-        if matches!(self.definition.class,Class::CNPokeThrowSub|Class::CNDragonSpearExplosion) {
-            self.native_hit_pause=Some(false);
-            if let Some(attack)=&mut self.attack {attack.damage=self.level as f32;}
+        if matches!(
+            self.definition.class,
+            Class::CNPokeThrowSub | Class::CNDragonSpearExplosion
+        ) {
+            self.native_hit_pause = Some(false);
+            if let Some(attack) = &mut self.attack {
+                SetCurrentAttackPower(attack, self.level as f32);
+            }
         }
         match &self.definition.class {
             // 6C9A7B 调 BC7400 截断百分比再安装主体和独立起手时钟。
             Class::CNFireBallCommon(..) => {
-                let ints=&self.definition.document.int_data;
-                let scale=crate::numeric::truncate_i32(crate::random::interpolate_range(
-                    ints[0] as f32,ints[1] as f32,self.level,25)) as f32*0.01;
+                let ints = &self.definition.document.int_data;
+                let scale = GetUniformVelocity(ints[0] as f32, ints[1] as f32, self.level, 25)
+                    as f32
+                    * 0.01;
                 self.scale_motion(scale)?;
                 self.class_sound("NEN_BEGIN");
             }
@@ -1604,10 +1674,9 @@ impl PassiveObject {
             // 63D6B0、5ECCB0 只改实例的 ATK 副本。
             Class::GrabBlastBlood(clips) | Class::OutRageFloor(clips,_) | Class::BlastBlood(clips,_) => {
                 for (index, clip) in clips.iter().enumerate() {
-                    let mut attached = clip.start(self.motion.spawn.at, 0.)?;
                     // 63D106..63D170 的后三层及 63D470 的准备附层，+104 第六个参数为 1。
-                    attached.ground = matches!((self.definition.index, index), (20009, 2..) | (20031, 0));
-                    self.attached.push(attached);
+                    let ground = matches!((self.definition.index, index), (20009, 2..) | (20031, 0));
+                    clip.addCustomAnimation(&mut self.attached, self.motion.spawn.at, ground)?;
                 }
                 self.attack.as_mut().context("missing blood blast attack")?.damage = self.level as f32;
             }
@@ -1645,7 +1714,7 @@ impl PassiveObject {
                 let mut layer = clips[0].start(now, 0.)?;
                 layer.clock.set_flip_type(3);
                 self.attached.push(layer);
-                let start = body.frame_time_ms(1);
+                let start = GetFrameStartTime(body, 1);
                 self.last_class_reset = now.wrapping_add(start);
             }
             // 6CB8A0 设置首次更新音效。6CB8E0 在爆炸物实例上另设一次音效。
@@ -1679,7 +1748,7 @@ impl PassiveObject {
             }
             Class::LaunchJol { .. } => self.class_sound("LANTURN_FIRE"),
             Class::CNEnergyBall(_) => {
-                self.received_state=Some(2);
+                self.received_state = Some(fighter::ENERGY_FLYING);
                 self.class_sound("NEN_BEGIN");
             }
             Class::CNThrowSand => self.class_sound("SAND_SPREAD"),
@@ -1690,11 +1759,11 @@ impl PassiveObject {
                 self.attack.get_or_insert_with(AttackInfo::default).damage = self.level as f32;
             }
             Class::GhoulSkullBombSub(clips) => {
-                if self.position()[2] == 0 {
+                if GetZPos(self) == 0 {
                     for clip in clips {
                         let now = self.motion.spawn.at;
-                        let mut clock = CNRDAnimation::new(clip.clip.clone(), now)?;
-                        clock.advance(now)?;
+                        let mut clock = CreateAnimation(clip.clip.clone(), now)?;
+                        ProcAnimation(&mut clock, now)?;
                         self.attached.push(AttachedAnimation {
                             offset: [0; 2],
                             scale: 1.,
@@ -1739,12 +1808,12 @@ impl PassiveObject {
             // 6CA503 保存起始高度并写入 Z 速度。
             Class::Cage(_) => self.start_cage()?,
             Class::GrabLegOfLotus(_) => {
-                self.origin_height = self.position()[2];
+                self.origin_height = GetZPos(self);
                 self.motion.velocity[2] = -750.;
                 self.class_sound("TRAP_OCTOPUS_SWING");
             }
             Class::PierceHeadLegOfLotus => {
-                self.origin_height = self.position()[2];
+                self.origin_height = GetZPos(self);
                 self.z_acceleration = Some(-3000);
                 self.class_sound("LOTUS_THRUST");
             }
@@ -1772,12 +1841,14 @@ impl PassiveObject {
                 table,
             } => {
                 let attack = self.attack.get_or_insert_with(AttackInfo::default);
-                attack.damage =
-                    level_value(&self.definition.document.int_data, self.level, 1) as f32;
+                SetCurrentAttackPower(
+                    attack,
+                    level_value(&self.definition.document.int_data, self.level, 1) as f32,
+                );
                 // 6B72DC 合并创建者等级和传入等级。时长与参数按未合并的等级查询，概率沿用原槽。
                 let defaults = status.parameters(table, self.level, 0);
                 for slot in &mut attack.active_status {
-                    if slot.status != 18 {
+                    if !slot.is_empty() {
                         slot.level = self.source_level.wrapping_add(self.level);
                         slot.duration = defaults.duration;
                         slot.parameters.clone_from(&defaults.parameters);
@@ -1841,7 +1912,7 @@ impl PassiveObject {
                 }
             }
             Class::SnowFall => {
-                if self.position()[2] > 0 {
+                if GetZPos(self) > 0 {
                     let speed = *self
                         .definition
                         .document
@@ -1854,9 +1925,9 @@ impl PassiveObject {
             }
             Class::TombStone(skill) => {
                 // 648C70 至 648F9A 按创建等级安装魔法伤害及诅咒四项属性。
-                let value = |column| skill.level_data(column, self.level, None);
+                let value = |column| crate::global::skill::GetLevelData(skill, column, self.level, None);
                 let atk = self.attack.as_mut().context("missing tombstone attack")?;
-                atk.damage = value(3) as f32;
+                SetCurrentAttackPower(atk, value(3) as f32);
                 let status = &mut atk.active_status[0];
                 status.level = value(4);
                 status.probability = value(5) as f32 * 0.1;
@@ -1871,8 +1942,8 @@ impl PassiveObject {
                     }) % 3;
                     if draw != 0 {
                         let v = &variants[draw as usize - 1];
-                        let mut clock = CNRDAnimation::new(v.clip.clone(), self.last)?;
-                        self.pending_frames = clock.advance(self.last)?;
+                        let mut clock = CreateAnimation(v.clip.clone(), self.last)?;
+                        self.pending_frames = ProcAnimation(&mut clock, self.last)?;
                         self.motion_path = Some(v.path.clone());
                         self.animation = Some(clock);
                     }
@@ -1935,7 +2006,7 @@ impl PassiveObject {
         let Some(clock) = &mut self.animation else {
             return Ok(());
         };
-        let Some(frame) = clock.frame else {
+        let Some(frame) = GetAnimationFrameIndex(clock) else {
             return Ok(());
         };
         let end = doc.life.unwrap_or_default().wrapping_sub(300);
@@ -1950,9 +2021,9 @@ impl PassiveObject {
             return Ok(());
         };
         // 4F87CC 和 4A6EB1 在判交及绘制前经 ADABE0 取当帧，定位后不可留下帧号 −1。
-        clock.sample_elapsed(clock.frame_time_ms(target), now)?;
-        if let Some(sub) = self.attached.iter_mut().find(|a| a.layer == 1) {
-            sub.clock.sample_elapsed(sub.clock.frame_time_ms(target), now)?;
+        clock.sample_elapsed(GetFrameStartTime(clock, target), now)?;
+        if let Some(sub) = AttachedAnimation::layer_animation_mut(&mut self.attached, 1) {
+            sub.sample_elapsed(GetFrameStartTime(sub, target), now)?;
         }
         Ok(())
     }
@@ -1965,8 +2036,11 @@ impl PassiveObject {
         bodies:&[MovementBody],
         source: Option<&crate::skill::SkillSource<'_>>,
     ) -> Result<()> {
-        let frame = self.animation.as_ref().and_then(|a| a.frame);
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let frame = self
+            .animation
+            .as_ref()
+            .and_then(|a| GetAnimationFrameIndex(a));
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         let controls = !self.remote || self.peer_id.is_none();
         if matches!(self.definition.class,Class::CNSingleIceWave(..)) {
             return self.advance_summoner_water(now);
@@ -2008,7 +2082,7 @@ impl PassiveObject {
         if self.additional.g0.is_some() { return self.advance_g0(now); }
         if matches!(self.definition.class, Class::CNGaebolgPunch(_)) { return self.advance_gaebolg(now); }
         if matches!(self.definition.class, Class::CNEmp(_) | Class::CNEmpLightningHit(_) | Class::CNEmpBombSub(_) | Class::CNEmpBombExp(_)) && self.advance_emp(now,effects)? {return Ok(());}
-        if self.definition.index==22248 {return self.advance_g_bullet(now,finished);}
+        if self.definition.index==mechanic_gseries::CORONA_BULLET {return self.advance_g_bullet(now,finished);}
         if self.advance_rose_grenade(now,finished)? {return Ok(());}
         if matches!(self.definition.class,Class::CNNapalmBomb(_) | Class::CNNapalmBombExplosion(_)) {
             self.advance_napalm(now,finished)?;
@@ -2026,7 +2100,7 @@ impl PassiveObject {
         if matches!(self.definition.class,Class::CNSwordRain(_)){return self.advance_sword_rain(now,effects);}
         if matches!(self.definition.class,Class::CNSpikeKingLaserManager(_)){return self.advance_king_laser(now,effects,map);}
         if let Class::CNFireBallCommon(clip,_) = &self.definition.class && self.visual_index==0 {
-            let mut burst=clip.independent(now,self.position(),self.motion.right)?;
+            let mut burst=clip.CreateDrawOnlyObject(now,self.position(),self.motion.right)?;
             burst.scale=self.body_scale();
             effects.push(burst);
             self.visual_index=1;
@@ -2070,7 +2144,7 @@ impl PassiveObject {
                     // 656608→655BB0。只有第二个强化附层由 655D09 运行时指定双轴翻转。
                     if self.body_scale() > 1. {
                         for (i, clip) in dust[..2].iter().enumerate() {
-                            let mut effect = clip.independent(now, self.position(), self.motion.right)?;
+                            let mut effect = clip.CreateDrawOnlyObject(now, self.position(), self.motion.right)?;
                             effect.scale = width as f32 / 348.;
                             if i == 1 { effect.animation.set_flip_type(3); }
                             effects.push(effect);
@@ -2100,7 +2174,7 @@ impl PassiveObject {
             Class::CNForceField(clips)=>{
                 let duration=clips[0].clip.duration_ms();
                 if !self.class_emitted {
-                    for clip in clips.iter(){effects.push(clip.independent(now,self.position(),true)?);}
+                    for clip in clips.iter(){effects.push(clip.CreateDrawOnlyObject(now,self.position(),true)?);}
                     self.class_emitted=true;
                     self.last_class_reset=now;
                 }else if frame==Some(1)&&!self.field_fired{
@@ -2126,7 +2200,7 @@ impl PassiveObject {
             Class::MagicMirrorSpark if frame.is_some_and(|f|f>=4) => self.destroy()?,
             // 639CF0 使用第一份附加动画的结束位。
             Class::CircleDisenchant => self.destroy()?,
-            Class::DroppingRock(_) | Class::CNBlizzard(_) if controls && self.position()[2] <= 0 => self.destroy()?,
+            Class::DroppingRock(_) | Class::CNBlizzard(_) if controls && GetZPos(self) <= 0 => self.destroy()?,
             Class::CNBlizzard(_) => self.advance_blizzard(),
             Class::CNIceMissile(_) => self.advance_ice_missile(),
             Class::GrabLegOfLotus(_) => self.advance_leg(now)?,
@@ -2137,8 +2211,8 @@ impl PassiveObject {
             Class::CNBlockBusterSub(dust,pieces)=>{
                 if !self.class_emitted && frame.is_some_and(|i|i>=1){
                     self.class_emitted=true;
-                    effects.push(dust.independent(now,self.position(),self.motion.right)?);
-                    self.motion_emitters.push(crate::particle_scene::MotionEmitter::new(pieces,self.position(),1.,now));
+                    effects.push(dust.CreateDrawOnlyObject(now,self.position(),self.motion.right)?);
+                    crate::global::particle::AddParticleObject(crate::particle_scene::MotionEmitter::new(pieces,self.position(),1.,now), &mut self.motion_emitters);
                     self.class_sound("BRICK_BREAK");
                 }
                 if finished{self.destroy()?;}
@@ -2197,8 +2271,8 @@ impl PassiveObject {
                     self.install_motion(end.path.clone(),Some(end.clip.clone()),now)?;
                 } else { self.destroy()?; }
             }
-            Class::CNKagelBomb(land,_) if self.position()[2] <= 0 && self.motion_path.is_none() => {
-                self.install_motion(land.path.clone(),Some(land.clip.clone()),now)?;
+            Class::CNKagelBomb(land, _) if GetZPos(self) <= 0 && self.motion_path.is_none() => {
+                self.install_motion(land.path.clone(), Some(land.clip.clone()), now)?;
                 self.attack_enabled = false;
             }
             // 6B7A60 → 4ABA40 → 4A5DD0(0) 只有控制端发送 17。副本不能按自己的随机寿命抢先回收。
@@ -2276,25 +2350,25 @@ impl PassiveObject {
                     scale: 1.,
                     ground: false,
                     path: fire.path.clone(),
-                    clock: CNRDAnimation::new(fire.clip.clone(), now)?,
+                    clock: CreateAnimation(fire.clip.clone(), now)?,
                     layer: fire.layer,
                 };
                 self.install_motion(moving.path.clone(), Some(moving.clip.clone()), now)?;
                 if let Some(spec)=&self.jol {self.scale_motion(spec.scale)?;}
                 self.attached.push(attachment);
-                self.attached[0].clock.advance(now)?;
+                ProcAnimation(&mut self.attached[0].clock, now)?;
                 // 69BA69…69BABC 的平面投影，69B1D0 对主体及火焰层写入同一弧度。
                 if self.jol.is_some() && let Some(doc)=&self.particle {
                     let yaw=doc.rotation[0]*29/100;
                     let pitch=doc.rotation[1];
                     let angle=if pitch.abs()>yaw.abs(){pitch}else{-yaw};
-                    self.rotate_motion(Some((angle as f64).to_radians() as f32));
+                    self.rotate_motion(Some(crate::global::math::ToRadian(angle as f64) as f32));
                 }
                 self.class_emitted = true;
             }
             Class::MountSub(effect) => {
                 if !self.class_emitted {
-                    let mut frame = effect.place(now, self.position(), self.motion.right)?;
+                    let mut frame = effect.CreatePooledObject(now, self.position(), self.motion.right)?;
                     // 6511B9…651200 仅第二个构造编号把同一倍率传给独立动画。
                     if self.definition.index == 0x5221 {
                         frame.scale = self.body_scale();
@@ -2336,7 +2410,7 @@ impl PassiveObject {
             Class::HunterSpittle(land) => {
                 // 6CAB94 先判当前动作，再检查地面。900840 → 4AC85B 和 6CABCF 写入同一贯穿力。
                 if self.motion_path.as_deref() != Some(land.path.as_str()) {
-                    if self.position()[2] <= 0 {
+                    if GetZPos(self) <= 0 {
                         self.install_motion(land.path.clone(), Some(land.clip.clone()), now)?;
                         self.piercing_power = Some(1000);
                     }
@@ -2344,7 +2418,7 @@ impl PassiveObject {
                     self.destroy()?;
                 }
             }
-            Class::CNGhoulSkull(_) if controls && self.position()[2] <= 0 => {
+            Class::CNGhoulSkull(_) if controls && GetZPos(self) <= 0 => {
                 self.land_ghoul_skull(now)?;
             }
             Class::GhoulSkullBomb(_) => {
@@ -2379,11 +2453,11 @@ impl PassiveObject {
                 self.last_class_reset = now;
             }
             Class::PierceHeadLegOfLotus => {
-                if self.z_acceleration.is_some_and(|a| a < 0) && self.position()[2] <= 50 {
+                if self.z_acceleration.is_some_and(|a| a < 0) && GetZPos(self) <= 50 {
                     self.z_acceleration = Some(crate::physics::BASE_GRAVITY.abs() * 3);
                 }
                 if self.z_acceleration.is_some_and(|a| a >= 0)
-                    && self.position()[2] > self.origin_height
+                    && GetZPos(self) > self.origin_height
                     && controls
                 {
                     self.destroy()?;
@@ -2407,12 +2481,12 @@ impl PassiveObject {
             && self
                 .animation
                 .as_ref()
-                .and_then(|a| a.frame)
+                .and_then(|a| GetAnimationFrameIndex(a))
                 .is_some_and(|f| f >= 1)
         {
             let [x, y, z] = self.position();
             if let ThunderBolt::EarthQuake(clip) = mode {
-                effects.push(clip.place(now, [x, y.wrapping_sub(1), z], self.motion.right)?);
+                effects.push(clip.CreatePooledObject(now, [x, y.wrapping_sub(1), z], self.motion.right)?);
             }
             self.outputs.push((
                 self.id,
@@ -2445,7 +2519,7 @@ impl ObjectWorld {
                 && !o.snow_emitted
                 && matches!(o.definition.class, Class::SnowFall)
                 && o.level > 0
-                && o.position()[2] < 395
+                && GetZPos(o) < 395
             {
                 o.snow_emitted = true;
                 let mut position = o.position();
@@ -2463,7 +2537,7 @@ impl ObjectWorld {
         for (d, pos, right, level, parent, key) in children {
             let spawn = ObjectSpawn { definition: d, level, master: Some(key) };
             if let Some(id) = parent {
-                self.send_child(id, id[0], spawn, pos, right.into(), now)?;
+                crate::global::projectile::SendCreatePassiveObjectPacketFromPassivePos(self, id, id[0], spawn, pos, right.into(), now)?;
             } else {
                 self.stationary_with_binding(spawn, pos, right, now, None)?;
             }
@@ -2484,7 +2558,7 @@ impl VineBinding {
     /// 6275B0 只解除自身留下的束缚，其他藤蔓在下次复查时才可以接替。
     fn releases(&self, statuses: &crate::character::active_status::ActiveStatuses) -> bool {
         statuses.get(ActiveStatus::Hold).instances.iter()
-            .any(|s| s.source.identity == Some(self.source))
+            .any(|s| crate::global::status::GetAppendageAttacker(s) == Some(self.source))
     }
     /// 直接施加时保留藤蔓和创建者两个身份。
     fn source(&self) -> crate::character::active_status::ActiveStatusSource {
@@ -2514,7 +2588,7 @@ impl VineBinding {
         let kind = ActiveStatus::Hold;
         if self.ended {
             if self.releases(statuses) {
-                target.remove_active_status(kind, false)?;
+                ReleaseActiveStatus(target, kind, false)?;
             }
         } else if !statuses.has(kind) {
             let table = &statuses.table;

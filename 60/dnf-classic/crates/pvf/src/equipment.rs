@@ -2,6 +2,7 @@
 mod upgrade;
 pub use upgrade::{AmplifyItem, Upgrade};
 mod creature;
+pub mod change_status;
 mod effects;
 mod expert;
 pub use expert::*;
@@ -70,14 +71,7 @@ pub const TYPES: [&str; 23] = [
     "[artifact blue]",
     "[artifact green]",
 ];
-pub const JOBS: [&str; 6] = [
-    "[swordman]",
-    "[fighter]",
-    "[gunner]",
-    "[mage]",
-    "[priest]",
-    "[at gunner]",
-];
+pub use crate::job::JOBS;
 
 /// 还原装备类型字符串在当前原生表中的下标。
 fn slot(name: &str) -> Result<u8> {
@@ -431,9 +425,9 @@ impl Ability {
                     // 其余未知职业以及单独出现的原拼写沿用 89C230 的通配回退。
                     if misspelled && let Some(previous) = self.skill_data_up[start..].last() {
                         let mut paired = row.clone();
-                        paired.job = 2; // JOBS[2] = [gunner]
+                        paired.job = crate::job::GUNNER;
                         if previous == &paired {
-                            row.job = 5; // JOBS[5] = [at gunner]
+                            row.job = crate::job::AT_GUNNER;
                         }
                     }
                     self.skill_data_up.push(row);
@@ -963,27 +957,5 @@ impl Catalog {
     }
 }
 
-/// 单件和套装共用技能资料读取器。仅相邻、同段、六项相同的男女枪误拼配对可以校正。
 #[cfg(test)]
-#[test]
-fn equipment_completion_skill_data_pair() -> Result<()> {
-    let mut ability = Ability::default();
-    let mut r = Reader::new(br#"
-        `[gunner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        `[gt unner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        `[gunner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        `[gt unner]` 8 `[dungeon]` `[level]` 2 `%` 18
-        `[gunner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        `[common]` 8 `[dungeon]` `[level]` 2 `%` 17
-        `[gunner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        [/skill data up]
-        `[gt unner]` 8 `[dungeon]` `[level]` 2 `%` 17
-        [/skill data up]"#)?;
-    for _ in 0..2 {
-        ability.read(&mut r, "[skill data up]")?;
-    }
-    assert_eq!(ability.skill_data_up.iter().map(|row| row.job).collect::<Vec<_>>(),
-        [2, 5, 2, 6, 2, 6, 2, 6]);
-    assert!(!r.more());
-    Ok(())
-}
+include!("equipment_test.rs");

@@ -25,42 +25,17 @@ impl CommandFeedback {
     }
     /// 三种原反馈保持同一个世界节点和521B70跟随消费者。
     fn play_clip(clip:&EffectClip,world:&mut ObjectWorld,identity:[u16;2],position:[i32;3],height:i32,floating:i32,offset:[i32;2],now:i32)->Result<()> {
-        let mut effect=clip.following(now,position,[offset[0],offset[1].wrapping_sub(floating),height],true)?;
+        let mut effect=clip.AddDrawOnlyAniFromParent(now,position,[offset[0],offset[1].wrapping_sub(floating),height],true)?;
         // 51F090 的引用对象是来源本体，第六参数零将新图形插到来源之后。
-        effect.reference=Some(GraphicReference{object:GraphicObject::Network(identity),before:false});
+        crate::global::animation::AddObjectTarget(&mut effect, Some(GraphicReference {
+            object: GraphicObject::Network(identity),
+            before: false,
+        }));
         world.effects.push(effect);
         Ok(())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 与48组原函数完整坐标/登记输出比对，并由正式WorldAnimation消费者更新跟随位置。
-    #[test]
-    fn noirpera_command_graphics()->Result<()> {
-        let root=std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"),"/../../"));
-        let pvf=Archive::open(root.join("dnf-client/Script.pvf"),&Default::default())?;
-        let feedback=CommandFeedback::load(&pvf)?;
-        let data:serde_json::Value=serde_json::from_slice(&std::fs::read(root.join("docs/pvf-script/evidence/noirpera-ador.json"))?)?;
-        for row in data["original_command_graphics"].as_array().unwrap() {
-            let point=|key:&str|std::array::from_fn(|i|row[key][i].as_i64().unwrap() as i32);
-            let position=point("position");let offset:[i32;2]=std::array::from_fn(|i|row["offset"][i].as_i64().unwrap() as i32);
-            let mut world=ObjectWorld::default();
-            feedback.play(row["received"].as_bool().unwrap(),&mut world,[0x211,12],position,
-                row["height"].as_i64().unwrap() as i32,row["floating"].as_i64().unwrap() as i32,offset,1000)?;
-            let effect=&world.effects[0];
-            let expected=row["events"].as_array().unwrap().iter().find(|event|event[0]=="position").unwrap();
-            assert_eq!(effect.position,std::array::from_fn(|i|expected[i+1].as_i64().unwrap() as i32),"{row}");
-            let resource=row["events"].as_array().unwrap().iter().find(|event|event[0]=="animation").unwrap();
-            assert_eq!(effect.path,resource[1].as_str().unwrap().to_ascii_lowercase());
-            assert!(effect.right && effect.independent);
-            assert!(matches!(effect.reference,Some(GraphicReference{object:GraphicObject::Network([0x211,12]),before:false})));
-            let expected=effect.position.map(|v|v+10);let parent=position.map(|v|v+10);
-            world.advance(1010,parent,true)?;
-            assert_eq!(world.effects[0].position,expected,"{row}");
-        }
-        Ok(())
-    }
-}
+#[path = "object_feedback_test.rs"]
+mod tests;

@@ -31,7 +31,7 @@ fn setup(
         .context("missing gun")?;
     gun.item = weapon;
     gun.look = weapon;
-    let mut details = meteor_test::swordman_details(assets, old.actor_id, 60)?;
+    let mut details = room_fixture_test::swordman_details(assets, old.actor_id, 60)?;
     let (_, doc) = dnf_pvf::character::Document::for_job(&assets.pvf, job)?;
     details.stats = CharacterStats::new(AttributeRecord::for_level(&doc, 60, 0)?.wire(100))?;
     details.skills = vec![[27, 1]];
@@ -74,7 +74,7 @@ fn replay(
     assert_eq!([retained.width, retained.height], [854, 480]);
     let (mut room, mut actor) = setup(assets, job, weapon, right)?;
     assert!(room.world.mobile_wide);
-    assert_eq!(actor.player.weapon_sub_type(), kind as i32);
+    assert_eq!(actor.player.getWeaponSubType(), kind as i32);
     let right = u8::from(right);
     let prefix = format!("27-{kind}-0-{right}");
     let mut keys = BindingInputContext::default();

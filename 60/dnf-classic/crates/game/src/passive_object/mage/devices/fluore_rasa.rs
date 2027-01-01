@@ -1,4 +1,5 @@
 //! 693890 选敌与 5D7720 命中分属不同控制席。附着以后，接触点随目标移动。
+use crate::global::animation::{IsEnd, ProcAnimation, SetAnimationCurrentTimeByFrame};
 use super::*;
 use crate::{combat::hit_history::HitHistory, interval_timer::IntervalTimer};
 use dnf_protocol::{nudp::PeerMessage, peer::SkillTargetPacket};
@@ -6,7 +7,7 @@ use dnf_protocol::{nudp::PeerMessage, peer::SkillTargetPacket};
 impl Device {
     /// 693D80 等在阶段四开始解体。69ED14 仅在阶段五进入同一批 6B8810。
     pub(super) fn fusion_exit(&self, index: u32) -> bool {
-        matches!((index, self.phase), (23062 | 23063 | 23065, 4) | (23067, 5))
+        matches!((index, self.phase), (FLUORE_RASA | LANTERN_FACTORY | FROST_SPIN_MACHINE, FUSION_ENDING) | (FUSION_END, PLUTO_END))
     }
 }
 
@@ -21,7 +22,7 @@ impl ObjectWorld {
         let Some(i) = self
             .instances
             .iter()
-            .position(|o| !o.dead && o.fluore_circle() && o.locally_controlled())
+            .position(|o| !o.dead && o.fluore_circle() && o.isMyControlObject())
         else {
             return Ok(());
         };
@@ -30,7 +31,7 @@ impl ObjectWorld {
         let Some(s) = o.mage_device.as_mut() else {
             return Ok(());
         };
-        if s.phase != 3 || !s.scan.as_mut().is_some_and(|t| t.check(now)) {
+        if s.phase != FUSION_OPERATING || !s.scan.as_mut().is_some_and(|t| t.isOnEvent(now)) {
             return Ok(());
         }
         let (radius, height) = (s.radius, s.height);
@@ -49,7 +50,7 @@ impl ObjectWorld {
             out.push(
                 SkillTargetPacket {
                     identity,
-                    skill: 0,
+                    skill: FLUORE_TARGETS,
                     targets,
                 }
                 .message()?,
@@ -70,7 +71,7 @@ impl ObjectWorld {
         let Some(s) = o.mage_device.as_ref() else {
             return false;
         };
-        if s.phase == 4 || p.skill != 0 || p.targets.is_empty() {
+        if s.phase == FUSION_ENDING || p.skill != FLUORE_TARGETS || p.targets.is_empty() {
             return false;
         }
         let mut ids = std::collections::BTreeSet::new();
@@ -102,7 +103,7 @@ impl ObjectWorld {
 impl PassiveObject {
     /// 693190 只给电圈安装异常及选人计时器，其他三个觉醒物件各自推进。
     pub fn fluore_circle(&self) -> bool {
-        self.definition.index == 23062 && self.mage_device.is_some()
+        self.definition.index == FLUORE_RASA && self.mage_device.is_some()
     }
 
     /// 5D74F0、5D7706 按第一幅 Hold 的第零帧时长建立首个期限，后续按 S1 取计划时刻。
@@ -116,7 +117,7 @@ impl PassiveObject {
         };
         for &id in targets {
             let mut t = IntervalTimer::new(s.interval[0], -1, false, true);
-            t.start(now.wrapping_add(first));
+            t.resetInstant(now.wrapping_add(first));
             s.rasa.insert(id, t);
             s.rasa_bound.insert(id, now);
         }
@@ -126,7 +127,7 @@ impl PassiveObject {
     /// 693F90 仅撤销退场对象。5D77A6 每个挂接有独立时钟，清理自己的上轮去重键。
     pub(super) fn advance_rasa_holds(&mut self, s: &mut Device, now: i32) -> Result<()> {
         s.targets.clear();
-        if s.phase == 3 || s.phase == 4 && now == s.start {
+        if s.phase == FUSION_OPERATING || s.phase == FUSION_ENDING && now == s.start {
             s.rasa.retain(|id, t| {
                 let key = s
                     .rasa_keys
@@ -140,14 +141,14 @@ impl PassiveObject {
                     s.rasa_keys.remove(id);
                     return false;
                 }
-                if t.check(now) {
+                if t.isOnEvent(now) {
                     self.history.objects.remove(&key);
                     s.targets.push(*id);
                 }
                 true
             });
         }
-        self.attack_enabled = !s.rasa.is_empty() && (s.phase == 3 || now == s.start);
+        self.attack_enabled = !s.rasa.is_empty() && (s.phase == FUSION_OPERATING || now == s.start);
         self.advance_rasa_layers(s, now)?;
         Ok(())
     }
@@ -168,13 +169,15 @@ impl PassiveObject {
         let Some(s) = self.mage_device.as_mut() else {
             return Ok(());
         };
-        if s.phase == 3 && self.definition.index == 23062 {
+        if s.phase == FUSION_OPERATING && self.definition.index == FLUORE_RASA {
             if s.pending_thunder.is_empty() {
                 for clip in &d.etc[11..=13] {
                     let mut layer = clip.start(now, 0.)?;
-                    layer
-                        .clock
-                        .seek_to_frame((scene.random_value() % 6) as i32, now)?;
+                    SetAnimationCurrentTimeByFrame(
+                        &mut layer.clock,
+                        (scene.random_value() % 6) as i32,
+                        now,
+                    )?;
                     s.pending_thunder.push(layer);
                 }
             }
@@ -182,10 +185,10 @@ impl PassiveObject {
                 let clip = &d.etc[n + 11];
                 let active = self.attached.iter_mut().find(|a| clip.owns(&a.clock));
                 let finished = if let Some(layer) = active.as_ref() {
-                    layer.clock.finished
+                    IsEnd(&layer.clock)
                 } else {
-                    first.clock.advance(now)?;
-                    first.clock.finished
+                    ProcAnimation(&mut first.clock, now)?;
+                    IsEnd(&first.clock)
                 };
                 if !finished {
                     continue;
@@ -205,7 +208,7 @@ impl PassiveObject {
             // DC5318、DC6170、DC5464 / 6B8810。每处四个流，原 +38 达 200 即停，已发出的图形由场景回收。
             let sign = if self.motion.right { 1 } else { -1 };
             let (base, groups): (f32, &[(i32, i32, i32, i32)]) = match self.definition.index {
-                23062 => (
+                FLUORE_RASA => (
                     1.1,
                     &[
                         (150, 130, 30, 10),
@@ -214,9 +217,9 @@ impl PassiveObject {
                         (50, -20, 45, 10),
                     ],
                 ),
-                23063 => (1.1, &[(80, 50, 5, 20), (0, -30, 5, 80)]),
-                23065 => (1.2, &[(170, 20, 5, 100), (70, -20, 5, 20)]),
-                23067 => (1.1, pluto::FIRE),
+                LANTERN_FACTORY => (1.1, &[(80, 50, 5, 20), (0, -30, 5, 80)]),
+                FROST_SPIN_MACHINE => (1.2, &[(170, 20, 5, 100), (70, -20, 5, 20)]),
+                FUSION_END => (1.1, pluto::FIRE),
                 _ => return Ok(()),
             };
             for (i, &(delay, dx, dy, dz)) in groups.iter().enumerate() {
@@ -226,13 +229,12 @@ impl PassiveObject {
                 s.fire_start[i] = Some(now);
                 let scale = (f64::from(base) + i as f64 * f64::from(0.1_f32)) as f32;
                 for source in &d.fire {
-                    self.motion_emitters
-                        .push(crate::particle_scene::MotionEmitter::new(
+                    crate::global::particle::AddParticleObject(crate::particle_scene::MotionEmitter::new(
                             source,
                             [x + sign * dx, y + dy, z + dz],
                             scale,
                             now,
-                        ));
+                        ), &mut self.motion_emitters);
                 }
             }
             self.motion_emitters
@@ -244,28 +246,28 @@ impl PassiveObject {
     /// 693C3B、699112、69477D 进入状态四，结束声组并开始各自的解体粒子。电圈受体同时淡出。
     pub(crate) fn finish_fusion_device(&mut self, now: i32) {
         let (path, dz) = match self.definition.index {
-            23062 => (
+            FLUORE_RASA => (
                 "passiveobject/character/mage/particle/fluorerasadestroy.ptl",
                 30,
             ),
-            23063 => (
+            LANTERN_FACTORY => (
                 "passiveobject/character/mage/particle/lanternfactorydestroy.ptl",
                 50,
             ),
-            23065 => (
+            FROST_SPIN_MACHINE => (
                 "passiveobject/character/mage/particle/frostspindestroy.ptl",
                 75,
             ),
             _ => return,
         };
         if let Some(s) = self.mage_device.as_mut()
-            && s.phase != 4
+            && s.phase != FUSION_ENDING
         {
-            s.phase = 4;
+            s.phase = FUSION_ENDING;
             s.start = now;
             self.attached.clear();
             self.stop_motion_sound();
-            if self.definition.index == 23062 {
+            if self.definition.index == FLUORE_RASA {
                 self.class_sound("ANTIGRAVITY_EXP");
             }
             let [x, y, z] = self.position();
@@ -291,7 +293,7 @@ impl PassiveObject {
             && self.attack_enabled
             && s.rasa.contains_key(&id)
             && (received || s.targets.contains(&id)))
-        .then(|| crate::collision::CollisionBox::from_bounds([x, y, z + height / 2, 0, 0, 0]))
+        .then(|| crate::global::attack::GetActObjectOffsetBoundRect([x, y, z], [0, 0, height / 2]))
     }
 
     /// 5D77A6 不到首击或下一次 S1 的帧不遍历全场。

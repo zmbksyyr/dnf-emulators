@@ -1,4 +1,7 @@
 //! 811330、83BD40、7F4620。召唤模板只保存原字段，个人计时与成员保留在各自的附加对象中。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::animation::{GetAnimationFrameIndex, ProcAnimation};
+use crate::global::skill::{GetLevelData, GetSkill};
 use super::*;
 use crate::character::{
     equipment_effects::{AuraActor, Restore, scan_members},
@@ -60,11 +63,7 @@ pub(super) struct Instance {
 
 /// 4770B0 和 5E5770 都写入原有的能力种类、百分比标志及浮点值。
 fn change(kind: i32, percent: bool, value: i32) -> ChangeStatus {
-    ChangeStatus {
-        kind,
-        percent,
-        value: value as f32,
-    }
+    crate::global::status::CreateChangeStatus(kind, percent, value as f32)
 }
 
 impl Monster {
@@ -100,7 +99,7 @@ impl Monster {
             }
             (904, 3) if !received => {
                 let s = self.contract_support.get_or_insert_with(Default::default);
-                let values = [0, 3, 10, 11]
+                let values = [stat::STRENGTH, stat::VITALITY, stat::ATTACK_SPEED, stat::MOVE_SPEED]
                     .into_iter()
                     .enumerate()
                     .map(|(i, k)| change(k, true, p.ints[4 + i]))
@@ -130,7 +129,9 @@ impl Monster {
     ) {
         let State::Attack(i) = self.state else { return };
         let id = self.info.monster_index;
-        if self.hp <= 0 || self.animation.frame.unwrap_or_default() < if id == 901 { 4 } else { 3 }
+        if self.hp <= 0
+            || GetAnimationFrameIndex(&self.animation).unwrap_or_default()
+                < if id == 901 { 4 } else { 3 }
         {
             return;
         }
@@ -162,10 +163,11 @@ impl Monster {
                     s.armed = true;
                     return;
                 };
-                let Some(sandor) = master.runtime.skills.skills.get(&44) else {
+                let Some(sandor) = GetSkill(&master.runtime.skills, crate::jobs::constants::mage::SUMMON_SANDOR) else {
                     return;
                 };
-                let percent = sandor.level_data(
+                let percent = GetLevelData(
+                    sandor,
                     11,
                     sandor.level,
                     Some(&mut master.skill_environment.modifier.clone()),
@@ -180,12 +182,12 @@ impl Monster {
                     amount: Arc::default(),
                 });
             }
-            (901, 4) => self.attach_stat(&change(26, true, m[2]), m[3], now, true),
+            (901, 4) => self.attach_stat(&change(stat::ALL_ACTIVE_STATUS_RESISTANCE, true, m[2]), m[3], now, true),
             (_, slot) => {
                 let (radius, duration, c) = match (id, slot) {
-                    (901, 6) => (m[7], m[8], change(5, true, m[6])),
-                    (902, 4) => (m[1], m[2], change(1, false, m[3])),
-                    (902, 5) => (m[4], m[5], change(29, false, m[6])),
+                    (901, 6) => (m[7], m[8], change(stat::PHYSICAL_DEFENSE, true, m[6])),
+                    (902, 4) => (m[1], m[2], change(stat::INTELLIGENCE, false, m[3])),
+                    (902, 5) => (m[4], m[5], change(stat::MP_REGEN, false, m[6])),
                     _ => return,
                 };
                 s.aura = Some(Aura {
@@ -234,7 +236,7 @@ impl Monster {
             }
             // E69BFC +18 → 5BF5B0 → 577B40 在前景直接推进并绘制 +8C，直到附加注销。
             for (sub, _) in &mut s.layers {
-                sub.clock.advance(now)?;
+                ProcAnimation(&mut sub.clock, now)?;
             }
         }
         Ok(())

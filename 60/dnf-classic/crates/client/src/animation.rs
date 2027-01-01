@@ -1,4 +1,5 @@
 //! UI 动画公共时间轴；读取原 PVF ANI，帧延迟、循环和插值不依赖实际窗口时钟。
+use dnf_game::global::animation::{GetAnifRotateAngle, GetAnimationFrameIndex, IsEnd};
 use anyhow::{Context, Result, ensure};
 use dnf_pvf::ani::{Animation, Value};
 use serde::Serialize;
@@ -59,10 +60,10 @@ impl Frame {
         if sprite.pixels.is_empty() {
             return Ok(Default::default());
         }
-        Ok(dnf_game::passive_object::visibility::FrameBounds::new(
+        Ok(dnf_game::global::animation::GetAniRealImageSize(
             self.position,
             sprite.trim,
-            [sprite.width.try_into()?, sprite.height.try_into()?],
+            [crate::global::draw::GetWidthObject(Some(&sprite)), crate::global::draw::GetHeightObject(Some(&sprite))],
             self.scale.map(|axis| axis * scale),
             self.flip,
         ))
@@ -215,7 +216,7 @@ impl Player {
         &mut self,
         clock: &dnf_game::animation::CNRDAnimation,
     ) -> Result<()> {
-        let frame = clock.frame.unwrap_or(0);
+        let frame = GetAnimationFrameIndex(clock).unwrap_or(0);
         let visual_frame = self.clip.frames.get(frame).with_context(|| {
             format!(
                 "game animation frame {frame} exceeds visual frame count {}",
@@ -225,19 +226,19 @@ impl Player {
         // 先验证外部帧，失败时保留原播放状态和时间轴所有者。
         let within = clock.visual_elapsed_ms(visual_frame.delay);
         self.started = true;
-        self.shadow_override = Some(clock.shadow_override.unwrap_or(self.clip.global_shadow));
+        self.shadow_override = Some(crate::global::draw::GetShadowTypeByAnimation(clock.shadow_override, self.clip.global_shadow));
         self.image_rate = clock.image_rate;
         self.flip_type = clock.current_flip_type();
         self.alpha_override = clock.alpha_override;
         self.alpha_rate = clock.alpha_rate;
         self.graphic_effect = clock.graphic_effect;
         self.image_position_offset = clock.image_position_offset;
-        self.rotation = clock.rotation;
+        self.rotation = GetAnifRotateAngle(clock);
         self.rotation_multiplier = clock.rotation_multiplier;
         self.state.frame = frame;
         // AD9452、AD9653 读取当前 ANI 的计时器，暂停、定位和切换动作均跟随外部时钟。
         self.state.elapsed_ms = clock.frame_start_ms.wrapping_add(clock.frame_elapsed_ms()).max(0) as u64;
-        self.state.finished = clock.finished;
+        self.state.finished = IsEnd(clock);
         self.state.playing = false;
         self.within = within;
         Ok(())
@@ -467,64 +468,5 @@ impl Player {
     }
 }
 
-/// 同一份 PVF 主体绘制两个实例，AD79D0 只覆盖当前实例，重用绘制器时恢复脚本颜色。
-#[test]
-fn fighter_nen_flower_instance_alpha() -> Result<()> {
-    use dnf_game::animation::{AnimationClip, CNRDAnimation};
-    let pvf = dnf_pvf::Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let data = pvf.read("passiveobject/character/fighter/animation/nenflower/blast.ani")?;
-    let clip = Arc::new(Clip::parse(&data)?);
-    let mut renderer = Player::new(clip.clone());
-    let mut clock = CNRDAnimation::new(
-        Arc::new(AnimationClip::from_animation(&Animation::parse_for_playback(&data)?)?),
-        0,
-    )?;
-    clock.advance(300)?;
-    let other = clock.clone();
-    clock.alpha_override = Some(152);
-    renderer.apply_game_frame(&clock)?;
-    assert_eq!(renderer.visual().rgba[3], 152);
-    for mirrored in [false, true] {
-        assert_eq!(renderer.drawing_frame(mirrored).0.rgba[3], 152);
-    }
-    assert_eq!(renderer.silhouette_frame(0.).rgba[3], 152);
-    renderer.apply_game_frame(&other)?;
-    assert_eq!(renderer.visual().rgba, clip.frames[0].rgba);
-    assert_eq!(renderer.visual().rgba[3], 255);
-    Ok(())
-}
-
-/// 654856、654888 复用 649900。雾层两种朝向和轮廓的消隐都要保留 ANI 自身插值。
-#[test]
-fn fighter_brawler_render_stages_venom_alpha() -> Result<()> {
-    use dnf_game::animation::{AnimationClip, CNRDAnimation};
-    let pvf = dnf_pvf::Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let data = pvf.read("passiveobject/character/fighter/animation/poisonmist/bigsmokeair1.ani")?;
-    let mut renderer = Player::new(Arc::new(Clip::parse(&data)?));
-    let mut clock = CNRDAnimation::new(
-        Arc::new(AnimationClip::from_animation(&Animation::parse_for_playback(&data)?)?),
-        0,
-    )?;
-    clock.advance(500)?;
-    renderer.apply_game_frame(&clock)?;
-    assert_eq!(renderer.visual().rgba[3], 127);
-    assert_eq!(renderer.visual().effect, 2);
-    clock.alpha_rate = Some(127);
-    clock.graphic_effect = Some(0);
-    renderer.apply_game_frame(&clock)?;
-    for mirrored in [false, true] {
-        assert_eq!(renderer.drawing_frame(mirrored).0.rgba[3], 63);
-        assert_eq!(renderer.drawing_frame(mirrored).0.effect, 0);
-    }
-    assert_eq!(renderer.silhouette_frame(0.).rgba[3], 63);
-    clock.graphic_effect = None;
-    renderer.apply_game_frame(&clock)?;
-    assert_eq!(renderer.visual().effect, 2);
-    Ok(())
-}
+#[cfg(test)]
+include!("animation_test.rs");

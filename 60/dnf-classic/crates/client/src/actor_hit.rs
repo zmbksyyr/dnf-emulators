@@ -1,4 +1,8 @@
 //! 共用碰撞资格、历史、敌我关系、接触框量化与命中通知。
+use dnf_game::global::animation::CurrentAnimationProc;
+use dnf_game::global::attack::AddHitObject;
+use dnf_game::global::object::{GetDirection, GetXPos, IsMyControlObject};
+use dnf_game::global::status::IsValidActiveStatus;
 use anyhow::{Context, Result};
 use dnf_game::character::active_status::ActiveStatus;
 use dnf_game::{
@@ -21,80 +25,13 @@ use dnf_protocol::peer::HitPacket;
 
 use std::collections::BTreeMap;
 #[cfg(test)]
+#[path = "actor_hit/noirpera_test.rs"]
 mod noirpera;
 /// 按目标保留命中和 STUCK 时刻，时钟由当前会话提供。
 pub(crate) struct HitTiming<'a> {
     pub last_hit: Option<i32>,
     pub last_stuck: &'a mut i32,
     pub clock: &'a mut fn() -> u32,
-}
-
-/// 模拟场地创建消息到达后由受击角色检查 4FB700、计时器和本轮历史。
-#[test]
-fn swordman_saya_player_hit() -> Result<()> {
-    use dnf_game::character::{StateRequest, state::CharacterState};
-    let pvf = dnf_pvf::Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let mut caster = PlayerCharacter::load_job(&pvf, 0, [300., 100., 0.], 1, 0, 60, 2)?;
-    let mut target = PlayerCharacter::load_job(&pvf, 0, [300., 100., 0.], 1, 0, 60, 4)?;
-    caster.runtime.network_identity = Some([0x111, 11]);
-    target.runtime.network_identity = Some([0x111, 22]);
-    caster.install_skills(&pvf, &[[36, 1]])?;
-    for arguments in [vec![0, 0, 36, 500, 600, 0, 4, 0], vec![1]] {
-        caster.receive_state(&StateRequest {
-            state: CharacterState::Casting,
-            arguments,
-            priority: 1,
-            sent: true,
-        })?;
-    }
-    caster.runtime.controlling = false;
-    let mut last_stuck = -1;
-    let mut clock: fn() -> u32 = || 0;
-    for (now, local, teams, expected) in [
-        (37, false, [1, 2], false),
-        (37, true, [1, 1], false),
-        (37, true, [1, 2], true),
-        (37, true, [1, 2], false),
-        (1036, true, [1, 2], false),
-        (1037, true, [1, 2], true),
-        (4200, true, [1, 2], true),
-        (4201, true, [1, 2], true),
-        (4202, true, [1, 2], true),
-        (4203, true, [1, 2], false),
-    ] {
-        if caster.runtime.resources.now_ms != now {
-            caster.objects.advance(now, [0; 3], true)?;
-            caster.runtime.resources.now_ms = now;
-        }
-        target.runtime.controlling = local;
-        let mut instances = std::mem::take(&mut caster.objects.instances);
-        let packet = attempt_player_hit(
-            &mut caster,
-            &mut target,
-            instances.first_mut(),
-            None,
-            teams,
-            HitTiming {
-                last_hit: None,
-                last_stuck: &mut last_stuck,
-                clock: &mut clock,
-            },
-        )?;
-        assert_eq!(
-            packet.is_some(),
-            expected,
-            "time {now} teams {teams:?} local {local}"
-        );
-        if let Some(hit) = packet {
-            assert_eq!(hit.attacker, instances[0].local_identity());
-            assert_eq!(hit.target, [0x111, 22]);
-        }
-        caster.objects.instances = instances;
-    }
-    Ok(())
 }
 
 /// 4F91F7 → ADABE0 首次命中可能早于绘制，先选定当前帧再检查受击框及 +32C 防御响应。
@@ -106,7 +43,7 @@ fn can_receive_contact(
     use dnf_game::combat::character_hit::HitCharacter;
     let res = &mut target.runtime.resources;
     if res.motions.current_frame().is_none() {
-        res.motions.advance(res.now_ms)?;
+        CurrentAnimationProc(&mut res.motions, res.now_ms)?;
     }
     if !target.runtime.can_receive_checked_hit() {
         return Ok(false);
@@ -234,10 +171,22 @@ pub(crate) fn attempt_player_hit(
         })
     })) {
         // 646DC0 由攻击方控制端发起直击，复用 4FAF50 的 STUCK 和通知。
-        let controller=if environment.object.is_some_and(|o|o.definition.index==20021){target_id}else{1};
-        if !environment.is_controlled(controller)? || !environment.is_enemy(1, target_id)?
-            || !environment.target.runtime.hit_enabled || environment.target.runtime.hp.dead
-            || !histories.objects.get_mut(&1).unwrap().history.objects.insert(target_id)
+        let controller = if environment
+            .object
+            .is_some_and(|o| o.definition.index == 20021)
+        {
+            target_id
+        } else {
+            1
+        };
+        if !environment.is_controlled(controller)?
+            || !environment.is_enemy(1, target_id)?
+            || !environment.target.runtime.hit_enabled
+            || environment.target.runtime.hp.dead
+            || !AddHitObject(
+                &mut histories.objects.get_mut(&1).unwrap().history,
+                target_id,
+            )
         {
             return Ok(None);
         }
@@ -251,7 +200,7 @@ pub(crate) fn attempt_player_hit(
             return Ok(None);
         }
         let target = &environment.target.runtime;
-        if !target.controlling
+        if !IsMyControlObject(target)
             || !target.hit_enabled
             || target.hp.dead
             || histories.objects[&1].history.objects.contains(&target_id)
@@ -262,7 +211,7 @@ pub(crate) fn attempt_player_hit(
         let Some(contact) = area.area_contact_for(id, target.position(), target.height, false) else {
             return Ok(None);
         };
-        histories.objects.get_mut(&1).unwrap().history.objects.insert(target_id);
+        AddHitObject(&mut histories.objects.get_mut(&1).unwrap().history, target_id);
         let [check_target, check_stuck] = area.area_contact_flags(id);
         environment.dispatch_hit(1, target_id, contact, check_target, check_stuck)?;
         true
@@ -390,9 +339,9 @@ impl HitEnvironment for Environment<'_> {
     /// 控制权取自角色自身。
     fn is_controlled(&mut self, object: u32) -> Result<bool> {
         Ok(if object == 1 {
-            self.source().controlling
+            IsMyControlObject(self.source())
         } else {
-            self.target.runtime.controlling
+            IsMyControlObject(&self.target.runtime)
         })
     }
     /// 两个主体都没有附加攻击对象，碰撞与攻击归属为本体。
@@ -409,7 +358,7 @@ impl HitEnvironment for Environment<'_> {
             target_present: true,
             attribute_source_present: true,
             attribute_source_is_target: false,
-            attribute_source_confused: self.source().has_active_status(ActiveStatus::Confuse),
+            attribute_source_confused: IsValidActiveStatus(self.source(), ActiveStatus::Confuse),
             target_flags: self.target.runtime.queue.object_flags,
             mode: if self.source().regeneration_scene.pvp_elapsed_ms.is_some(){4}else{0},
             attacker_character_present: true,
@@ -442,12 +391,12 @@ impl HitEnvironment for Environment<'_> {
                 self.object
                     .map_or_else(|| self.source().position(), PassiveObject::position),
                 self.object.map_or(
-                    self.source().resources.facing == MovementDirection::Right,
+                    GetDirection(&self.source().resources) == MovementDirection::Right,
                     |o| o.motion.right,
                 ),
                 &target.damage_boxes,
                 self.target.runtime.position(),
-                self.target.runtime.resources.facing == MovementDirection::Right,
+                GetDirection(&self.target.runtime.resources) == MovementDirection::Right,
             ),
             _ => None,
         };
@@ -518,8 +467,8 @@ impl HitDispatchEnvironment for Environment<'_> {
     fn is_back_attack(&mut self, _target: u32, _attacker: u32) -> Result<bool> {
         Ok(self.object.map_or_else(
             || self.source().hit_direction_to(&self.target.runtime),
-            |o| o.direction(self.target.runtime.position()[0]),
-        ) != self.target.runtime.resources.facing
+            |o| o.direction(GetXPos(&self.target.runtime)),
+        ) != GetDirection(&self.target.runtime.resources)
             && (self.attack().weapon_damage_apply
                 || self.attack().damage > 0.
                 || self.attack().absolute_damage > 0))
@@ -656,7 +605,7 @@ impl Impacts {
         };
         // 4FA3A0 的 15 由发送席取号。攻击方创建的追加段若用对手的计数器，会与仍在场的母弹重号。
         let world = match source.as_deref_mut() {
-            Some(actor) if network.is_some() && actor.runtime.controlling
+            Some(actor) if network.is_some() && IsMyControlObject(&actor.runtime)
                 && actor.runtime.network_identity == packet.owner => &mut actor.objects,
             _ => &mut target.objects,
         };
@@ -743,3 +692,6 @@ impl Impacts {
         self.numbers.draw(scene, assets, world)
     }
 }
+
+#[cfg(test)]
+include!("actor_hit_test.rs");

@@ -1,11 +1,16 @@
 //! CNRobotEz8 与 CNRobotExS 的时钟、附层和炮弹。爆炸交由 rx78 的共有 15h/17h 路径。
+use crate::global::animation::{GetAnifRotateAngle, GetFrameStartTime, IsEnd, SetfRotateAngle};
+use crate::global::motion::GetUniformVelocity;
 use super::*;
 use crate::{
     jobs::gunner::mechanic::robots::Model,
     particle_scene::GraphicSource,
-    passive_object::{AimCone, AimTarget, EffectClip, aim},
+    passive_object::{AimCone, AimTarget, EffectClip},
 };
 use dnf_protocol::peer::{ParticleMovement, PassiveObjectPacket, passive_network};
+
+/// 机械引爆指定坐标后，定时自爆者用此状态提交跳跃落点。
+pub(super) const COUNTDOWN_JUMP: u8 = 18;
 
 /// 5D44A0 的第 18 类附加，两个发射器拥有独立的开始时刻和结束条件。
 pub(super) struct Robotics {
@@ -71,7 +76,7 @@ impl Viper {
         Ok(Self {
             shot: Projectile::load(a, 22016, "monster/gunner/robot/particle/exs_bullet.ptl")?,
             flash: EffectClip::load(a, "monster/gunner/robot/exs_ani/shoot.ani")?,
-            debris: GraphicSource::load(a, "monster/gunner/robot/particle/exs_robotboom.ptl")?,
+            debris: crate::global::particle::CreateParticleCreater(a, "monster/gunner/robot/particle/exs_robotboom.ptl")?,
         })
     }
 }
@@ -193,7 +198,7 @@ impl Monster {
                 let timer = clock.burst.get_or_insert_with(|| {
                     crate::interval_timer::IntervalTimer::new(interval, burst, false, true)
                 });
-                if !timer.check(now) {
+                if !timer.isOnEvent(now) {
                     return Ok(());
                 }
                 let viper = viper.context("missing Ex-S shot")?;
@@ -203,8 +208,7 @@ impl Monster {
                     .live_target(player, party, apcs)
                     .map_or(0., |(_, target)| {
                         // E2DE4C + D8 → 4A6130，按两脚底的高度差和 X 轴绝对距离取俯仰。
-                        let angle = (f64::from(target[2] - z)
-                            .atan2(f64::from((target[0] - x).abs()))
+                        let angle = (crate::global::math::Atan2(f64::from(target[2] - z), f64::from((target[0] - x).abs()))
                             * f64::from(f32::from_bits(0x42654ca3)))
                             as f32;
                         if angle < 45. { 0. } else { angle.min(80.) }
@@ -212,7 +216,7 @@ impl Monster {
                 let elevation = pitch_deg as i32;
                 for (part, offset) in &mut self.attached {
                     if *offset == [0, -49] {
-                        part.clock.rotation = pitch_deg.to_radians();
+                        SetfRotateAngle(&mut part.clock, crate::global::math::ToRadian(pitch_deg));
                     }
                 }
                 let point = viper_muzzle([x, y, z], self.right, elevation);
@@ -244,7 +248,7 @@ impl Monster {
                             .filter_map(|a| AimTarget::character(&a.player.runtime)),
                     )
                     .collect::<Vec<_>>();
-                let (_, [yaw, pitch]) = aim(
+                let (_, [yaw, pitch]) = crate::global::projectile::FindShootingTarget(
                     &targets,
                     &AimCone {
                         origin: point,
@@ -277,8 +281,8 @@ impl Monster {
                     .context("missing Viper shot")?;
                 o.configure_viper(bullet, doc_angle(yaw, pitch + elevation), now)?;
                 self.native.sounds.push("G_MACHINEGUNA");
-                let mut flash = viper.flash.independent(now, point, self.right)?;
-                flash.animation.rotation = pitch_deg.to_radians();
+                let mut flash = viper.flash.CreateDrawOnlyObject(now, point, self.right)?;
+                SetfRotateAngle(&mut flash.animation, crate::global::math::ToRadian(pitch_deg));
                 self.objects.effects.push(flash);
                 // 7CAB7D 数量用尽返回待机，7CA3F7 以最后一发时刻加 S2。
                 if burst != -1 && timer.count() >= burst {
@@ -311,19 +315,40 @@ pub(crate) fn doc_angle(yaw: i32, pitch: i32) -> f32 {
     crate::particle::screen_rotation([yaw as f32, pitch as f32])
 }
 
-impl Battle {
-    /// 944F0D 用直接来源和发射席重放 15h 的完整 PTL，不再执行自动寻敌和发射。
-    pub fn receive_viper(
+impl Monster {
+    /// 94500B 和 944F0D 已核实子弹，临时切换观察席只包住创建，不向本机发布队列回送。
+    pub(super) fn receive_machine_projectile(
         &mut self,
-        sender: u16,
+        shot: &Projectile,
         p: &PassiveObjectPacket<ParticleMovement>,
         now: i32,
-    ) -> Result<bool> {
-        let Some(seat) = self.roster.members.iter().position(|v| *v == Some(sender)) else {
-            return Ok(false);
-        };
-        if p.index != 22016
-            || sender == self.local_actor()
+    ) -> Result<&mut crate::passive_object::PassiveObject> {
+        let attack = self.attack_values();
+        let [yaw, pitch, _] = p.motion.rotation.map(i32::from);
+        let remote = std::mem::replace(&mut self.objects.remote, true);
+        let result = shot.fire_at_level(
+            &mut self.objects, now, p.motion.position, p.motion.right,
+            shot.lifetime().unwrap_or(-1), [yaw, pitch], p.parameter,
+        );
+        let handle = result.map(|o| o.id);
+        self.objects.remote = remote;
+        let id = handle?;
+        let o = self.objects.instances.iter_mut().find(|o| o.id == id)
+            .context("missing peer machine projectile")?;
+        o.receive_projectile(p.identity);
+        o.inherit_monster(&attack);
+        o.set_monster_creator(p.owner);
+        Ok(o)
+    }
+}
+
+impl Battle {
+    /// 944F0D 只查找本席以外的原发射者。不同机体的自爆状态和枪口条件由对应调用方判断。
+    pub(super) fn machine_shooter(
+        &mut self, sender: u16, p: &PassiveObjectPacket<ParticleMovement>,
+    ) -> Option<&mut Monster> {
+        let seat = self.roster.members.iter().position(|v| *v == Some(sender))?;
+        if sender == self.local_actor()
             || p.identity[0] != passive_network(seat as u8)
             || p.identity[1] == u16::MAX
             || self.has_object(p.identity)
@@ -331,15 +356,36 @@ impl Battle {
             || p.secondary != [u16::MAX, 0]
             || !p.data.is_empty()
         {
+            return None;
+        }
+        self.monsters.iter_mut().find(|m| {
+            m.identity() == p.owner && m.master() == Some(sender) && !m.acknowledged && m.hp > 0
+        })
+    }
+
+    /// 93CDB0 只覆盖对应 PTL 的平面角与俯仰角，逐项核对传入的运动参数。
+    pub(super) fn machine_projectile(
+        gun: &Projectile, p: &PassiveObjectPacket<ParticleMovement>,
+    ) -> Result<Option<Projectile>> {
+        let mut doc = gun.parameters().clone();
+        let [yaw, pitch, _] = p.motion.rotation.map(i32::from);
+        doc.rotation[..2].copy_from_slice(&[yaw, pitch]);
+        let shot = gun.with_parameters(doc);
+        let motion = shot.movement(p.motion.position, p.motion.right, shot.initial_yaw()?)?;
+        Ok((motion == p.motion).then_some(shot))
+    }
+
+    /// 944F0D 用直接来源和发射席重放 15h 的完整 PTL，不再执行自动寻敌和发射。
+    pub fn receive_viper(
+        &mut self,
+        sender: u16,
+        p: &PassiveObjectPacket<ParticleMovement>,
+        now: i32,
+    ) -> Result<bool> {
+        if p.index != 22016 {
             return Ok(false);
         }
-        let Some(m) = self.monsters.iter_mut().find(|m| {
-            m.identity() == p.owner
-                && m.master() == Some(sender)
-                && !m.acknowledged
-                && m.hp > 0
-                && !m.rx78_detonated()
-        }) else {
+        let Some(m) = self.machine_shooter(sender, p).filter(|m| !m.rx78_detonated()) else {
             return Ok(false);
         };
         let Some((v, Model::Viper { bullet, angles, .. })) = m.viper_shot() else {
@@ -363,43 +409,17 @@ impl Battle {
         else {
             return Ok(false);
         };
-        let mut doc = v.shot.parameters().clone();
-        doc.rotation[..2].copy_from_slice(&[yaw, pitch]);
-        let shot = v.shot.with_parameters(doc);
-        if shot.movement(p.motion.position, m.right, shot.initial_yaw()?)? != p.motion {
+        let Some(shot) = Self::machine_projectile(&v.shot, p)? else {
             return Ok(false);
-        }
-        let mut flash = v.flash.independent(now, [px, py + 1, pz], m.right)?;
-        flash.animation.rotation = (elevation as f32).to_radians();
+        };
+        let mut flash = v.flash.CreateDrawOnlyObject(now, [px, py + 1, pz], m.right)?;
+        SetfRotateAngle(&mut flash.animation, crate::global::math::ToRadian(elevation as f32));
         for (part, offset) in &mut m.attached {
             if *offset == [0, -49] {
-                part.clock.rotation = flash.animation.rotation;
+                SetfRotateAngle(&mut part.clock, GetAnifRotateAngle(&flash.animation));
             }
         }
-        let attack = m.attack_values();
-        let remote = std::mem::replace(&mut m.objects.remote, true);
-        let result = shot
-            .fire_at_level(
-                &mut m.objects,
-                now,
-                p.motion.position,
-                m.right,
-                shot.lifetime().unwrap_or(-1),
-                [yaw, pitch],
-                bullet,
-            )
-            .map(|o| o.id);
-        m.objects.remote = remote;
-        let handle = result?;
-        let o = m
-            .objects
-            .instances
-            .iter_mut()
-            .find(|o| o.id == handle)
-            .context("missing peer Viper shot")?;
-        o.receive_projectile(p.identity);
-        o.inherit_monster(&attack);
-        o.set_monster_creator(p.owner);
+        let o = m.receive_machine_projectile(&shot, p, now)?;
         o.configure_viper(bullet, doc_angle(yaw, pitch), now)?;
         m.objects.effects.push(flash);
         m.native.sounds.push("G_MACHINEGUNA");
@@ -425,12 +445,7 @@ pub(super) enum GroundOrder {
 impl GroundOrder {
     /// 7CB980 两席根据同一对起点和落点计算高度，包括原版的整数截断。
     fn leap_height(distance: i32) -> i32 {
-        crate::numeric::truncate_i32(crate::random::interpolate_range(
-            30.,
-            150.,
-            distance.abs(),
-            320,
-        ))
+        GetUniformVelocity(30., 150., distance.abs(), 320)
     }
 
     /// 7CC101 用 27 S0 缩放 +230 的现值，普通引爆不改移动倍率。
@@ -452,9 +467,8 @@ impl GroundOrder {
         controller: bool,
     ) -> Result<bool> {
         use crate::{
-            character::equipment_effects::planar_distance,
             numeric::truncate_i32,
-            random::{interpolate_curve, interpolate_range},
+            random::interpolate_curve,
         };
         Ok(match self {
             Self::Now => true,
@@ -463,7 +477,7 @@ impl GroundOrder {
                 rate,
             } => {
                 let to = [x, y, 0];
-                if controller && planar_distance(m.position(), to) > 30 {
+                if controller && crate::global::motion::GetDistanceObject(m.position(), to, true) > 30 {
                     let [px, py, _] = m.position();
                     let step = m.native_ai_mode.destination_step([px, py]);
                     m.move_to(
@@ -476,14 +490,14 @@ impl GroundOrder {
                         now,
                     )?;
                 }
-                planar_distance(m.position(), to) <= 30
+                crate::global::motion::GetDistanceObject(m.position(), to, true) <= 30
             }
             Self::Leap {
                 point: [x, y],
                 origin: [ox, oy, _],
                 start,
             } => {
-                let [a, b, c] = [1, 2, 3].map(|i| m.animation.frame_time_ms(i));
+                let [a, b, c] = [1, 2, 3].map(|i| GetFrameStartTime(&m.animation, i));
                 let elapsed = now.wrapping_sub(start);
                 if elapsed >= a && elapsed < c {
                     let height = Self::leap_height(x - ox);
@@ -492,8 +506,7 @@ impl GroundOrder {
                     } else {
                         interpolate_curve(height as f32, 0., elapsed - b, c - b, false)
                     };
-                    let delta =
-                        |v| truncate_i32(interpolate_range(0., v as f32, elapsed - a, c - a));
+                    let delta = |v| GetUniformVelocity(0., v as f32, elapsed - a, c - a);
                     m.set_attack_position([
                         ox + delta(x - ox),
                         oy + delta(y - oy),
@@ -502,7 +515,7 @@ impl GroundOrder {
                 } else if elapsed >= c {
                     m.set_attack_position([x, y, 0]);
                 }
-                m.animation.finished
+                IsEnd(&m.animation)
             }
         })
     }
@@ -576,17 +589,5 @@ impl Monster {
     }
 }
 
-/// 以同版 x86 指令实测的左右炮口核对单精度中间结果和世界坐标截断。
-#[test]
-fn mechanic_viper_muzzle() {
-    for (angle, left, right, z) in [
-        (0, 355, 465, 66),
-        (45, 383, 436, 99),
-        (58, 395, 424, 104),
-        (80, 417, 402, 106),
-    ] {
-        for (face, x) in [(false, left), (true, right)] {
-            assert_eq!(viper_muzzle([410, 288, 0], face, angle), [x, 288, z]);
-        }
-    }
-}
+#[cfg(test)]
+include!("mechanic_test.rs");

@@ -1,10 +1,18 @@
 //! 68ADE0 CNChaser、5FBA9B CNChasersExplosion。控制席与观察席消费同一组 05 状态和 15h 创建字节。
+use crate::global::animation::IsEnd;
+use crate::jobs::constants::mage as skill_id;
+use crate::global::attack::{
+    AddHitObject, SetCurrentAttackPower, SetCurrentAttacknBackForce, SetCurrentAttacknUpForce,
+};
+use crate::global::motion::{GetAccel, GetUniformVelocity};
+use crate::global::object::GetDirection;
+use crate::global::skill::{GetIntData, GetLevelData, GetSkill};
 use super::*;
 use crate::{
     character::movement::MovementDirection,
     numeric::truncate_i32,
     particle_scene::{GraphicSource, MotionEmitter},
-    random::{interpolate_curve, interpolate_range},
+    random::interpolate_range,
 };
 
 pub(in crate::passive_object) struct ChaserDefinition {
@@ -45,10 +53,36 @@ pub(crate) struct CNChaser {
 }
 
 impl CNChaser {
+    // 68BBB0 物件状态字节，角色发起、05h 接收与物件逐帧处理共用。
+    /// 待机，随角色移动。
+    pub(crate) const READY: u8 = crate::passive_object::state::FIRST_CUSTOM;
+    /// 发射并跟踪目标。
+    pub(crate) const FLYING: u8 = 3;
+    /// 命中目标，等待爆炸结算。
+    pub(crate) const HIT: u8 = 4;
+    /// 消失。
+    pub(crate) const DISAPPEARING: u8 = 5;
+    /// 炫纹强压展开。
+    pub(crate) const PRESS_SPREAD: u8 = 6;
+    /// 炫纹强压汇入。
+    pub(crate) const PRESS_GATHER: u8 = 7;
+    /// 变身时展开。
+    pub(crate) const BELLATRIX_SPREAD: u8 = 8;
+    /// 变身时汇入。
+    pub(crate) const BELLATRIX_GATHER: u8 = 9;
+
+    /// 仅待机炫纹参与角色可用性和发射队列。
+    pub(crate) fn is_ready(&self) -> bool {
+        self.phase == Self::READY
+    }
+
     /// DDBCFC 与 DDBF74 两表用同一元素下标，无属性排在最后。
     pub(crate) const INDICES: [u32; 5] = [23003, 23004, 23005, 23006, 23002];
     /// DDBF74 与火、水、暗、光、无的顺序对应。
-    pub(crate) const SKILLS: [i32; 5] = [6, 7, 8, 9, 5];
+    pub(crate) const SKILLS: [i32; 5] = [
+        skill_id::CHASER_FIRE, skill_id::CHASER_WATER, skill_id::CHASER_DARK,
+        skill_id::CHASER_LIGHT, skill_id::CHASER_DEFAULT,
+    ];
     /// 68A340 的相对坐标，方向只改变横向分量。
     fn rest(&self) -> [i32; 3] {
         let n = self.ordinal;
@@ -66,7 +100,7 @@ impl CNChaser {
     }
     /// BD2FA4 写入单精度三角表，BD2E60 与 BD2E80 均先按 360 取正余数。
     pub(crate) fn angle(degrees: i32) -> (f64, f64) {
-        crate::numeric::degree_sin_cos(degrees)
+        (crate::global::math::SinTable(degrees), crate::global::math::CosTable(degrees))
     }
     /// 4FA8F0 按角色朝向把相对偏移转为实际坐标。
     fn relative(&self, [x, y, z]: [i32; 3]) -> [i32; 3] {
@@ -81,7 +115,7 @@ impl CNChaser {
         let mut delta = [0; 3];
         for (axis, half, range) in [(0, 400, 3.), (2, 70, 5.)] {
             let t = crate::animation::triangle_phase(elapsed.max(0) as u64, half)?;
-            delta[axis] = truncate_i32(interpolate_range(-range, range, t as i32, half as i32));
+            delta[axis] = GetUniformVelocity(-range, range, t as i32, half as i32);
         }
         Ok(delta)
     }
@@ -137,7 +171,7 @@ impl ChaserDefinition {
             target: EffectClip::load(a, "character/mage/effect/animation/chaser/target.ani")?,
             hits: (1..=[5, 4, 3, 2, 4][group])
                 .map(|i| {
-                    GraphicSource::load(
+                    crate::global::particle::CreateParticleCreater(
                         a,
                         &format!("character/mage/effect/particle/chaser{name}{i}.ptl"),
                     )
@@ -192,14 +226,13 @@ impl PassiveObject {
         } else {
             CNChaser::SKILLS[group]
         };
-        let s = r
-            .skills
-            .skills
-            .get(&skill)
-            .context("missing CNChaser skill")?;
-        let boosted=data.len()==3 && data[2]==1 && !bellatrix && r.resources.equipment_damage.specific.chaser();
-        ensure!(data.len()==2 || boosted,"invalid chaser skill level");
-        let rank=s.level+i32::from(boosted);
+        let s = GetSkill(&r.skills, skill).context("missing CNChaser skill")?;
+        let boosted = data.len() == 3
+            && data[2] == 1
+            && !bellatrix
+            && r.resources.equipment_damage.specific.chaser();
+        ensure!(data.len() == 2 || boosted, "invalid chaser skill level");
+        let rank = s.level + i32::from(boosted);
         let large = self.level >= 10000;
         let ratio = f32::from(u16::from_le_bytes(data[..2].try_into()?)) * 0.01;
         let scale = ratio
@@ -211,19 +244,22 @@ impl PassiveObject {
                 1.
             };
         let life = if bellatrix {
-            s.static_data(4, Some(m))
+            GetIntData(s, 4, Some(m))
         } else {
-            s.level_data(0, rank, Some(m))
+            GetLevelData(s, 0, rank, Some(m))
         };
         let a = self.attack.as_mut().context("missing CNChaser ATK")?;
-        a.damage = s.damage_data(if bellatrix { 11 } else { 1 },rank,true,Some(m)) as f32
-            * if large { 2. } else { 1. }
-            * ratio;
-        let mut lv = |i| s.level_data(i, rank, Some(m));
+        SetCurrentAttackPower(
+            a,
+            s.damage_data(if bellatrix { 11 } else { 1 }, rank, true, Some(m)) as f32
+                * if large { 2. } else { 1. }
+                * ratio,
+        );
+        let mut lv = |i| GetLevelData(s, i, rank, Some(m));
         match group {
             0 | 2 | 3 => {
-                a.push_aside = lv(2);
-                a.lift_up = lv(3);
+                SetCurrentAttacknBackForce(a, lv(2));
+                SetCurrentAttacknUpForce(a, lv(3));
             }
             1 => {
                 let slow = a
@@ -239,7 +275,7 @@ impl PassiveObject {
         }
         let now = self.motion.spawn.at;
         let mut c = CNChaser {
-            phase: 2,
+            phase: CNChaser::READY,
             group,
             ordinal: self.level % 10000,
             boosted,
@@ -249,7 +285,7 @@ impl PassiveObject {
             buff: false,
             consumed: false,
             owner: r.position(),
-            right: r.resources.facing == MovementDirection::Right,
+            right: GetDirection(&r.resources) == MovementDirection::Right,
             target: None,
             unpublished: Vec::new(),
             origin: [0; 3],
@@ -267,7 +303,7 @@ impl PassiveObject {
         c.base = c.rest().map(|v| v as f32);
         self.motion.position = c.base;
         self.mage_chaser = Some(Box::new(c));
-        self.received_state = Some(2);
+        self.received_state = Some(CNChaser::READY);
         self.class_sound(
             [
                 "FIRE_CHASER",
@@ -304,19 +340,19 @@ impl PassiveObject {
             return false;
         };
         match (state, args) {
-            (2 | 5, []) => !matches!(c.phase, 5),
-            (3, [n, u, 400]) => {
-                c.phase == 2 && [*n, *u].into_iter().all(|i| u16::try_from(i).is_ok())
+            (CNChaser::READY | CNChaser::DISAPPEARING, []) => !matches!(c.phase, CNChaser::DISAPPEARING),
+            (CNChaser::FLYING, [n, u, 400]) => {
+                c.is_ready() && [*n, *u].into_iter().all(|i| u16::try_from(i).is_ok())
             }
-            (4, [0, n, u]) => {
-                c.phase == 3 && c.target.is_some_and(|id| id.map(i32::from) == [*n, *u])
+            (CNChaser::HIT, [0, n, u]) => {
+                c.phase == CNChaser::FLYING && c.target.is_some_and(|id| id.map(i32::from) == [*n, *u])
             }
-            (6, [ms, x, 1, z]) => {
-                c.phase == 2 && *ms >= 0 && [*x, *z].into_iter().all(|v| i16::try_from(v).is_ok())
+            (CNChaser::PRESS_SPREAD, [ms, x, 1, z]) => {
+                c.is_ready() && *ms >= 0 && [*x, *z].into_iter().all(|v| i16::try_from(v).is_ok())
             }
-            (7, [_, ms, 0 | 1]) => c.phase == 6 && *ms >= 0,
-            (8, [ms, angle]) => c.phase == 2 && *ms >= 0 && (0..360).contains(angle),
-            (9, [hold, end]) => c.phase == 8 && *hold >= 0 && end >= hold,
+            (CNChaser::PRESS_GATHER, [_, ms, 0 | 1]) => c.phase == CNChaser::PRESS_SPREAD && *ms >= 0,
+            (CNChaser::BELLATRIX_SPREAD, [ms, angle]) => c.is_ready() && *ms >= 0 && (0..360).contains(angle),
+            (CNChaser::BELLATRIX_GATHER, [hold, end]) => c.phase == CNChaser::BELLATRIX_SPREAD && *hold >= 0 && end >= hold,
             _ => false,
         }
     }
@@ -379,7 +415,7 @@ impl PassiveObject {
         c.origin = pos;
         c.sounded = false;
         c.launched = false;
-        if state == 9 {
+        if state == CNChaser::BELLATRIX_GATHER {
             c.args[2] = c.args[1];
         }
         c.args[..args.len()].copy_from_slice(args);
@@ -389,7 +425,7 @@ impl PassiveObject {
         self.single_contact = None;
         self.motion.velocity = [0.; 3];
         match state {
-            2 => {
+            CNChaser::READY => {
                 c.appeared = true;
                 c.target = None;
                 c.bomb = false;
@@ -397,7 +433,7 @@ impl PassiveObject {
                 c.velocity_at = now.wrapping_sub(100);
                 self.chaser_motion(&d, Some(0), now)?;
             }
-            3 => {
+            CNChaser::FLYING => {
                 let target = [args[0] as u16, args[1] as u16];
                 c.target = Some(target);
                 let group = c.group;
@@ -414,7 +450,7 @@ impl PassiveObject {
                     ][group],
                 );
             }
-            4 => {
+            CNChaser::HIT => {
                 let group = c.group;
                 // 68C045 清历史、68C0A8 只回填直击目标。怪物在 13 已登记，角色直击绕过了普通碰撞历史。
                 if let Some(id) = c.target
@@ -424,9 +460,10 @@ impl PassiveObject {
                         .any(|t| t.candidate.key == Key::Character(id))
                 {
                     self.history.reset_for_attack();
-                    self.history
-                        .objects
-                        .insert(crate::combat::hit_history::HitHistory::party_target(id));
+                    AddHitObject(
+                        &mut self.history,
+                        crate::combat::hit_history::HitHistory::party_target(id),
+                    );
                 }
                 self.class_sound(
                     [
@@ -438,9 +475,9 @@ impl PassiveObject {
                     ][group],
                 );
             }
-            5 => self.chaser_motion(&d, Some(1), now)?,
+            CNChaser::DISAPPEARING => self.chaser_motion(&d, Some(1), now)?,
             // 68C156、68C271、68C352、68C43A 在汇聚前都重新安装 ETC[0] 和暗/变身的 ETC[5]。
-            6..=9 => {
+            CNChaser::PRESS_SPREAD..=CNChaser::BELLATRIX_GATHER => {
                 c.appeared = true;
                 self.chaser_motion(&d, Some(0), now)?;
             }
@@ -454,7 +491,7 @@ impl PassiveObject {
             .mage_chaser
             .as_ref()
             .is_some_and(|c| now.wrapping_sub(c.expire) < 0);
-        self.request_chaser(if live { 2 } else { 5 }, &[], now)
+        self.request_chaser(if live { CNChaser::READY } else { CNChaser::DISAPPEARING }, &[], now)
     }
     /// 68B87F 由角色完成 MP 检查后才替换为爆炸。沿用直击历史，主目标不重复命中。
     pub(crate) fn explode_chaser(&mut self, now: i32) -> Result<()> {
@@ -468,15 +505,14 @@ impl PassiveObject {
         self.chaser_motion(&d, Some(3), now)?;
         let position = self.position();
         for hit in &d.hits {
-            self.motion_emitters
-                .push(MotionEmitter::new(hit, position, scale, now));
+            crate::global::particle::AddParticleObject(MotionEmitter::new(hit, position, scale, now), &mut self.motion_emitters);
         }
         Ok(())
     }
     /// 13 必须匹配当前锁定身份。爆炸使用普通 ANI 接触，排除直击目标。
     pub(in crate::passive_object) fn chaser_accepts_contact(&self, target: Key) -> bool {
         self.mage_chaser.as_ref().is_none_or(|c| {
-            c.phase == 3
+            c.phase == CNChaser::FLYING
                 && self
                     .native_targets
                     .iter()
@@ -488,7 +524,7 @@ impl PassiveObject {
         let Some(c) = self.mage_chaser.as_mut() else {
             return Ok(false);
         };
-        if c.phase != 3 {
+        if c.phase != CNChaser::FLYING {
             return Ok(true);
         }
         self.pending_contact = false;
@@ -498,7 +534,7 @@ impl PassiveObject {
             if stuck {
                 self.destroy()?;
             } else {
-                self.request_chaser(4, &[0, n.into(), id.into()], self.last)?;
+                self.request_chaser(CNChaser::HIT, &[0, n.into(), id.into()], self.last)?;
             }
         }
         Ok(true)
@@ -518,7 +554,7 @@ impl PassiveObject {
         if let Some(scale) = self.mage_chaser_explosion.take()
             && let factory::Class::CNChasersExplosion(clip) = &self.definition.class
         {
-            let mut fx = clip.independent(now, self.position(), self.motion.right)?;
+            let mut fx = clip.CreateDrawOnlyObject(now, self.position(), self.motion.right)?;
             fx.scale = scale;
             effects.push(fx);
         }
@@ -532,29 +568,27 @@ impl PassiveObject {
         let elapsed = now.wrapping_sub(c.start).max(0);
         let dt = now.wrapping_sub(c.previous).max(0);
         c.previous = now;
-        let ended = self.animation.as_ref().is_some_and(|a| a.finished);
+        let ended = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         let curve = |from: [i32; 3], to: [i32; 3], t: i32, max: i32, slow: bool| {
             std::array::from_fn(|i| {
-                truncate_i32(interpolate_curve(
-                    from[i] as f32,
+                GetAccel(from[i] as f32,
                     to[i] as f32,
                     t,
                     max,
-                    slow,
-                )) as f32
+                    slow) as f32
             })
         };
         match c.phase {
-            2 => {
+            CNChaser::READY => {
                 self.motion.position = c.follow(now, dt)?;
                 if !self.remote && now.wrapping_sub(c.expire) >= 0 {
-                    self.request_chaser(5, &[], now)?;
+                    self.request_chaser(CNChaser::DISAPPEARING, &[], now)?;
                 } else if ended && !c.appeared {
                     c.appeared = true;
                     self.chaser_motion(&d, Some(0), now)?;
                 }
             }
-            3 => {
+            CNChaser::FLYING => {
                 let target = self
                     .native_targets
                     .iter()
@@ -569,9 +603,9 @@ impl PassiveObject {
                 let [x, y, z] = t.candidate.position;
                 let goal = [x, y, z + t.height / 2];
                 if !self.remote
-                    && crate::character::equipment_effects::object_distance(
+                    && crate::global::motion::GetDistanceObject(
                         self.motion.position.map(|v| v as i32),
-                        goal,
+                        goal, false,
                     ) > 480
                 {
                     self.return_chaser(now)?;
@@ -579,8 +613,8 @@ impl PassiveObject {
                 }
                 if !c.launched {
                     c.launched = true;
-                    effects.push(d.start.independent(c.start, c.origin, true)?);
-                    let mut mark = d.target.independent(c.start, goal, true)?;
+                    effects.push(d.start.CreateDrawOnlyObject(c.start, c.origin, true)?);
+                    let mut mark = d.target.CreateDrawOnlyObject(c.start, goal, true)?;
                     mark.follow_target = c.target;
                     mark.follow_offset = Some([0, 1, t.height / 2]);
                     effects.push(mark);
@@ -614,16 +648,16 @@ impl PassiveObject {
                     self.class_sound("CHASER_LAUNCH");
                 }
             }
-            4 | 5 => {
-                if ended && (c.bomb || c.phase == 5) && !self.remote {
+            CNChaser::HIT | CNChaser::DISAPPEARING => {
+                if ended && (c.bomb || c.phase == CNChaser::DISAPPEARING) && !self.remote {
                     self.destroy()?;
                 }
             }
-            6 => {
+            CNChaser::PRESS_SPREAD => {
                 let [ms, x, y, z] = c.args;
                 self.motion.position = curve(c.origin, c.relative([x, y, z]), elapsed, ms, false);
             }
-            7 => {
+            CNChaser::PRESS_GATHER => {
                 let [delay, ms, _, _] = c.args;
                 if elapsed >= delay {
                     let goal = c.relative([d.center[0], 1, d.center[1]]);
@@ -634,28 +668,23 @@ impl PassiveObject {
                     }
                 }
             }
-            8 | 9 => {
+            CNChaser::BELLATRIX_SPREAD | CNChaser::BELLATRIX_GATHER => {
                 let [distance, height, period, gather] = d.orbit;
                 let [first, end, angle, _] = c.args;
-                let (angle, radius, z) = if c.phase == 8 {
+                let (angle, radius, z) = if c.phase == CNChaser::BELLATRIX_SPREAD {
                     (end, distance, height)
                 } else {
                     let t = elapsed.saturating_sub(first);
                     (
                         angle.wrapping_add(elapsed.wrapping_mul(360) / period),
-                        truncate_i32(interpolate_range(distance as f32, 0., t, end - first)),
-                        truncate_i32(interpolate_range(
-                            height as f32,
-                            gather as f32,
-                            t,
-                            end - first,
-                        )),
+                        GetUniformVelocity(distance as f32, 0., t, end - first),
+                        GetUniformVelocity(height as f32, gather as f32, t, end - first),
                     )
                 };
                 let (sn, cs) = CNChaser::angle(angle);
                 let x = cs * f64::from(radius);
                 let y = sn * f64::from(radius) * 29. * f64::from(0.01f32);
-                self.motion.position = if c.phase == 8 {
+                self.motion.position = if c.phase == CNChaser::BELLATRIX_SPREAD {
                     curve(
                         c.origin,
                         c.relative([truncate_i32(x), truncate_i32(y), z]),
@@ -684,7 +713,7 @@ impl PassiveObject {
     /// 68BAEA 等到强压延迟与汇入时间均到期才向施法者提交一次数据。
     pub(crate) fn chaser_pressed(&self, now: i32) -> Option<[u8; 10]> {
         let c = self.mage_chaser.as_ref()?;
-        if c.phase != 7
+        if c.phase != CNChaser::PRESS_GATHER
             || c.consumed
             || now.wrapping_sub(c.start) < c.args[0].saturating_add(c.args[1])
         {

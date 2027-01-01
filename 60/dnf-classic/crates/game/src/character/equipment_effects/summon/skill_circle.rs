@@ -1,10 +1,20 @@
 //! CNSummonMonsterWithEffect 的主动画、出场偏移和门的阶段事件。
+use crate::global::animation::{CreateAnimation, GetAnimationFrameIndex, IsEnd, ProcAnimation, Rewind};
 use super::*;
 use anyhow::bail;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DoorStage {
+    #[default]
+    Waiting,
+    Flash,
+    Open,
+    Closed,
+}
+
 #[derive(Default)]
 pub(super) struct Door {
-    stage: u8,
+    stage: DoorStage,
     appear: bool,
     moving: bool,
     sounds: Vec<&'static str>,
@@ -44,7 +54,7 @@ impl Summon {
                 let ani = Animation::parse_for_playback(&pvf.read(path)?)?;
                 Ok((
                     path,
-                    CNRDAnimation::new(AnimationClip::from_animation(&ani)?.into(), now)?,
+                    CreateAnimation(AnimationClip::from_animation(&ani)?.into(), now)?,
                 ))
             })
             .collect::<Result<_>>()?;
@@ -59,7 +69,7 @@ impl Summon {
             6 => self
                 .circle
                 .first()
-                .is_some_and(|(_, a)| a.finished || a.frame.is_some_and(|f| f >= 14)),
+                .is_some_and(|(_, a)| IsEnd(a) || GetAnimationFrameIndex(a).is_some_and(|f| f >= 14)),
             _ => self.circle_finished(),
         }
     }
@@ -68,7 +78,7 @@ impl Summon {
     pub(super) fn circle_finished(&self) -> bool {
         self.circle
             .get(usize::from(self.circle_effect == 0))
-            .is_some_and(|(_, a)| a.finished)
+            .is_some_and(|(_, a)| IsEnd(a))
     }
 
     /// 6BE1FA…6BE2D2 出场点相对于阵的坐标，方向只影响横轴。
@@ -85,43 +95,43 @@ impl Summon {
     pub(super) fn advance_circle(&mut self, now: i32) -> Result<()> {
         if self.circle_effect != 6 || self.circle.is_empty() {
             for (_, clock) in &mut self.circle {
-                clock.advance(now)?;
+                ProcAnimation(clock, now)?;
             }
             return Ok(());
         }
         let (gate, moving) = self.circle.split_at_mut(3);
         for (_, clock) in gate.iter_mut() {
-            clock.advance(now)?;
+            ProcAnimation(clock, now)?;
         }
         let main = &gate[0].1;
-        let frame = if main.finished {
+        let frame = if IsEnd(main) {
             usize::MAX
         } else {
-            main.frame.unwrap_or_default()
+            GetAnimationFrameIndex(main).unwrap_or_default()
         };
-        if self.door.stage == 0 {
+        if self.door.stage == DoorStage::Waiting {
             self.door.sounds.push("CASILLAS_DOOR_FLASH");
-            self.door.stage = 1;
+            self.door.stage = DoorStage::Flash;
         }
-        if frame >= 8 && self.door.stage == 1 {
+        if frame >= 8 && self.door.stage == DoorStage::Flash {
             self.door.appear = true;
             self.door
                 .sounds
                 .extend(["CASILLAS_DOOR_OPEN", "BOODONG_CIRCLE_LOOP"]);
-            self.door.stage = 2;
+            self.door.stage = DoorStage::Open;
         }
         if frame >= 12 && !self.in_battle {
             for (_, clock) in moving {
                 if !self.door.moving {
-                    clock.restart(now)?;
+                    Rewind(clock, now)?;
                 }
-                clock.advance(now)?;
+                ProcAnimation(clock, now)?;
             }
             self.door.moving = true;
         }
-        if frame >= 15 && self.door.stage == 2 {
+        if frame >= 15 && self.door.stage == DoorStage::Open {
             self.door.sounds.push("CASILLAS_DOOR_CLOSE");
-            self.door.stage = 3;
+            self.door.stage = DoorStage::Closed;
         }
         Ok(())
     }

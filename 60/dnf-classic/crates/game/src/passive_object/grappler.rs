@@ -1,4 +1,7 @@
 //! 655E90 按 CNSuplexSub 构造种类选择独立图形。主体只有一份攻击框和命中历史。
+use crate::global::animation::{GetAnimationFrameIndex, GetFrameStartTime};
+use crate::global::attack::{AddHitObject, GetCustomAttackInfo, SetCurrentAttackPower};
+use crate::global::object::GetZPos;
 use super::*;
 mod spike;
 pub(crate) use spike::{SpikeClips, SpikeTrail};
@@ -45,7 +48,7 @@ pub(super) fn emit(
             _ => 0.01,
         };
     for (i, c) in clips.iter().enumerate() {
-        let mut effect = c.independent(now, pos, o.motion.right)?;
+        let mut effect = c.CreateDrawOnlyObject(now, pos, o.motion.right)?;
         effect.scale = size;
         match o.definition.index {
             21016 => {
@@ -96,7 +99,7 @@ impl Typhoon {
             "typhoonpaper2",
         ] {
             let path = format!("passiveobject/character/fighter/particle/{name}.ptl");
-            streams.push(crate::particle_scene::GraphicSource::load(a, &path)?);
+            streams.push(crate::global::particle::CreateParticleCreater(a, &path)?);
         }
         let mut spin = vec![];
         for path in [
@@ -158,6 +161,13 @@ pub(super) struct Storm {
 }
 
 impl PassiveObject {
+    pub(crate) const TYPHOON_SUB: u32 = 21017;
+    pub(crate) const TYPHOON_TARGET: u8 = 2;
+    /// 末日风暴目标通知的附加区字节数，包括两个身份字段和一个目标类别。
+    pub(crate) const TYPHOON_TARGET_SIZE: usize = size_of::<[u16; 2]>() + size_of::<u8>();
+    /// 末日风暴子物件进入终结阶段的状态号。
+    const TYPHOON_FINISH: u8 = 4;
+
     /// 6F17DE…6F1921 先登记首个目标。固定物与不可抓取受体只承受攻击。
     pub(crate) fn bind_typhoon(
         &mut self,
@@ -186,13 +196,12 @@ impl PassiveObject {
         // 6580EE、65815C、6581CF 和 658249。画质降采样来自每份 PTL 的 display effect rate。
         if let Class::CNTyphoonSub(src) = &self.definition.class {
             for source in &src.streams {
-                self.motion_emitters
-                    .push(crate::particle_scene::MotionEmitter::new(
+                crate::global::particle::AddParticleObject(crate::particle_scene::MotionEmitter::new(
                         source,
                         self.position(),
                         1.,
                         now,
-                    ));
+                    ), &mut self.motion_emitters);
             }
             self.attached.push(AttachedAnimation {
                 offset: [0; 2],
@@ -314,7 +323,7 @@ impl PassiveObject {
             self.messages.push(
                 dnf_protocol::peer::SkillEffectPacket {
                     identity,
-                    skill: 2,
+                    skill: Self::TYPHOON_TARGET,
                     data: [a, b, c, d, kind],
                 }
                 .message(),
@@ -323,8 +332,8 @@ impl PassiveObject {
     }
 
     /// 6588A0 登记首个目标之后才开放追加，同一网络身份的重复包不重置轨迹。
-    pub fn receive_typhoon(&mut self, p: dnf_protocol::peer::SkillEffectPacket<5>) -> bool {
-        if !self.remote || self.dead || self.network_identity() != Some(p.identity) || p.skill != 2
+    pub fn receive_typhoon(&mut self, p: dnf_protocol::peer::SkillEffectPacket<{ Self::TYPHOON_TARGET_SIZE }>) -> bool {
+        if !self.remote || self.dead || self.network_identity() != Some(p.identity) || p.skill != Self::TYPHOON_TARGET
         {
             return false;
         }
@@ -384,7 +393,7 @@ impl PassiveObject {
                 radius: dx
                     .hypot(dy)
                     .clamp(src.distance[0] as f32, src.distance[1] as f32),
-                angle: dy.atan2(dx),
+                angle: crate::global::math::Atan2(dy, dx),
             }
         });
     }
@@ -403,7 +412,10 @@ impl PassiveObject {
     pub(super) fn typhoon_attack(&self, id: Identity) -> Option<AttackInfo> {
         let mut atk = self.attack.clone()?;
         let s = self.additional.typhoon.as_ref()?;
-        atk.damage = s.damage[usize::from(!s.targets.contains_key(&id))] as f32;
+        SetCurrentAttackPower(
+            &mut atk,
+            s.damage[usize::from(!s.targets.contains_key(&id))] as f32,
+        );
         Some(atk)
     }
 
@@ -436,13 +448,12 @@ impl PassiveObject {
     }
 
     /// 6E7590 的控制权判断后仅有物件状态四可以提交终结攻击，拒绝重复和缺失字段。
-    pub(crate) fn accepts_typhoon_finish(&self, state: u8, args: &[i32]) -> bool {
-        self.remote
-            && !self.dead
-            && self.definition.index == 21017
-            && state == 4
-            && matches!(args,&[a,b,r] if a>=0 && b>=0 && r>0)
-            && self.additional.typhoon.as_ref().is_some_and(|s| !s.finish)
+    pub(crate) fn accepts_typhoon_finish(&self, state: u8, args: &[i32]) -> Option<bool> {
+        (self.definition.index == Self::TYPHOON_SUB && state == Self::TYPHOON_FINISH).then(|| {
+            self.remote && !self.dead
+                && matches!(args,&[a,b,r] if a>=0 && b>=0 && r>0)
+                && self.additional.typhoon.as_ref().is_some_and(|s| !s.finish)
+        })
     }
 
     /// 结束动作有独立寿命，此时角色离开状态 39 不再回收它。
@@ -473,7 +484,7 @@ impl PassiveObject {
             let p = dnf_protocol::peer::SetStatePacket {
                 network_id,
                 object_id,
-                state: 4,
+                state: Self::TYPHOON_FINISH,
                 arguments: vec![damage[0], damage[1], size],
             };
             self.messages
@@ -489,7 +500,7 @@ impl PassiveObject {
         self.attack_enabled = true;
         let mut floor = src
             .floor
-            .independent(now, self.position(), self.motion.right)?;
+            .CreateDrawOnlyObject(now, self.position(), self.motion.right)?;
         let width = self
             .animation
             .as_ref()
@@ -517,7 +528,7 @@ impl PassiveObject {
         };
         let point = self.position();
         for emitter in &mut self.motion_emitters {
-            emitter.point = point;
+            crate::global::particle::SetCNRDObjectParticlePos(emitter, point);
         }
         let Some(s) = self.additional.typhoon.as_mut() else {
             return Ok(());
@@ -591,7 +602,7 @@ impl Spike {
         )?;
         Ok(Box::new(Self {
             final_attack: AttackInfo::from_script(&a.read(&path)?)?,
-            source: crate::particle_scene::GraphicSource::load(
+            source: crate::global::particle::CreateParticleCreater(
                 a,
                 "passiveobject/character/fighter/particle/wildcannonspikeexp.ptl",
             )?,
@@ -627,8 +638,14 @@ impl PassiveObject {
     pub(super) fn spike_attack(&self, id: Identity) -> Option<AttackInfo> {
         let b = self.additional.spike.as_ref()?;
         let mut atk = self.attack.clone()?;
-        let direct = b.targets.upgrade().is_some_and(|t| t.lock().unwrap().contains(&id));
-        atk.damage = b.damage[usize::from(b.final_hit) * 2 + usize::from(!direct)];
+        let direct = b
+            .targets
+            .upgrade()
+            .is_some_and(|t| t.lock().unwrap().contains(&id));
+        SetCurrentAttackPower(
+            &mut atk,
+            b.damage[usize::from(b.final_hit) * 2 + usize::from(!direct)],
+        );
         Some(atk)
     }
 
@@ -637,7 +654,11 @@ impl PassiveObject {
         if finished {
             return self.destroy();
         }
-        let Some(frame) = self.animation.as_ref().and_then(|a| a.frame) else {
+        let Some(frame) = self
+            .animation
+            .as_ref()
+            .and_then(|a| GetAnimationFrameIndex(a))
+        else {
             return Ok(());
         };
         let Class::CNWildCannonSpikeExp(src) = &self.definition.class else {
@@ -649,7 +670,7 @@ impl PassiveObject {
         if frame >= 10 && !b.final_hit {
             b.final_hit = true;
             let mut atk = src.final_attack.clone();
-            atk.damage = b.damage[3];
+            SetCurrentAttackPower(&mut atk, b.damage[3]);
             self.attack = Some(atk);
             self.history.reset_for_attack();
         }
@@ -657,18 +678,17 @@ impl PassiveObject {
         if frame >= 13 && !b.trail.is_empty() {
             let clock = self.animation.as_ref().context("WildCannonSpikeExp")?;
             let remaining =
-                clock.frame_time_ms(14) - clock.frame_start_ms - clock.frame_elapsed_ms();
+                GetFrameStartTime(clock, 14) - clock.frame_start_ms - clock.frame_elapsed_ms();
             b.trail.release(now, remaining.max(0));
         }
         if frame >= 14 && !b.particle {
             b.particle = true;
-            self.motion_emitters
-                .push(crate::particle_scene::MotionEmitter::new(
+            crate::global::particle::AddParticleObject(crate::particle_scene::MotionEmitter::new(
                     &src.source,
                     self.position(),
                     self.body_scale(),
                     now,
-                ));
+                ), &mut self.motion_emitters);
         }
         Ok(())
     }
@@ -684,8 +704,8 @@ impl ThrowClips {
     /// 和物件定义一同预载，所有被投掷者共享片段，每次撞击使用独立的播放时钟。
     pub(crate) fn load(a: &Archive, body: &ObjectDefinition) -> Result<Self> {
         let attacks = [
-            body.additional_attack(a, 0)?.context("BodyHitWall")?,
-            body.additional_attack(a, 1)?.context("BodyHitFloor")?,
+            GetCustomAttackInfo(body, a, 0)?.context("BodyHitWall")?,
+            GetCustomAttackInfo(body, a, 1)?.context("BodyHitFloor")?,
         ];
         let layers = [
             "character/fighter/effect/animation/throwenemy/wall0.ani",
@@ -742,7 +762,7 @@ impl PassiveObject {
                 [100000, 5]
             },
             bound: false,
-            origin: self.position()[2],
+            origin: GetZPos(self),
         }));
         Ok(())
     }
@@ -780,7 +800,7 @@ impl PassiveObject {
         if !b.bound {
             b.bound = true;
             b.origin = pos[2];
-            self.history.objects.insert(key);
+            AddHitObject(&mut self.history, key);
             let scale = 1. + (weight - b.weight[0]).max(0) as f32 * b.weight[1] as f32 * 0.000001;
             self.attack.as_mut().context("missing BodyHit.atk")?.damage =
                 b.damage[0] as f32 * scale;
@@ -801,13 +821,13 @@ impl PassiveObject {
                 point[2] += height / 2;
             }
             for clip in &b.clips.layers[(i - 1) * 3..i * 3] {
-                let mut effect = clip.independent(now, point, right)?;
+                let mut effect = clip.CreateDrawOnlyObject(now, point, right)?;
                 effect.scale = height as f32 * 0.00625;
                 fx.push(effect);
             }
         }
         let mut attack = b.clips.attacks[i - 1].clone();
-        attack.damage = b.damage[i] as f32;
+        SetCurrentAttackPower(&mut attack, b.damage[i] as f32);
         self.attack = Some(attack);
         self.motion.right = right;
         self.history.reset_for_attack();

@@ -1,15 +1,14 @@
 //! 76620C、778749 的 15h 定点对象，受体和父子关系由每个物件自己维护。
+use dnf_pvf::equipment::change_status as stat;
 use super::*;
 use crate::{
     character::{
-        equipment_effects::{AuraActor, AuraChanges, AuraSource, CNRDAuraModule, object_distance},
-        player_skill_environment::PlayerSkillEnvironment,
+        equipment_effects::{AuraActor, AuraChanges, AuraSource, CNRDAuraModule},
         runtime::CharacterRuntime,
     },
     combat::target_kind::TargetKind,
-    jobs::player::PlayerCharacter,
 };
-use dnf_protocol::peer::{ObjectDirection, StationaryObjectPacket, passive_network};
+use dnf_protocol::peer::{StationaryObjectPacket, passive_network};
 use dnf_pvf::equipment::{ChangeStatus, ItemAura};
 
 mod baekho;
@@ -22,24 +21,51 @@ use hyunmoo::HyunMoo;
 pub(crate) use hyunmoo::HyunMooTargets;
 
 #[cfg(test)]
+#[path = "exorcist_field/exorcist_field_test.rs"]
 mod tests;
 
-const OPPRESSION: u16 = 24010;
-const THUNDER: u16 = 24011;
-const HYUNMOO: u16 = 24019;
-const BAEKHO: u16 = 24020;
-const BOLT: u16 = 24013;
-const ORB: u16 = 24021;
+pub(crate) const OPPRESSION: u16 = 24010;
+pub(crate) const THUNDER: u16 = 24011;
+pub(crate) const HYUNMOO: u16 = 24019;
+pub(crate) const BAEKHO: u16 = 24020;
+pub(crate) const BOLT: u16 = 24013;
+pub(crate) const ORB: u16 = 24021;
 
-struct Delivery {
-    packet: StationaryObjectPacket<0>,
-    bytes: Vec<u8>,
+/// 76620C、778749 由角色直接创建的场地对象，子落雷和白虎球不经过这里。
+pub(crate) fn root(index:u16)->bool {
+    matches!(index,OPPRESSION | THUNDER | HYUNMOO | BAEKHO)
 }
 
-pub(crate) struct PriestFields {
-    sources: BTreeMap<u16, Arc<Resources>>,
-    expected: Option<i32>,
+/// 预警要核对 24 字节附加区指向落雷，不能提前认领其他 48012。
+pub fn priest_field_object(h:&dnf_protocol::peer::PassiveObjectHeader,body:&[u8])->bool {
+    !h.moving && (root(h.index) || h.index==BOLT)
+        || h.index==48012 && StationaryObjectPacket::<24>::decode_body(body)
+            .is_ok_and(|p|p.data[..2]==BOLT.to_le_bytes())
+        || h.moving && h.index==ORB
 }
+
+impl ObjectWorld {
+    /// 5C9A10 只有存活的压制符和玄武要读目标的种类及标签。
+    pub(crate) fn needs_field_target_kinds(&self)->bool {
+        self.instances.iter().any(|o|!o.dead &&
+            (o.definition.index==u32::from(OPPRESSION) || o.definition.index==u32::from(HYUNMOO)))
+    }
+
+    /// 预警结束前落雷符可先退场，子落雷仍按预警登记的父物件交付。
+    pub fn owns_field_parent(&self,h:&dnf_protocol::peer::PassiveObjectHeader)->bool {
+        self.instances.iter().any(|o|o.network_identity()==h.owner)
+            || h.owner.is_some_and(|id|h.index==BOLT && self.has_warning_owner(id))
+    }
+}
+
+/// 角色按技能列构造的 15h 头部与附加参数，接收端使用同一内容核对。
+pub(crate) struct Delivery {
+    pub(crate) packet: StationaryObjectPacket<0>,
+    pub(crate) bytes: Vec<u8>,
+}
+
+/// 同一角色共用的四种场地资源，物件持有实际使用项，随各自寿命销毁。
+pub(crate) struct FieldSources(BTreeMap<u16, Arc<Resources>>);
 
 struct Resources {
     def: Arc<ObjectDefinition>,
@@ -52,113 +78,10 @@ struct Resources {
     warning: Option<MonsterWarning>,
 }
 
-impl PriestFields {
-    /// 75C197 的技能检查和 778A0B 的实际放置读取同一个偏移。
-    pub(crate) fn baekho_x(&self) -> i32 {
-        self.sources[&BAEKHO].offset
-    }
-
-    /// 4F2E70、5C42C0、5E0940 各有独立宽度。状态一从当时的有效等级取值。
-    fn delivery(
-        &self,
-        r: &CharacterRuntime,
-        env: &mut PlayerSkillEnvironment,
-        skill: i32,
-    ) -> Result<Delivery> {
-        let s = r
-            .skills
-            .skills
-            .get(&skill)
-            .filter(|s| s.level > 0)
-            .context("missing Priest field skill")?;
-        let m = &mut env.modifier;
-        let right = r.resources.facing == MovementDirection::Right;
-        let mut bytes = Vec::new();
-        let word = |out: &mut Vec<u8>, v: i32| out.extend((v as u16).to_le_bytes());
-        let (index, parameter, direction) = match skill {
-            39 => {
-                word(&mut bytes, s.static_data(1, Some(m)));
-                bytes.extend(s.level_data(4, s.level, Some(m)).to_le_bytes());
-                for c in 1..=3 {
-                    word(&mut bytes, s.level_data(c, s.level, Some(m)));
-                }
-                for c in 2..=4 {
-                    bytes.push(s.static_data(c, Some(m)) as u8);
-                }
-                (
-                    OPPRESSION,
-                    s.level_data(0, s.level, Some(m)),
-                    ObjectDirection::Neutral,
-                )
-            }
-            40 => {
-                word(&mut bytes, s.static_data(1, Some(m)));
-                bytes.extend(s.level_data(3, s.level, Some(m)).to_le_bytes());
-                for c in 2..=3 {
-                    word(&mut bytes, s.static_data(c, Some(m)));
-                }
-                word(&mut bytes, s.attack_percent(1, Some(m)).wrapping_sub(100));
-                bytes.push(s.level_data(2, s.level, Some(m)) as u8);
-                (THUNDER, s.level_data(0, s.level, Some(m)), right.into())
-            }
-            69 => {
-                for c in 1..=5 {
-                    word(&mut bytes, s.static_data(c, Some(m)));
-                }
-                for c in 6..=10 {
-                    bytes.push(s.static_data(c, Some(m)) as u8);
-                }
-                bytes.push((s.static_data(11, Some(m)) / 3) as u8);
-                bytes.extend(s.level_data(0, s.level, Some(m)).to_le_bytes());
-                for c in [1, 3] {
-                    word(&mut bytes, s.level_data(c, s.level, Some(m)));
-                }
-                for c in [4, 5] {
-                    let base = s.level_data(c, s.level, Some(m)) as f32;
-                    let value =
-                        crate::numeric::truncate_i32(f64::from(base) * r.attributes.scaling(1));
-                    bytes.extend(value.to_le_bytes());
-                }
-                (
-                    HYUNMOO,
-                    s.level_data(2, s.level, Some(m)),
-                    ObjectDirection::Neutral,
-                )
-            }
-            70 => {
-                for c in 2..=5 {
-                    word(&mut bytes, s.static_data(c, Some(m)));
-                }
-                bytes.push(s.static_data(6, Some(m)) as u8);
-                for c in 7..=13 {
-                    word(&mut bytes, s.static_data(c, Some(m)));
-                }
-                bytes.extend(s.level_data(0, s.level, Some(m)).to_le_bytes());
-                word(&mut bytes, s.level_data(2, s.level, Some(m)));
-                bytes.extend(s.attack_percent(3, Some(m)).wrapping_sub(100).to_le_bytes());
-                (
-                    BAEKHO,
-                    s.level_data(1, s.level, Some(m)),
-                    ObjectDirection::Neutral,
-                )
-            }
-            _ => anyhow::bail!("invalid Priest field skill"),
-        };
-        let offset = self.sources[&index].offset;
-        let mut pos = r.position();
-        pos[0] += if right { offset } else { -offset };
-        Ok(Delivery {
-            packet: StationaryObjectPacket {
-                index,
-                parameter,
-                direction,
-                position: pos.map(|v| v as i16),
-                owner: r.network_identity,
-                identity: [u16::MAX; 2],
-                data: [],
-            },
-            bytes,
-        })
+impl FieldSources {
+    /// 白虎放置检查与四类物件的创建都按标号读取同一份 SD 偏移。
+    pub(crate) fn offset(&self, index: u16) -> i32 {
+        self.0[&index].offset
     }
 
     /// 615B13、615B4F、615CE5、615D1F 以各自的 OBJ 动作表预读，空槽不移动下标。
@@ -228,55 +151,18 @@ impl PriestFields {
                 }),
             );
         }
-        Ok(Self {
-            sources,
-            expected: None,
-        })
-    }
-
-    /// 771CDF 的第二段进入即允许接收 15h，动画第二帧晚到不能再授予第二次创建许可。
-    pub(crate) fn expect_talisman(&mut self, r: &CharacterRuntime, skill: i32) {
-        self.expected = (!r.controlling && matches!(skill, 39 | 40)).then_some(skill);
-    }
-
-    /// 施放者在出手点请求创建，式神在双方同一个 [1] 施法状态提交。
-    pub(crate) fn cast(
-        &mut self,
-        r: &mut CharacterRuntime,
-        env: &mut PlayerSkillEnvironment,
-        w: &mut ObjectWorld,
-        skill: i32,
-    ) -> Result<()> {
-        if !r.controlling {
-            if matches!(skill, 69 | 70) {
-                self.expected = Some(skill);
-            }
-            return Ok(());
-        }
-        let d = self.delivery(r, env, skill)?;
-        if w.permits_creation(
-            r.network_identity.map(Key::Character),
-            d.packet.index.into(),
-        ) {
-            self.create(w, d, r.resources.now_ms, true)?;
-        }
-        Ok(())
-    }
-
-    /// 离房后不能把上次施放的消息补入下个房间。
-    pub(crate) fn reset(&mut self) {
-        self.expected = None;
+        Ok(Self(sources))
     }
 
     /// 94500B 先解完整附加区，再注册物件。控制端和接收端进入相同的状态二。
-    fn create(&self, w: &mut ObjectWorld, d: Delivery, now: i32, control: bool) -> Result<()> {
-        let res = self.sources[&d.packet.index].clone();
+    pub(crate) fn create(&self, w: &mut ObjectWorld, d: Delivery, now: i32, control: bool) -> Result<()> {
+        let res = self.0[&d.packet.index].clone();
         let instance = Field::read(res.clone(), &d, now)?;
-        w.spawn_skill_stationary_with(res.def.clone(), d.packet, d.bytes, now, control, |o, _| {
+        crate::global::projectile::SendCreatePassiveObjectPacket(w, res.def.clone(), d.packet, d.bytes, now, control, |o, _| {
             o.hp = Some(instance.max_hp);
             o.attack_enabled = false;
             o.additional.priest_field = Some(Box::new(instance));
-            o.priest_state(2, &[], now)
+            o.priest_state(crate::passive_object::state::FIRST_CUSTOM, &[], now)
         })?;
         Ok(())
     }
@@ -290,78 +176,6 @@ impl PassiveObject {
     /// 场景只通过原范围模块更新成员，附加行由对应的对象回调处理。
     pub(super) fn priest_aura(&self) -> Option<&CNRDAuraModule> {
         Some(&self.additional.priest_field.as_ref()?.aura)
-    }
-}
-
-impl PlayerCharacter {
-    /// 944CEE 核实施法者、控制席和创建参数，位置使用控制端量化值，禁止重放。
-    pub fn receive_priest_field(&mut self, body: &[u8], seat: u8, now: i32) -> Result<bool> {
-        if self.runtime.controlling {
-            return Ok(false);
-        }
-        let Some(ex) = self.exorcist.as_mut() else {
-            return Ok(false);
-        };
-        let fields = &mut ex.fields;
-        // 4FA5CA 的预警子件额外附带单位比例，不能交给无附加选项的普通定点解码器。
-        if dnf_protocol::peer::PassiveObjectHeader::decode(body)
-            .is_ok_and(|header| header.index == BOLT)
-        {
-            use dnf_protocol::peer::WarningChild;
-            let Ok(shot @ WarningChild::Stationary(_)) = WarningChild::decode(body) else {
-                return Ok(false);
-            };
-            let WarningChild::Stationary(p) = &shot else {
-                unreachable!()
-            };
-            if p.identity[0] != passive_network(seat) || p.identity[1] == u16::MAX {
-                return Ok(false);
-            }
-            return self.objects.receive_warning_child(&shot, now);
-        }
-        let Ok((p, data)) = StationaryObjectPacket::<0>::decode_stationary_data(body) else {
-            return Ok(false);
-        };
-        if p.identity[0] != passive_network(seat)
-            || p.identity[1] == u16::MAX
-            || p.owner.is_none()
-            || self
-                .objects
-                .instances
-                .iter()
-                .any(|o| o.peer_id == Some(p.identity))
-        {
-            return Ok(false);
-        }
-        if p.index == warning::MAGIC_TARGET_WARNING as u16 {
-            return self.objects.receive_talisman_warning(p, data, now);
-        }
-        if self.runtime.hp.dead {
-            return Ok(false);
-        }
-        let Some(skill) = fields.expected else {
-            return Ok(false);
-        };
-        let Ok(d) = fields.delivery(&self.runtime, &mut self.skill_environment, skill) else {
-            return Ok(false);
-        };
-        if p.owner != self.runtime.network_identity
-            || !p.matches_creation(&d.packet)
-            || data != d.bytes
-        {
-            return Ok(false);
-        }
-        fields.create(
-            &mut self.objects,
-            Delivery {
-                packet: p,
-                bytes: data.to_vec(),
-            },
-            now,
-            false,
-        )?;
-        fields.reset();
-        Ok(true)
     }
 }
 
@@ -395,11 +209,7 @@ enum Mode {
 
 /// 能力行种类及百分比位来自对应的范围附加回调。
 fn change(kind: i32, percent: bool, value: f32) -> ChangeStatus {
-    ChangeStatus {
-        kind,
-        percent,
-        value,
-    }
+    crate::global::status::CreateChangeStatus(kind, percent, value)
 }
 
 impl Field {
@@ -412,9 +222,9 @@ impl Field {
             OPPRESSION => {
                 let hp = reader.u32()? as i32;
                 let changes = [
-                    change(11, true, -(f32::from(reader.u16()?) * 0.1)),
-                    change(8, true, -(f32::from(reader.u16()?) * 0.1)),
-                    change(33, false, f32::from(reader.u16()?) * 0.1),
+                    change(stat::MOVE_SPEED, true, -(f32::from(reader.u16()?) * 0.1)),
+                    change(stat::JUMP_POWER, true, -(f32::from(reader.u16()?) * 0.1)),
+                    change(stat::STUCK, false, f32::from(reader.u16()?) * 0.1),
                 ];
                 let rates = [reader.u8()?, reader.u8()?, reader.u8()?].map(i32::from);
                 let first = changes[0].clone();
@@ -436,7 +246,7 @@ impl Field {
                         limit,
                         remaining: limit,
                     },
-                    change(0, false, 0.),
+                    change(stat::STRENGTH, false, 0.),
                 )
             }
             HYUNMOO => HyunMoo::read(&mut reader, parameter)?,

@@ -1,4 +1,5 @@
 //! D69094 的 CNNenFlowerBlast。主动画独占命中记录，纵向平铺和电弧只登记绘制层。
+use crate::global::animation::ProcAnimation;
 use super::*;
 use crate::{
     particle_scene::{GraphicSource, ParticleScene},
@@ -36,7 +37,7 @@ impl Clips {
             })
             .collect::<Result<_>>()?;
         Ok(Box::new(Self {
-            petals: GraphicSource::load(
+            petals: crate::global::particle::CreateParticleCreater(
                 pvf,
                 "passiveobject/character/fighter/particle/nenflower.ptl",
             )?,
@@ -139,7 +140,7 @@ impl PassiveObject {
             let right = crate::random::next_time_random(None, &mut self.random, &mut || now as u32)
                 % 2
                 != 0;
-            let mut effect = clips.thunder.independent(now, position, right)?;
+            let mut effect = clips.thunder.CreateDrawOnlyObject(now, position, right)?;
             effect.scale = p.initial;
             effect.attached.push(clips.light.start(now, 0.)?);
             effects.push(effect);
@@ -178,7 +179,7 @@ impl PassiveObject {
             p.last = age;
             a.set_action_size(Some(size * 2.));
         }
-        a.image_rate = Some([size * 2.; 2]);
+        a.setImageRate([size * 2.; 2]);
         if !self.class_emitted {
             let top = map
                 .map_or(position[1], |m| m.rows() as i32 * 12)
@@ -188,7 +189,7 @@ impl PassiveObject {
                 let mut y = height;
                 while y < top {
                     let mut layer = clips.layers[slot].start(self.motion.spawn.at, 0.)?;
-                    layer.clock.advance(now)?;
+                    ProcAnimation(&mut layer.clock, now)?;
                     layer.clock.set_flip_type(1);
                     layer.scale = p.initial;
                     layer.offset = [0, -y];
@@ -207,70 +208,17 @@ impl PassiveObject {
                 layer.offset[1] = y;
                 layer.scale = 1.;
                 layer.clock.alpha_override = a.alpha_override;
-                layer.clock.image_rate = Some([size * 2.; 2]);
+                layer.clock.setImageRate([size * 2.; 2]);
             }
             if layer.layer == -1 {
                 layer.scale = 1.;
                 layer.clock.alpha_override = a.alpha_override;
-                layer.clock.image_rate = Some([size; 2]);
+                layer.clock.setImageRate([size; 2]);
             }
         }
         Ok(())
     }
 }
 
-/// 651C5B 在所有特效档只判断一次。先用足够高的发射点检查 PTL 全批，再验证空档切高也不补发。
-#[test]
-fn fighter_nen_flower_blast_quality() -> Result<()> {
-    let a = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let definition = Arc::new(ObjectDefinition::load(&a, 21021)?);
-    for (quality, count) in [(0, 0), (1, 7), (2, 15)] {
-        let mut world = ObjectWorld::default();
-        let mut scene = ParticleScene::default();
-        scene.quality = quality;
-        let pos = [300, 200, 160];
-        world.stationary_with_binding(
-            ObjectSpawn {
-                definition: definition.clone(),
-                level: 7203,
-                master: None,
-            },
-            pos,
-            true,
-            0,
-            None,
-        )?;
-        world.instances[0].apply_creation_data(&[238, 2, 100])?;
-        for t in [20, 40, 100, 300, 420, 620, 2000] {
-            world.advance(t, pos, true)?;
-            scene.advance(&a, &mut world, t)?;
-            let arcs = world
-                .effects
-                .iter()
-                .filter(|a| a.path.ends_with("/thunder1.ani"))
-                .count();
-            assert_eq!(
-                arcs,
-                usize::from(quality == 2 && t < 580),
-                "quality={quality} t={t}"
-            );
-            if t <= 300 {
-                assert_eq!(scene.particles.len(), count, "quality={quality} t={t}");
-                assert!(
-                    scene
-                        .particles
-                        .iter()
-                        .all(|p| (0.8..=1.1).contains(&p.scale)
-                            && (130.0..=290.0).contains(&p.motion.spawn.position[2]))
-                );
-                scene.quality = 2;
-            }
-        }
-        assert!(world.instances.iter().all(|o| o.dead));
-        assert!(world.effects.is_empty() && scene.particles.is_empty());
-    }
-    Ok(())
-}
+#[cfg(test)]
+include!("nen_flower_test.rs");

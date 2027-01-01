@@ -1,15 +1,23 @@
 //! 复用离屏场景装配，检查地图特殊物件和角色实际攻击帧。
-use super::{meteor_test::setup, *};
+use super::{room_fixture_test::setup, *};
 use crate::{canvas::Canvas, font::Font};
 use dnf_protocol::dungeon::{MapInfo, MapMonster};
 
+#[path = "breakable_test/fortress_objects_test.rs"]
 mod fortress_objects;
+#[path = "breakable_test/antberr_test.rs"]
 mod antberr;
+#[path = "breakable_test/ice_palace_test.rs"]
 mod ice_palace;
+#[path = "breakable_test/charnak_test.rs"]
 mod charnak;
+#[path = "breakable_test/ridge_test.rs"]
 mod ridge;
+#[path = "breakable_test/palace_test.rs"]
 mod palace;
+#[path = "breakable_test/vehemos_test.rs"]
 mod vehemos;
+#[path = "breakable_test/spine_test.rs"]
 mod spine;
 
 /// 熔岩穴的原 MAP 行必须转为动态池，正式每帧属性入口施加低跳与灼伤，离屏绘制仍可见。
@@ -75,9 +83,9 @@ fn breakable_grass() -> Result<()> {
         r.resources.facing = MovementDirection::Right;
         let motions = &mut r.resources.motions;
         let body = motions.body_motion(ActionMotion::NormalAttack, 0).unwrap();
-        motions.select_body(Some(body))?;
+        motions.setCurrentAnimation(Some(body))?;
         let mut frames = Vec::new();
-        for i in 0..motions.current().unwrap().1.clip.frames.len() {
+        for i in 0..motions.getCurrentAnimation().unwrap().1.clip.frames.len() {
             motions.seek_frame(i as i32, 0)?;
             motions.advance(0)?;
             frames.extend(motions.current_attack_boxes().into_iter().map(|b| (i, b)));
@@ -163,7 +171,7 @@ fn breakable_starfish_room() -> Result<()> {
     world.scene_with_objects(&mut assets, &[], |_, _, _| Ok(()))?
         .render(&mut assets, &mut font, &mut canvas)?;
     let traps = world.traps.as_mut().unwrap();
-    super::meteor_test::place_attack(&assets, &mut active, [x, y])?;
+    super::room_fixture_test::place_attack(&assets, &mut active, [x, y])?;
     let mut hits = vec![];
     scene.combat.battle.attack_map_objects(&mut active.player, &mut traps.world, &mut hits)?;
     let egg = &mut traps.world.instances[i];
@@ -933,7 +941,7 @@ fn breakable_fairy_change_room() -> Result<()> {
     use dnf_game::character::active_status::ActiveStatus;
     use dnf_game::passive_object::{ObjectDefinition, fairy::Fairy};
     use dnf_protocol::dungeon::{MapCreateInfo, Notification, StartMap};
-    use dnf_pvf::equipment::{ChangeStatus, EquipmentEffect};
+    use dnf_pvf::equipment::EquipmentEffect;
     use dnf_pvf::ui::Parameters;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
     let mut assets = Assets::open(&root)?;
@@ -968,11 +976,11 @@ fn breakable_fairy_change_room() -> Result<()> {
         .attributes
         .integer("[physical attack]")?;
     for (kind, value, duration) in [(0, 10., 1000), (4, 20., 2000), (10, -10., 2000)] {
-        let effect = EquipmentEffect::Stat(ChangeStatus {
+        let effect = EquipmentEffect::Stat(dnf_game::global::status::CreateChangeStatus(
             kind,
-            percent: false,
+            false,
             value,
-        });
+        ));
         active.effects.apply_change(&effect, duration, 0);
     }
     scene.update_auras(&mut active, &assets.pvf, 0)?;
@@ -1222,7 +1230,7 @@ fn breakable_ice_field() -> Result<()> {
     use dnf_protocol::peer::MAP_OBJECT_NETWORK;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
     let mut assets = Assets::open(&root)?;
-    let (mut scene, mut active) = meteor_test::setup_monsters(&mut assets, 0, 1, (6, 43))?;
+    let (mut scene, mut active) = room_fixture_test::setup_monsters(&mut assets, 0, 1, (6, 43))?;
     let maps = MapCatalog::load(&assets.pvf)?;
     let mut font = Font::new(assets.font()?)?;
     let mut canvas = Canvas::mobile()?;
@@ -1322,7 +1330,7 @@ fn breakable_ice_field_party() -> Result<()> {
     let mut assets = Assets::open(&root)?;
     let (mut host, mut local) = party_room(&mut assets, 9, 0)?;
     let (mut peer, mut other) = party_room(&mut assets, 10, 0)?;
-    let (mut source, actor) = meteor_test::setup_monsters(&mut assets, 0, 1, (6, 43))?;
+    let (mut source, actor) = room_fixture_test::setup_monsters(&mut assets, 0, 1, (6, 43))?;
     let maps = MapCatalog::load(&assets.pvf)?;
     let now = local.player.runtime.resources.now_ms;
     for (scene, remote) in [(&mut host, false), (&mut peer, true)] {
@@ -1467,7 +1475,7 @@ fn breakable_rolling_stone() -> Result<()> {
             v != 0.,
             "MAP {map}"
         );
-        super::meteor_test::place_attack(&assets, &mut active, [pos[0], y])?;
+        super::room_fixture_test::place_attack(&assets, &mut active, [pos[0], y])?;
         let traps = world.traps.as_mut().unwrap();
         let mut hits = vec![];
         scene
@@ -1581,7 +1589,7 @@ fn breakable_rolling_stone_animation() -> Result<()> {
         idle
     );
     // 同一把武器仅降低攻击力，保留真实接触、伤害公式和控制端机关更新。
-    super::meteor_test::place_attack(&assets, &mut active, [x, y])?;
+    super::room_fixture_test::place_attack(&assets, &mut active, [x, y])?;
     let atk = &mut active.player.runtime.resources.motions.attack;
     atk.weapon_damage_apply = false;
     atk.damage = 0.;
@@ -1619,13 +1627,13 @@ fn breakable_rolling_stone_animation() -> Result<()> {
         let clock = stone.animation.as_ref().unwrap();
         let v = stone.motion.velocity[0];
         if v == 0. {
-            assert!(clock.is_paused() && !stone.device_attack());
+            assert!(clock.IsPause() && !stone.device_attack());
             let stop = (stone.position(), clock.frame);
             assert!(stop.0[0] - x > width);
             assert_eq!(*stopped.get_or_insert(stop), stop);
             continue;
         }
-        assert!(!clock.is_paused() && stone.device_attack());
+        assert!(!clock.IsPause() && stone.device_attack());
         assert_eq!(clock.speed_percent, v.abs());
         if tick == 40 {
             let distance = stone.position()[0] - x;
@@ -2147,7 +2155,7 @@ fn underfoot_skeleton_pile_contact() -> Result<()> {
     scene.world.follow_world([x, y]);
     let mut font = Font::new(assets.font()?)?;
     let mut canvas = Canvas::mobile()?;
-    super::meteor_test::place_attack(&assets, &mut active, [x, y])?;
+    super::room_fixture_test::place_attack(&assets, &mut active, [x, y])?;
     let mut now = active.player.runtime.resources.now_ms;
     for n in 1..=6 {
         active
@@ -2470,7 +2478,7 @@ fn chandelier_room_switch() -> Result<()> {
         let left = world.instances[i].animation_path().to_owned();
         scene.combat.battle.sync_chandeliers(world, 0)?;
         scene.world.follow_world([x, y]);
-        super::meteor_test::place_attack(&assets, &mut active, [x, y])?;
+        super::room_fixture_test::place_attack(&assets, &mut active, [x, y])?;
         chandelier_frame(
             &scene,
             &active,
@@ -2485,7 +2493,7 @@ fn chandelier_room_switch() -> Result<()> {
             let world = &mut scene.world.traps.as_mut().unwrap().world;
             let before = world.instances[i].animation_path().to_owned();
             for n in 1..=count {
-                super::meteor_test::place_attack(&assets, &mut active, [x, y])?;
+                super::room_fixture_test::place_attack(&assets, &mut active, [x, y])?;
                 let mut hits = vec![];
                 scene
                     .combat

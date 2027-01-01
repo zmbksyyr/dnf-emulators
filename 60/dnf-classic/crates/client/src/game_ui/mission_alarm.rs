@@ -1,4 +1,5 @@
 //! 99348F → 99AAB0 构造 CNRDMissionAlarmWindow。109 的容量为一，A03B70 返回零。
+use crate::global::window::{IsPopupWindowOpened, OpenPopupWindow};
 use super::*;
 use crate::layout;
 
@@ -73,7 +74,7 @@ impl CNRDMissionAlarmWindow {
 impl GameUi {
     /// 95127B 和 9512A6 仍通过界面管理器登记第四层与焦点，窗口不设置角色操作等待位。
     pub(crate) fn open_mission_alarm(&mut self, elapsed: u64, index: i32) -> Result<()> {
-        self.manager.open(WindowKind::Popup(109), [0; 2])?;
+        OpenPopupWindow(&mut self.manager, 109, [0; 2])?;
         self.mission_alarm.open(elapsed, index);
         Ok(())
     }
@@ -85,7 +86,7 @@ impl GameUi {
         };
         if !dungeon
             || elapsed.saturating_sub(start) >= 7000
-            || self.manager.find(WindowKind::Popup(109)).is_none()
+            || !IsPopupWindowOpened(&self.manager, 109)
         {
             self.manager.close_popup_type(109)?;
             self.mission_alarm.current = None;
@@ -95,49 +96,5 @@ impl GameUi {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 核对原版计时边界和标题、说明两行的普通与高亮帧均能通过素材表解析。
-    #[test]
-    fn cold_boy_mission_window() -> Result<()> {
-        let mut assets = Assets::open(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client"),
-        )?;
-        assets.mount("dungeon-charnak-resources.json")?;
-        assets.mount("dungeon-finale-resources.json")?;
-        let mut ui = GameUi::default();
-        for i in 0..2 {
-            ui.open_mission_alarm(0, i)?;
-            let handle = ui.manager.find(WindowKind::Popup(109)).unwrap();
-            assert!(ui.manager.focused(handle) && ui.manager.accepts_gameplay_input());
-            for (age, alpha) in [
-                (0, Some(0)),
-                (500, Some(127)),
-                (1000, Some(255)),
-                (6000, Some(255)),
-                (6500, Some(127)),
-                (7000, None),
-            ] {
-                assert_eq!(CNRDMissionAlarmWindow::alpha(age), alpha);
-                let mut scene = Scene::from_document(
-                    "mission",
-                    dnf_pvf::ui::Document {
-                        encoding: "utf-8-bom",
-                        controls: vec![],
-                    },
-                    &mut assets,
-                )?;
-                scene.elapsed_ms = age;
-                ui.update_mission_alarm(age, true)?;
-                ui.mission_alarm.draw(&mut scene, &mut assets)?;
-                assert_eq!(ui.mission_alarm.current.is_some(), age < 7000);
-                assert_eq!(
-                    scene.states.len(),
-                    if alpha.unwrap_or(0) == 0 { 0 } else { 5 }
-                );
-            }
-        }
-        Ok(())
-    }
-}
+#[path = "mission_alarm_test.rs"]
+mod tests;

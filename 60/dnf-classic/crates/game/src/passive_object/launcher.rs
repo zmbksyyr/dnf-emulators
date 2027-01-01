@@ -1,4 +1,7 @@
 //! 67AF12、67BF50、67B020。附着弹和爆炸为两个独立的网络物件。
+use crate::global::attack::GetCenterZPos;
+use crate::global::object::IsMyControlObject;
+use crate::global::skill::{GetAttackBonusRate, GetIntData, GetPower, GetSkill};
 use super::*;
 use crate::{
     character::runtime::CharacterRuntime,
@@ -66,7 +69,7 @@ impl PassiveObject {
         m: &mut SkillModifierChain,
         now: i32,
     ) -> Result<()> {
-        let [delay, interval, remaining] = [4, 5, 6].map(|i| s.static_data(i, Some(m)));
+        let [delay, interval, remaining] = [4, 5, 6].map(|i| GetIntData(s, i, Some(m)));
         ensure!(
             delay >= 0 && interval >= 0 && remaining > 0,
             "invalid Steyr timer"
@@ -113,14 +116,14 @@ impl PassiveObject {
         let point = [
             position[0] + offset(),
             position[1] + 1,
-            contact.center()[2] + offset(),
+            GetCenterZPos(&contact) + offset(),
         ];
         b.bound = Some(Embedded {
             target,
             position,
             height,
             // 67C10C → 521B70 把初次接触的落点绑定到受体，随后不再重抽落点。
-            offset: crate::physics::RelativePosition::bind(point, position),
+            offset: crate::global::motion::moveWithParent(point, position),
             due: now.wrapping_add(b.delay),
         });
         if b.remaining <= 1 {
@@ -130,12 +133,12 @@ impl PassiveObject {
         self.awaiting_removal = false;
         self.particle = None;
         self.motion.velocity = [0.; 3];
-        self.attack_enabled = false;
+        self.setEnableAttackBox(false);
         self.motion.position = point.map(|v| v as f32);
         self.play_effect_motion(&clips.embedded, now)?;
         self.class_sound("DIFFUSION_GUN_CHARGE");
         self.contact_effects
-            .push(clips.hit.independent(now, point, self.motion.right)?);
+            .push(clips.hit.CreateDrawOnlyObject(now, point, self.motion.right)?);
         Ok(())
     }
 
@@ -162,24 +165,18 @@ impl PassiveObject {
         }
         self.motion.position = t.offset.resolve(t.position);
         // 观察席只跟随已绑定的受体，15 到达时才验算一次伤害和附加数据。
-        if !receive && (self.remote || !r.controlling || now.wrapping_sub(t.due) < 0) {
+        if !receive && (self.remote || !IsMyControlObject(r) || now.wrapping_sub(t.due) < 0) {
             return Ok(None);
         }
-        let mut s = r
-            .skills
-            .skills
-            .get(&40)
+        let mut s = GetSkill(&r.skills, crate::jobs::gunner::STEYR)
             .context("missing Steyr source")?
             .clone();
         s.level = b.level;
-        let percent = s.attack_percent(4, Some(m));
-        let fixed = s
-            .fixed_damage(1, Some(m))
-            .wrapping_mul(100)
-            .checked_div(percent)
+        let percent = GetAttackBonusRate(&s, 4, Some(m));
+        let fixed = crate::skill::normalized_power(percent, GetPower(&s, 1, Some(m)))
             .context("invalid Steyr percent")?;
         let rate = attack_rate(r, m, 40);
-        let diameter = u16::try_from(s.static_data(3, Some(m)))?;
+        let diameter = u16::try_from(GetIntData(&s, 3, Some(m)))?;
         let [x, y, z] = t.position;
         let position = [
             x,
@@ -189,7 +186,7 @@ impl PassiveObject {
         let mut bytes = Vec::with_capacity(36);
         bytes.extend(diameter.to_le_bytes());
         bytes.extend((bonus(rate, percent) as i16).to_le_bytes());
-        bytes.push(18);
+        bytes.push(dnf_pvf::active_status::NONE as u8);
         bytes.extend([0; 8]);
         bytes.extend((-accuracy(r)).to_le_bytes());
         bytes.push(1);
@@ -251,7 +248,7 @@ impl ObjectWorld {
                 continue;
             }
             if let Some(blast) = o.steyr_blast(r, m, now, false)?
-                && r.controlling
+                && IsMyControlObject(r)
                 && !o.remote
             {
                 o.finish_steyr(now)?;
@@ -260,7 +257,7 @@ impl ObjectWorld {
         }
         for b in blasts {
             if self.permits_creation(b.p.owner.map(Key::Character), b.definition.index) {
-                self.spawn_skill_stationary(b.definition, b.p, b.bytes, now, true)?;
+                crate::global::projectile::SendCreatePassiveObjectPacketPos(self, b.definition, b.p, b.bytes, now, true)?;
             }
         }
         Ok(())
@@ -274,7 +271,7 @@ impl ObjectWorld {
         p: StationaryObjectPacket<36>,
         now: i32,
     ) -> Result<bool> {
-        if r.controlling
+        if IsMyControlObject(r)
             || p.owner.is_none()
             || p.owner != r.network_identity
             || self
@@ -304,7 +301,7 @@ impl ObjectWorld {
             o.finish_steyr(now)?;
             b.p.identity = p.identity;
             b.p.position = p.position;
-            self.spawn_skill_stationary(b.definition, b.p, b.bytes, now, false)?;
+            crate::global::projectile::SendCreatePassiveObjectPacketPos(self, b.definition, b.p, b.bytes, now, false)?;
             return Ok(true);
         }
         Ok(false)

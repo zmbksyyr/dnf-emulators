@@ -1,4 +1,7 @@
 //! 22269 的 +80 动画实例、+104/+108 附层和 +5C 图形粒子。ETC 0 主动画归攻击对象管理。
+use crate::global::animation::{
+    GetAnimationFrameIndex, GetDelaySum, GetFrameStartTime, IsEnd, SetfRotateAngle,
+};
 use crate::{
     interval_timer::IntervalTimer,
     particle_scene::{GraphicSource, MotionEmitter},
@@ -51,9 +54,9 @@ impl Default for State {
     /// 668FA2、6689F0 的三个图形计时器。发射次数和间隔由调用者另读 SKL。
     fn default() -> Self {
         let mut charge = IntervalTimer::new(200, 4, true, true);
-        charge.start(0);
+        charge.resetInstant(0);
         let mut release = IntervalTimer::new(200, 4, true, true);
-        release.start(280);
+        release.resetInstant(280);
         Self {
             finish: false,
             body: false,
@@ -89,10 +92,10 @@ impl Visual {
         Ok(Self {
             clips,
             shells: [
-                GraphicSource::load(pvf, &relative(owner, "Particle/G0GatlingShell1.ptl")?)?,
-                GraphicSource::load(pvf, &relative(owner, "Particle/G0GatlingShell2.ptl")?)?,
+                crate::global::particle::CreateParticleCreater(pvf, &relative(owner, "Particle/G0GatlingShell1.ptl")?)?,
+                crate::global::particle::CreateParticleCreater(pvf, &relative(owner, "Particle/G0GatlingShell2.ptl")?)?,
             ],
-            dust: GraphicSource::load(pvf, "common/commoneffect/particle/dustdownlarge.ptl")?,
+            dust: crate::global::particle::CreateParticleCreater(pvf, "common/commoneffect/particle/dustdownlarge.ptl")?,
         })
     }
 
@@ -136,8 +139,7 @@ impl Visual {
     pub(super) fn appeared(&self, o: &PassiveObject, now: i32) -> bool {
         o.attached.iter().any(|a| {
             self.clips[5].owns(&a.clock)
-                && (a.clock.finished
-                    || now.wrapping_sub(o.motion.spawn.at) >= a.clock.scaled_duration_ms())
+                && (IsEnd(&a.clock) || now.wrapping_sub(o.motion.spawn.at) >= GetDelaySum(&a.clock))
         })
     }
 
@@ -157,7 +159,7 @@ impl Visual {
                 [0, -110],
                 true,
             )?;
-            a.clock.rotation = f64::from(degrees).to_radians() as f32;
+            SetfRotateAngle(&mut a.clock, crate::global::math::ToRadian(f64::from(degrees)) as f32);
             a.clock.sample_elapsed(elapsed, now)?;
         }
         Ok(())
@@ -196,8 +198,7 @@ impl Visual {
             .iter()
             .zip([[x - sign * 35, y, z + 86], [x + sign * 70, y, z + 114]])
         {
-            o.motion_emitters
-                .push(MotionEmitter::new(src, point, 1., now));
+            crate::global::particle::AddParticleObject(MotionEmitter::new(src, point, 1., now), &mut o.motion_emitters);
         }
         o.play_motion_sound(10000, "G0_GUN_LOOP");
         Ok(())
@@ -232,15 +233,14 @@ impl Visual {
             a.clock.sample_elapsed(remainder, now)?;
             slot.deadline = slot.deadline.wrapping_add(slot.period);
         }
-        if state.dust.check(fire) {
+        if state.dust.isOnEvent(fire) {
             let sign = if o.motion.right { 1 } else { -1 };
             let point = [
                 x + sign * (200 + random(o, now, 280)),
                 y + random(o, now, 160) - 80,
                 0,
             ];
-            o.motion_emitters
-                .push(MotionEmitter::new(&self.dust, point, 1., now));
+            crate::global::particle::AddParticleObject(MotionEmitter::new(&self.dust, point, 1., now), &mut o.motion_emitters);
         }
         Ok(())
     }
@@ -280,7 +280,7 @@ impl Visual {
         state: &mut State,
     ) -> Result<()> {
         for (release, timer) in [(false, &mut state.charge), (true, &mut state.release)] {
-            if !timer.check(fire) {
+            if !timer.isOnEvent(fire) {
                 continue;
             }
             let idx = (timer.count() - 1) as usize;
@@ -334,8 +334,8 @@ impl Visual {
         if !state.finish
             && o.attached.iter().any(|a| {
                 self.clips[5].owns(&a.clock)
-                    && (a.clock.frame.is_some_and(|n| n >= 28)
-                        || frame.age >= a.clock.frame_time_ms(28))
+                    && (GetAnimationFrameIndex(&a.clock).is_some_and(|n| n >= 28)
+                        || frame.age >= GetFrameStartTime(&a.clock, 28))
             })
         {
             self.finish(o, now)?;
@@ -382,193 +382,9 @@ impl Visual {
     }
 }
 
-/// 独立验证附层消费者时保留原 OBJ，只让测试显式提交状态帧，避免工厂同时推进计时器。
 #[cfg(test)]
-pub(super) fn fixture(pvf: &Archive, index: u32, right: bool) -> Result<PassiveObject> {
-    use crate::passive_object::{ObjectDefinition, ObjectWorld, factory::Class};
-    let mut d = ObjectDefinition::load(pvf, index)?;
-    d.class = Class::Generic;
-    let mut world = ObjectWorld::default();
-    world.create_at_level(Arc::new(d), [500., 300., 60.], right, 0, 1)?;
-    Ok(world.instances.remove(0))
-}
+#[path = "visual_test.rs"]
+mod tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::particle_scene::ParticleScene;
-
-    /// 真实 PVF 的重复路径必须保留不同的翻转位、角度和时钟；发射器不提供额外攻击框。
-    #[test]
-    fn at_mechanic_body_and_shells() -> Result<()> {
-        let pvf = Archive::open(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-            &Default::default(),
-        )?;
-        let (owner, d) = PassiveObjectDocument::load(&pvf, 22269)?;
-        let art = Visual::load(&pvf, &owner, &d)?;
-        for right in [true, false] {
-            let mut o = fixture(&pvf, 22269, right)?;
-            let mut state = State::default();
-            art.start(&mut o, 0)?;
-            let at = o.attached[0].clock.frame_time_ms(28);
-            let end = o.attached[0].clock.scaled_duration_ms();
-            assert_eq!(o.attached.len(), 5);
-            assert!(!art.appeared(&o, end - 1));
-            assert!(art.appeared(&o, end));
-            for age in [at - 1, at, at + 1] {
-                art.update(
-                    &mut o,
-                    age,
-                    Frame {
-                        age,
-                        ..Default::default()
-                    },
-                    &mut state,
-                )?;
-                assert_eq!(o.attached.len(), if age < at { 5 } else { 24 });
-            }
-            assert_eq!(
-                o.attached
-                    .iter()
-                    .filter(|a| a.clock.flip_type == Some(3))
-                    .count(),
-                4
-            );
-            assert!(o.attack_boxes().is_empty());
-            let mut scene = ParticleScene::default();
-            scene.set_effect_rate(2);
-            for fire in (0..=1000).step_by(20) {
-                let now = end + fire;
-                for a in &mut o.attached {
-                    a.clock.advance_visual(now)?;
-                }
-                o.attached
-                    .retain(|a| !a.clock.finished || !a.clock.detach_on_finish);
-                if fire == 500 {
-                    o.animation = Some(art.clips[0].start(now, 0.)?.clock);
-                }
-                if fire == 900 {
-                    o.animation = None;
-                }
-                art.update(
-                    &mut o,
-                    now,
-                    Frame {
-                        age: now,
-                        fire: Some(fire),
-                        gatling: (fire == 500).then_some(0),
-                        missile: (fire == 600).then_some(1),
-                        laser: (fire == 800).then_some(0),
-                        leaving: false,
-                    },
-                    &mut state,
-                )?;
-                let find = |i: usize| o.attached.iter().find(|a| art.clips[i].owns(&a.clock));
-                assert!(find(5).is_none() && find(1).is_some());
-                if fire == 0 {
-                    assert!(find(50).is_some() && find(64).is_some());
-                }
-                if fire == 280 {
-                    assert_eq!(find(52).unwrap().clock.flip_type, Some(3));
-                }
-                if fire == 500 {
-                    let sign = if right { 1 } else { -1 };
-                    assert_eq!(o.motion_emitters[0].point, [500 - sign * 35, 300, 146]);
-                    assert_eq!(o.motion_emitters[1].point, [500 + sign * 70, 300, 174]);
-                    assert_eq!(o.motion_sound_group, Some((10000, None)));
-                }
-                if fire == 600 {
-                    assert_eq!(find(40).unwrap().offset, [-22, -166]);
-                    assert_eq!(find(47).unwrap().offset, [56, -167]);
-                }
-                if fire == 800 {
-                    assert!(
-                        o.attached
-                            .iter()
-                            .any(|a| a.ground && (0.7..=1.3).contains(&a.scale))
-                    );
-                    assert_eq!(find(66).unwrap().clock.flip_type, Some(3));
-                    assert!(scene.particles.iter().any(|p|matches!(&p.visual,crate::particle_scene::Visual::Animation(path,_) if path.ends_with("gatlingshell.ani"))));
-                }
-                if fire == 900 {
-                    assert!(find(29).is_none());
-                    assert_eq!(o.motion_sound_group, None);
-                    assert!(o.motion_emitters.is_empty());
-                }
-                scene.advance_motion_emitters(&mut o, now)?;
-            }
-            art.update(
-                &mut o,
-                end + 1001,
-                Frame {
-                    age: end + 1001,
-                    leaving: true,
-                    ..Default::default()
-                },
-                &mut state,
-            )?;
-            assert!(
-                o.attached
-                    .iter()
-                    .any(|a| a.layer == -1 && art.clips[68].owns(&a.clock))
-            );
-            assert!(o.attached.iter().any(|a| art.clips[1].owns(&a.clock)));
-        }
-        Ok(())
-    }
-
-    /// 600FCE 的投影检查关闭时，全屏白闪允许发生点在画面外。相同事件只交付一次，接收席不影响镜头。
-    #[test]
-    fn at_mechanic_feedback_local() -> Result<()> {
-        use crate::{action::Command, jobs::player::PlayerCharacter};
-        let pvf = Archive::open(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-            &Default::default(),
-        )?;
-        let mut p = PlayerCharacter::load_job(&pvf, 5, [500., 300., 0.], 0, 0, 60, 3)?;
-        let mut w = crate::passive_object::ObjectWorld::default();
-        let mut o = fixture(&pvf, 22269, true)?;
-        o.g0_appearance();
-        w.instances.push(o);
-        w.g0_feedback(&mut p.effects, 20, false);
-        w.g0_feedback(&mut p.effects, 20, true);
-        assert!(p.effects.visible_flashes(|_| true).next().is_none());
-        assert!(p.effects.zoom_frame(30).is_none());
-        w.instances[0].g0_appearance();
-        w.g0_feedback(&mut p.effects, 40, true);
-        w.g0_feedback(&mut p.effects, 40, true);
-        let mut it = p.effects.visible_flashes(|_| false);
-        let first = *it.next().unwrap();
-        assert!(it.next().is_none());
-        drop(it);
-        assert_eq!(first.sample(40), Some([255, 255, 255, 150]));
-        assert_eq!(first.sample(180), Some([255, 255, 255, 75]));
-        assert_eq!(first.sample(320), None);
-        assert_eq!(p.effects.zoom_frame(90).unwrap().scale, 1.1);
-        assert!(p.effects.zoom_frame(140).is_none());
-        p.effects.flash_screen(true, first);
-        assert_eq!(p.effects.visible_flashes(|_| false).count(), 1);
-        assert_eq!(p.effects.visible_flashes(|_| true).count(), 2);
-        let mut missile = fixture(&pvf, 22271, true)?;
-        missile.g0_missile_shake();
-        w.instances.push(missile);
-        let mut laser = fixture(&pvf, 22272, true)?;
-        laser.g0_laser_impact();
-        laser.remote = true;
-        laser.peer_id = Some([0x111, 55]);
-        w.instances.push(laser);
-        w.g0_feedback(&mut p.effects, 80, true);
-        assert_eq!(w.outputs.len(), 1);
-        assert!(matches!(w.outputs[0].3, Command::Shake([3, 50])));
-        w.instances[2].remote = false;
-        w.instances[2].g0_laser_impact();
-        w.g0_feedback(&mut p.effects, 100, true);
-        assert_eq!(w.outputs.len(), 2);
-        assert!(matches!(w.outputs[1].3, Command::Shake([15, 100])));
-        let impact = *p.effects.visible_flashes(|_| false).last().unwrap();
-        assert_eq!(impact.sample(100), Some([255, 255, 255, 40]));
-        assert_eq!(impact.sample(180), None);
-        Ok(())
-    }
-}
+include!("visual_support_test.rs");

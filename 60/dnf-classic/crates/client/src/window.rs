@@ -1,4 +1,5 @@
 //! PVF 窗口和控件示例共用的平台后端，鼠标、IME、剪贴板和计时保持同一实现。
+use crate::global::draw::DrawBox;
 #[cfg(not(target_env = "ohos"))]
 mod damage;
 #[cfg(target_env = "ohos")]
@@ -90,9 +91,9 @@ impl Scene {
         // 宽屏在录制时会加上中央界面原点，横幅从物理画布的第一列开始。
         let left = -canvas.origin_x();
         let width = canvas.width as i32;
-        canvas.rect(left, 0, width, 1, edge);
-        canvas.rect(left, 1, width, BANNER_HEIGHT - 2, [0, 0, 0, 201]);
-        canvas.rect(left, BANNER_HEIGHT - 1, width, 1, edge);
+        DrawBox(canvas, left, 0, width, 1, edge);
+        DrawBox(canvas, left, 1, width, BANNER_HEIGHT - 2, [0, 0, 0, 201]);
+        DrawBox(canvas, left, BANNER_HEIGHT - 1, width, 1, edge);
     }
 }
 
@@ -420,7 +421,7 @@ impl App {
         );
         // 性能测试循环使用已在指定技能时刻生成的场景，禁止墙钟再推进快照。
         #[cfg(all(test, windows))]
-        let frozen = std::env::var_os("DNF_RENDER_BENCHMARK").is_some();
+        let frozen = render_benchmark_active();
         #[cfg(not(all(test, windows)))]
         let frozen = false;
         if !frozen {
@@ -1452,10 +1453,7 @@ fn run_window(
         WindowMode::Game(controller) => (controller, Some(metrics::GameMetrics::default())),
     };
     #[cfg(all(test, windows))]
-    let event_loop = {
-        use winit::platform::windows::EventLoopBuilderExtWindows;
-        EventLoop::builder().with_any_thread(true).build()?
-    };
+    let event_loop = test_event_loop()?;
     #[cfg(target_os = "macos")]
     let event_loop = {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -1562,3 +1560,6 @@ fn run_window(
     }
     Ok(app.frames)
 }
+
+#[cfg(all(test, windows))]
+include!("window_test.rs");

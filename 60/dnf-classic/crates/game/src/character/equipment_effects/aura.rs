@@ -1,4 +1,6 @@
 //! 组织 578430 的对象扫描、5E5090 的进入和 5E4C90 的离开通知。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::status::IsValidActiveStatus;
 mod source;
 pub(crate) use source::{SourceAuraGroup,SourceAuraGroups};
 use super::*;
@@ -9,7 +11,10 @@ use crate::{
     character::attributes::{AttributeValue, CharacterAttributes},
     numeric::truncate_i32,
 };
-use dnf_pvf::{character::ATTRIBUTE_TAGS, equipment::ItemStats};
+use dnf_pvf::{
+    character::{ATTRIBUTE_TAGS, STATUS_RESISTANCE_TAGS},
+    equipment::ItemStats,
+};
 use std::collections::BTreeSet;
 
 type Id = [u16; 2];
@@ -105,7 +110,8 @@ impl AuraChanges {
     pub(crate) fn source(&mut self, r: &CharacterRuntime, mode: i32) {
         self.owner = r.network_identity;
         self.mode = mode;
-        self.confused = r.has_active_status(crate::character::active_status::ActiveStatus::Confuse);
+        self.confused =
+            IsValidActiveStatus(r, crate::character::active_status::ActiveStatus::Confuse);
     }
 
     /// 4FB700 的附加修改入口在卡赞、普戾蒙、恐惧光环的附加表上均为 5F0CD0 空实现。
@@ -528,27 +534,14 @@ pub(crate) fn scan_due(last: &mut Option<i32>, now: i32, interval: i32) -> bool 
 
 /// 408580、4A6CE0 的对象距离。AFF6DE 与范围扫描都调用对象虚表 +8，第二参数为零。
 pub fn object_distance(from: [i32; 3], to: [i32; 3]) -> i32 {
-    truncate_i32(f64::from(distance_squared(from, to, false)).sqrt())
-}
-
-/// 408580 的末参为一时 4A6CEA 取 D16E78 的 1.0，不使用场景纵深倍率。
-pub(crate) fn planar_distance(from:[i32;3], to:[i32;3])->i32 {
-    truncate_i32(f64::from(distance_squared(from,to,true)).sqrt())
+    crate::global::motion::GetDistanceObject(from, to, false)
 }
 
 /// 原距离向零截断后才比较上限，等价于平方小于下一整数的平方。保留 32 位回绕。
 pub fn object_in_range(from: [i32; 3], to: [i32; 3], radius: i32) -> bool {
-    let square = distance_squared(from, to, false);
+    let square = crate::global::motion::distance_squared(from, to, false);
     // 负平方的平方根是 NaN，经 C5C294 取低 32 位为 0。因此非负半径也包含该分支。
     radius >= 0 && i64::from(square) < (i64::from(radius) + 1).pow(2)
-}
-
-/// 4A6CE0 先修正纵轴，Z 高度由各技能单独判断。
-fn distance_squared(from: [i32; 3], to: [i32; 3], planar:bool) -> i32 {
-    let x = to[0].wrapping_sub(from[0]);
-    let dy=to[1].wrapping_sub(from[1]);
-    let y = if planar {dy} else {truncate_i32(f64::from(dy) / (29. * f64::from(0.01f32)))};
-    x.wrapping_mul(x).wrapping_add(y.wrapping_mul(y))
 }
 
 /// 5B5FC0 按能力选择图标，A562F0 的物品分支直接传入帧号。
@@ -777,7 +770,11 @@ impl StatusProjection {
             }
             a.add_base("[mp max]", mp)?;
         }
-        for change in self.installed.iter().chain(&self.field).chain(self.timed.iter().filter(|c|c.kind!=15)) {
+        for change in self.installed.iter().chain(&self.field).chain(
+            self.timed
+                .iter()
+                .filter(|c| c.kind != stat::PHYSICAL_CRITICAL),
+        ) {
             apply_status(a, change)?;
         }
         for (_, stats, _) in &self.items {
@@ -785,22 +782,30 @@ impl StatusProjection {
                 apply_status(a, change)?;
             }
             for &(index, value) in &stats.resistances {
-                a.add_base(ATTRIBUTE_TAGS[19 + index], value)?;
+                a.add_base(STATUS_RESISTANCE_TAGS[index], value)?;
             }
         }
         // 5B0470 同一套能力编号。四维、四种属强加固定值，攻击、移动、施放速度加百分比。
         if self.training != [0; 3] {
             let [base, element, speed] = self.training;
-            for (kinds, value, percent) in [(0..=3, base, false), (42..=45, element, false), (10..=12, speed, true)] {
+            for (kinds, value, percent) in [
+                (stat::STRENGTH..=stat::VITALITY, base, false),
+                (stat::FIRE_ATTACK..=stat::LIGHT_ATTACK, element, false),
+                (stat::ATTACK_SPEED..=stat::CAST_SPEED, speed, true),
+            ] {
                 if value != 0 {
                     for kind in kinds {
-                        apply_status(a, &ChangeStatus { kind, percent, value: value as f32 })?;
+                        apply_status(a, &crate::global::status::CreateChangeStatus(
+                            kind,
+                            percent,
+                            value as f32,
+                        ))?;
                     }
                 }
             }
         }
         // 29952 的限时登记为“变为”，普通装备、药品和光环的暴击率加法不变。
-        if let Some(c)=self.timed.iter().find(|c|c.kind==15) {
+        if let Some(c)=self.timed.iter().find(|c|c.kind==stat::PHYSICAL_CRITICAL) {
             a.critical_hit[0]=c.value;
         }
         Ok(())
@@ -931,53 +936,53 @@ fn apply_status(a: &mut CharacterAttributes, c: &ChangeStatus) -> Result<()> {
         }
     };
     let tag = |a: &mut CharacterAttributes, name: &str| -> Result<()> {
-        if matches!(c.kind, 10..=12) {
+        if matches!(c.kind, stat::ATTACK_SPEED..=stat::CAST_SPEED) {
             // 5B0D33、5B0D9B、5B0DF4 先把速度增量写回单精度，46F2F0 再加到现有倍率。
             let increment = c.value * if c.percent { 0.01 } else { 0.001 };
             a.add_multiplier(name, increment, 1.)
         } else if c.percent {
             a.add_multiplier(name, c.value, 0.01)
-        } else if matches!(c.kind, 13 | 48) {
+        } else if matches!(c.kind, stat::HP_MAX | stat::MP_MAX) {
             a.add_flat_maximum(name, f64::from(c.value))
         } else {
             a.add_base(name, n)
         }
     };
     match c.kind {
-        0 => tag(a, "[physical attack]")?,
-        1 => tag(a, "[magical attack]")?,
-        2 => tag(a, "[magical defense]")?,
-        3 => tag(a, "[physical defense]")?,
-        4 => field(&mut a.weapon_attack[0]),
-        5 => field(&mut a.equipment_defense[0]),
+        stat::STRENGTH => tag(a, "[physical attack]")?,
+        stat::INTELLIGENCE => tag(a, "[magical attack]")?,
+        stat::SPIRIT => tag(a, "[magical defense]")?,
+        stat::VITALITY => tag(a, "[physical defense]")?,
+        stat::PHYSICAL_ATTACK => field(&mut a.weapon_attack[0]),
+        stat::PHYSICAL_DEFENSE => field(&mut a.equipment_defense[0]),
         // 5B078D、5B0890 只在运算标志非零时经 40FF90 累加整数百分数。
-        6 | 7 if c.percent => {
-            let v = &mut a.attack_bonus_percent[(c.kind - 6) as usize];
+        stat::PHYSICAL_ATTACK_BONUS | stat::MAGICAL_ATTACK_BONUS if c.percent => {
+            let v = &mut a.attack_bonus_percent[(c.kind - stat::PHYSICAL_ATTACK_BONUS) as usize];
             *v = v.wrapping_add(n);
         }
-        8 => tag(a, "[jump power]")?,
-        10 => tag(a, "[attack speed]")?,
-        11 => tag(a, "[move speed]")?,
-        12 => tag(a, "[cast speed]")?,
-        13 => tag(a, "[hp max]")?,
-        14 => tag(a, "[hp regen speed]")?,
-        15 | 16 => a.critical_hit[(c.kind - 15) as usize] += c.value,
-        20..=23 => tag(a, ATTRIBUTE_TAGS[(c.kind - 20 + 6) as usize])?,
-        24 => {
+        stat::JUMP_POWER => tag(a, "[jump power]")?,
+        stat::ATTACK_SPEED => tag(a, "[attack speed]")?,
+        stat::MOVE_SPEED => tag(a, "[move speed]")?,
+        stat::CAST_SPEED => tag(a, "[cast speed]")?,
+        stat::HP_MAX => tag(a, "[hp max]")?,
+        stat::HP_REGEN => tag(a, "[hp regen speed]")?,
+        stat::PHYSICAL_CRITICAL | stat::MAGICAL_CRITICAL => a.critical_hit[(c.kind - stat::PHYSICAL_CRITICAL) as usize] += c.value,
+        stat::FIRE_RESISTANCE..=stat::LIGHT_RESISTANCE => tag(a, ATTRIBUTE_TAGS[(c.kind - stat::FIRE_RESISTANCE + 6) as usize])?,
+        stat::ALL_ELEMENT_RESISTANCE => {
             for name in &ATTRIBUTE_TAGS[6..10] {
                 tag(a, name)?;
             }
         }
-        26 => {
+        stat::ALL_ACTIVE_STATUS_RESISTANCE => {
             // 5B0695 和 5C8AAB 共用 92ABC0，索引 12、13 返回 18 并跳过。
-            for name in ATTRIBUTE_TAGS[19..31].iter().chain(&ATTRIBUTE_TAGS[33..]) {
+            for name in ActiveStatus::ALL.into_iter().filter_map(ActiveStatus::resistance_tag) {
                 tag(a, name)?;
             }
         }
-        27 => tag(a, "[stuck resistance]")?,
-        28 if !c.percent => a.back_stuck += c.value,
-        29 => tag(a, "[mp regen speed]")?,
-        30 => {
+        stat::STUCK_RESISTANCE => tag(a, "[stuck resistance]")?,
+        stat::BACK_STUCK if !c.percent => a.back_stuck += c.value,
+        stat::MP_REGEN => tag(a, "[mp regen speed]")?,
+        stat::EXTRA_SPEED_RATE => {
             // 5B10C2 保留 +358 的独立 f32。百分比基于当前原值，不能当成动作攻速。
             let added = if c.percent {
                 (f64::from(a.attack_hit_pause_attribute) * f64::from(c.value)
@@ -987,88 +992,23 @@ fn apply_status(a: &mut CharacterAttributes, c: &ChangeStatus) -> Result<()> {
             };
             a.attack_hit_pause_attribute += added;
         }
-        34 => tag(a, "[hit recovery]")?,
-        31 => field(&mut a.weapon_attack[1]),
-        32 => field(&mut a.equipment_defense[1]),
+        stat::HIT_RECOVERY => tag(a, "[hit recovery]")?,
+        stat::MAGICAL_ATTACK => field(&mut a.weapon_attack[1]),
+        stat::MAGICAL_DEFENSE => field(&mut a.equipment_defense[1]),
         // 5B0A53..5B0A73 同一份数值加到 +338，从显示的 +340 扣除。
-        33 if !c.percent => {
+        stat::STUCK if !c.percent => {
             a.stuck_on_attack += c.value;
             a.hit_rate -= c.value;
         }
-        41 => field(&mut a.hit_stun),
-        42..=45 => field(&mut a.elemental_damage[(c.kind - 42) as usize]),
-        48 => tag(a, "[mp max]")?,
+        stat::RIGIDITY => field(&mut a.hit_stun),
+        stat::FIRE_ATTACK..=stat::LIGHT_ATTACK => field(&mut a.elemental_damage[(c.kind - stat::FIRE_ATTACK) as usize]),
+        stat::MP_MAX => tag(a, "[mp max]")?,
         // 5B15F0..5B1650 分别累加浮点百分比和截断后的整点，46F318 写回单精度。
-        49 => a.cool_time_multiplier += if c.percent { c.value * 0.01 } else { n as f32 },
+        stat::COOL_TIME => a.cool_time_multiplier += if c.percent { c.value * 0.01 } else { n as f32 },
         _ => {}
     }
     Ok(())
 }
 
-/// 异界使用入场上限和本击实际装备两份读数。普通地下城不改变现有 HP/MP。
-#[test]
-fn status_icon_exorcism_combat() -> Result<()> {
-    use crate::{
-        attack::AttackInfo,
-        combat::{
-            character_hit::InitialEnvironment,
-            damage::{
-                AttackerDamageProperties, DamageCalculationInput, DamageEvent, DamageRules,
-                DefenderDamageProperties,
-            },
-        },
-        jobs::player::PlayerCharacter,
-    };
-    use dnf_pvf::{Archive, town::dungeon::DungeonScript};
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &Default::default(),
-    )?;
-    let mut player = PlayerCharacter::load_job(&pvf, 0, [0.; 3], 0, 0, 60, 0)?;
-    let base = player.runtime.attributes.clone();
-    let rule = DungeonScript::load(&pvf, 62)?.exorcism();
-    let mut projection = StatusProjection::default();
-    let hp = base.get("[hp max]")?.base;
-    let mp = base.get("[mp max]")?.base;
-    player.runtime.attributes.exorcism = 40;
-    projection.set_exorcism(&mut player, rule, 0)?;
-    assert_eq!(player.runtime.attributes.integer("[hp max]")?, hp / 2);
-    assert_eq!(player.skill_environment.maximum_mp, mp / 2);
-    assert_eq!(player.runtime.hp.value, base.stamina_value(hp / 2));
-    assert_eq!(player.usage.mp.value, base.stamina_value(mp / 2));
-    let rules = DamageRules::load(&pvf)?;
-    for total in [40, 80, 120, 160, 0] {
-        let mut gear = base.clone();
-        gear.exorcism = total;
-        projection.rebase(&mut gear)?;
-        player.runtime.attributes = gear;
-        let r = &player.runtime;
-        let expected = rule.unwrap().multiplier(0, total);
-        assert_eq!(r.attributes.integer("[hp max]")?, hp / 2);
-        let mut input = DamageCalculationInput {
-            attack: AttackInfo { damage: 5000., ..Default::default() },
-            attacker: AttackerDamageProperties::from_attack_source(r, None)?,
-            defender: DefenderDamageProperties::initial_character(&base, 0x111, 60)?,
-            event: DamageEvent::initial_character(0, 100, false, false),
-            rules: rules.clone(),
-        };
-        assert_eq!(input.attacker.exorcism_multiplier, Some(expected));
-        let hit = input.calculate(&mut InitialEnvironment)?;
-        input.attacker.exorcism_multiplier = None;
-        let normal = input.calculate(&mut InitialEnvironment)?;
-        assert!(normal.damage > 0);
-        if expected != 1. {
-            assert_ne!(hit.damage, normal.damage);
-        }
-        input.event.stage_damage_multiplier = Some(expected);
-        assert_eq!(input.calculate(&mut InitialEnvironment)?, hit);
-    }
-    projection.set_exorcism(&mut player, rule, 0)?;
-    assert_eq!(player.runtime.attributes.get("[hp max]")?.multiplier, rule.unwrap().multiplier(0, 0));
-    player.runtime.hp.value = 1;
-    projection.set_exorcism(&mut player, None, 0)?;
-    assert_eq!(player.runtime.hp.value, 1);
-    assert_eq!(player.runtime.attributes.exorcism_multiplier, None);
-    assert_eq!(player.runtime.attributes.integer("[hp max]")?, base.integer("[hp max]")?);
-    Ok(())
-}
+#[cfg(test)]
+include!("aura_test.rs");

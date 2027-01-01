@@ -9,11 +9,8 @@ pub(crate) mod ring;
 pub(crate) use editor::Settings;
 use editor::{Editor, Geometry};
 #[cfg(test)]
+#[path = "touch_pad/touch_pad_test.rs"]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::spitfire::Fingers;
-#[cfg(test)]
-pub(crate) use tests::at_spitfire_support::Support;
 use crate::{font::Font, scene::Scene};
 use anyhow::Result;
 use dnf_game::{
@@ -69,12 +66,6 @@ impl Layout {
         }
     }
 
-    /// 离屏渲染用例也使用首次启动的默认布局。
-    #[cfg(test)]
-    fn new(scene: &Scene, mode: Mode) -> Self {
-        Self::placed(mode, &Settings::default().project(scene))
-    }
-
     /// 等待室只允许跳跃，擂台替补只保留报名用的职业普攻键。
     fn icon(self, i: usize) -> Option<u8> {
         match self.mode {
@@ -91,7 +82,7 @@ impl Layout {
 fn motion([x, y]: [i32; 2], [cx, cy]: [i32; 2], diameter: i32) -> Option<(u8, bool, f32)> {
     let (x, y) = (x as f32 - cx as f32, y as f32 - cy as f32);
     let r = x.hypot(y) * 512. / diameter as f32;
-    let i = ((y.atan2(x) * 32. / TAU).round() as i32).rem_euclid(32) as u8;
+    let i = ((dnf_game::global::math::Atan2(y, x) * 32. / TAU).round() as i32).rem_euclid(32) as u8;
     (r > DEAD).then_some((i, r > WALK, r.min(RIM) * TRAVEL / RIM))
 }
 
@@ -574,3 +565,6 @@ pub(crate) fn pointer(
     }
     Ok(true)
 }
+
+#[cfg(test)]
+include!("touch_pad_test.rs");

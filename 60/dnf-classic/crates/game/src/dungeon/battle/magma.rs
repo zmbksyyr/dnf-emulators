@@ -1,4 +1,7 @@
 //! 7DDAF0、7DE060、7DE3F0、838E80。熔岩穴派生回调复用属性类别、附层、异常及原对象工厂。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::animation::GetAnimationFrameIndex;
+use crate::global::object::IsBoss;
 use super::*;
 use crate::action::Command;
 use crate::{character::active_status::ActiveStatus, passive_object::EffectClip};
@@ -49,7 +52,7 @@ impl Parameters {
             charge,
             dust: giant
                 .then(|| {
-                    crate::particle_scene::GraphicSource::load(
+                    crate::global::particle::CreateParticleCreater(
                         pvf,
                         "common/commoneffect/particle/dustmove.ptl",
                     )
@@ -111,13 +114,14 @@ impl Monster {
             return Ok(());
         }
         match self.info.monster_index {
-            id if native_rtti::atlas(id) && controller
-                    && crate::combat::is_boss(self.info.monster_type)
-                    && !self.magma.accelerated
-                    && self.hp < self.max_hp().wrapping_mul(p.ints[0]) / 100 =>
+            id if native_rtti::atlas(id)
+                && controller
+                && IsBoss(self.info.monster_type)
+                && !self.magma.accelerated
+                && self.hp < self.max_hp().wrapping_mul(p.ints[0]) / 100 =>
             {
                 // 7DE0E6 和 7DE111 向类别零的 230/240 字段各加 1.5，最终属性再由公共接口读取。
-                for kind in [10, 11] {
+                for kind in [stat::ATTACK_SPEED, stat::MOVE_SPEED] {
                     *self.native_multipliers.entry(kind).or_insert(1.) += 1.5;
                 }
                 self.magma.accelerated = true;
@@ -140,8 +144,8 @@ impl Monster {
                             level,
                             false,
                             [
-                                (f64::from(x) + angle.cos() * 100.) as i32,
-                                (f64::from(y) + angle.sin() * 100.) as i32,
+                                (f64::from(x) + crate::global::math::Cos(angle) * 100.) as i32,
+                                (f64::from(y) + crate::global::math::Sin(angle) * 100.) as i32,
                                 z + 10,
                             ],
                         )?;
@@ -158,7 +162,7 @@ impl Monster {
                 if missing {
                     // 838E80 直接调用 +42C，而非 +428 的概率/等级差请求；不移除公共灼伤的传播消费者。
                     let slot = crate::attack::AttackActiveStatus {
-                        status: 9,
+                        status: ActiveStatus::Burn as i32,
                         level: p.ints[2],
                         probability: 100.,
                         duration: 999999999,
@@ -177,9 +181,11 @@ impl Monster {
     }
     /// 7DD790 地面攻击的独立动画、震屏和声音；充能附层始终由公共 Motion 时钟推进。
     pub(super) fn magma_frames(&mut self, player: &mut PlayerCharacter, now: i32) -> Result<()> {
-        let (Some(p), State::Attack(i), Some(frame)) =
-            (self.data.magma.clone(), self.state, self.animation.frame)
-        else {
+        let (Some(p), State::Attack(i), Some(frame)) = (
+            self.data.magma.clone(),
+            self.state,
+            GetAnimationFrameIndex(&self.animation),
+        ) else {
             return Ok(());
         };
         if p.charge.is_empty() {
@@ -463,7 +469,7 @@ impl Monster {
         let attack = self.attack_skill(&self.data.skills, i).active_attack(
             self.attack_body(),
             self.act_movement.as_deref(),
-            self.animation.frame?,
+            GetAnimationFrameIndex(&self.animation)?,
         )?;
         attack
             .elemental_properties
@@ -556,7 +562,12 @@ impl Battle {
         for (m, index, attacker, bounds) in pending {
             let oil = &mut self.monsters[m].objects.instances[index];
             oil.explosive_oil_contact(true);
-            let packet = hit::contact_packet(player, attacker, oil.local_identity(), bounds, false);
+            let packet = crate::global::network::SendHitObjectPacketWithNoStuck(
+                player,
+                attacker,
+                oil.local_identity(),
+                bounds,
+            );
             if online {
                 self.hits.push(packet);
             }

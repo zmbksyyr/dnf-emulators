@@ -1,4 +1,5 @@
 //! 6003B0 的 22238。未满蓄使用自身判交，满蓄 +268、+288、+194 共用一次 600460。
+use crate::global::animation::SetfRotateAngle;
 use super::*;
 use dnf_protocol::peer::StationaryObjectPacket;
 
@@ -19,6 +20,10 @@ fn data(scale: u16, bonus: i32) -> [u8; 4] {
 }
 
 impl PassiveObject {
+    /// 6003B0 的加农炮弹，15h 的 WORD 在对象工厂内扩为 DWORD。
+    pub(crate) const CANNON_BALL: u16 = 22238;
+
+
     /// 6005B0 读取本次等级插值后保存的攻击加成。满蓄颗粒只负责触发，威力写到 22239。
     pub(crate) fn install_cannon(
         &mut self,
@@ -36,7 +41,7 @@ impl PassiveObject {
             self.attack.as_mut().context("CannonBall ATK")?.damage_bonus = bonus;
             if let Some(clock) = &mut self.animation {
                 let [yaw, pitch, _] = self.motion.spawn.rotation;
-                clock.rotation = crate::particle::screen_rotation([yaw, pitch]);
+                SetfRotateAngle(clock, crate::particle::screen_rotation([yaw, pitch]));
             }
             self.scale_motion(f32::from(scale) * 0.01)?;
             None
@@ -72,7 +77,7 @@ impl ObjectWorld {
     pub(super) fn advance_cannon(&mut self, now: i32) -> Result<()> {
         let mut children = Vec::new();
         for o in &mut self.instances {
-            if o.definition.index != 22238 || o.remote {
+            if o.definition.index != u32::from(PassiveObject::CANNON_BALL) || o.remote {
                 continue;
             }
             let pos = o.position();
@@ -100,7 +105,7 @@ impl ObjectWorld {
         }
         for (def, p, bytes) in children {
             if self.permits_creation(p.owner.map(Key::Character), def.index) {
-                self.spawn_skill_stationary(def, p, bytes.to_vec(), now, true)?;
+                crate::global::projectile::SendCreatePassiveObjectPacketPos(self, def, p, bytes.to_vec(), now, true)?;
             }
         }
         Ok(())
@@ -120,7 +125,7 @@ impl ObjectWorld {
             return Ok(false);
         }
         for o in &mut self.instances {
-            if o.definition.index != 22238 || !o.remote || p.direction != o.motion.right.into() {
+            if o.definition.index != u32::from(PassiveObject::CANNON_BALL) || !o.remote || p.direction != o.motion.right.into() {
                 continue;
             }
             let Some(heavy::Bullet::Cannon(b)) = o.sub_weapon.as_deref_mut() else {
@@ -141,7 +146,7 @@ impl ObjectWorld {
                 direction: p.direction,
                 data: [],
             };
-            self.spawn_skill_stationary(def, head, p.data.to_vec(), now, false)?;
+            crate::global::projectile::SendCreatePassiveObjectPacketPos(self, def, head, p.data.to_vec(), now, false)?;
             return Ok(true);
         }
         Ok(false)

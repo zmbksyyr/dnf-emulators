@@ -1,4 +1,5 @@
 //! CNSkullKane 的 +238 退出攻击时创建 CNAuraChangeStatusMaster，+62C 另外检查截止时间。
+use dnf_pvf::equipment::change_status as stat;
 use super::*;
 use crate::character::{equipment_effects::AuraActor, native_aura::CNAuraChangeStatusMaster};
 use dnf_pvf::equipment::ChangeStatus;
@@ -32,11 +33,7 @@ impl Monster {
             until: now.wrapping_sub(self.created).wrapping_add(duration),
             master: CNAuraChangeStatusMaster::new(
                 radius,
-                vec![ChangeStatus {
-                    kind: 11,
-                    percent: true,
-                    value: speed as f32,
-                }],
+                vec![crate::global::status::CreateChangeStatus(stat::MOVE_SPEED, true, speed as f32)],
             ),
         }));
     }

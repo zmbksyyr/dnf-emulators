@@ -1,6 +1,8 @@
 //! 83BD40、7F3DC0。契约火球、精灵王波动与两种 48012 的原始创建数据。
+use crate::global::animation::GetAnimationFrameIndex;
+use crate::global::skill::{GetAttackBonusRate, GetIntData, GetLevelData, GetSkill};
 use super::super::*;
-use super::SkillData;
+use super::{ELEMENTAL_KING, KING_SKILL, SkillData, WAVE_INTERVAL};
 use dnf_protocol::peer::{StationaryObjectPacket, WarningData};
 
 /// 83BE7E、7F3ECE、7F3FFB、7F4185 的 +37C 来源快照。与 16h 交付时确定的攻击冷却分开。
@@ -17,8 +19,8 @@ impl Monster {
         owners: impl Iterator<Item = &'a PlayerCharacter>,
     ) {
         let id = match self.info.monster_index {
-            902 => 46,
-            904 => 47,
+            902 => crate::jobs::constants::mage::SUMMON_LUIS,
+            ELEMENTAL_KING => KING_SKILL,
             _ => return,
         };
         if self.data.summon_skill.is_none() {
@@ -34,20 +36,24 @@ impl Monster {
         else {
             return;
         };
-        let Some(skill) = p.runtime.skills.skills.get(&id) else {
+        let Some(skill) = GetSkill(&p.runtime.skills, id) else {
             return;
         };
         let mut modifier = &p.skill_environment.modifier;
-        s.attack = Some(if id == 47 {
+        s.attack = Some(if id == KING_SKILL {
             ContractAttack {
                 levels: std::array::from_fn(|i| {
-                    skill.attack_percent(10 + i as i32, Some(&mut modifier))
+                    GetAttackBonusRate(skill, 10 + i as i32, Some(&mut modifier))
                 }),
-                interval: skill.static_data(9, Some(&mut modifier)) as u16,
+                interval: GetIntData(skill, WAVE_INTERVAL, Some(&mut modifier)) as u16,
             }
         } else {
             ContractAttack {
-                levels: [skill.level_data(10, skill.level, Some(&mut modifier)), 0, 0],
+                levels: [
+                    GetLevelData(skill, 10, skill.level, Some(&mut modifier)),
+                    0,
+                    0,
+                ],
                 interval: 0,
             }
         });
@@ -147,7 +153,7 @@ impl Monster {
                     self.animation.speed_percent,
                 )?;
             }
-            if self.animation.frame.is_some_and(|f| f >= 1) {
+            if GetAnimationFrameIndex(&self.animation).is_some_and(|f| f >= 1) {
                 self.native.sounds.push("ECHEVERRA_ARM_ATK");
                 self.attack_motion.emitted = 1;
             }
@@ -157,7 +163,7 @@ impl Monster {
             && self
                 .attached
                 .iter()
-                .any(|(layer, _)| layer.layer == 2 && layer.clock.frame.is_some_and(|f| f >= 4))
+                .any(|(layer, _)| layer.layer == 2 && GetAnimationFrameIndex(&layer.clock).is_some_and(|f| f >= 4))
         {
             Self::attach_layer_at_speed(
                 &mut self.attached,
@@ -177,7 +183,7 @@ impl Monster {
         let State::Attack(i) = self.state else {
             return None;
         };
-        if self.info.monster_index != 904
+        if self.info.monster_index != ELEMENTAL_KING
             || self.data.skills[i].index != 5
             || self.attack_motion.emitted != 0
         {
@@ -218,7 +224,7 @@ impl Monster {
         party: &mut PartyFrame<'_>,
         now: i32,
     ) -> Result<()> {
-        if self.animation.frame.unwrap_or_default() < 3 {
+        if GetAnimationFrameIndex(&self.animation).unwrap_or_default() < 3 {
             return Ok(());
         }
         let Some(mut packet) = self.king_laser([0; 2]) else {
@@ -253,7 +259,7 @@ impl Monster {
             return;
         };
         let slot = self.data.skills[i].index;
-        let frame = self.animation.frame.unwrap_or_default();
+        let frame = GetAnimationFrameIndex(&self.animation).unwrap_or_default();
         match (self.info.monster_index, slot) {
             (902, 1 | 3) if slot == 1 || frame >= 3 => {
                 let Some(c) = self
@@ -278,7 +284,7 @@ impl Monster {
                 });
                 self.attack_motion.emitted = 1;
             }
-            (904, 2) if frame >= 3 => {
+            (ELEMENTAL_KING, 2) if frame >= 3 => {
                 let [origin, y, _] = self.position();
                 let [first, delta, level] = s.thunder;
                 for ordinal in 0..3 {
@@ -303,7 +309,7 @@ impl Monster {
         let cols = self.contract_attack()?.levels;
         match (self.info.monster_index, index) {
             (902, 30554) => Some((cols[0] as u16).to_le_bytes().to_vec()),
-            (904, 30498) => {
+            (ELEMENTAL_KING, 30498) => {
                 let mut data = ((cols[1] - 100) as f32).to_le_bytes().to_vec();
                 data.push(0);
                 Some(data)
@@ -359,7 +365,7 @@ impl Monster {
                     0,
                 ),
                 (902, 3) if self.attack_motion.emitted == 0 => (30554, 100, 100, 4, 0),
-                (904, 2) => {
+                (ELEMENTAL_KING, 2) => {
                     let [first, delta, level] = skill.thunder;
                     let [origin, row, _] = self.position();
                     let Some(n) = (self.attack_motion.emitted..3).find(|n| {

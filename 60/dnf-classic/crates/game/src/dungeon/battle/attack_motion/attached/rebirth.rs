@@ -1,4 +1,7 @@
 //! 822120 的命中回调和 8211C0 的状态十七，复用抓取关系、13、21h 和受体控制者。
+use crate::character::damage::FallKind;
+use crate::global::animation::{IsEnd, ProcAnimation, SetAnimationCurrentTimeByFrame};
+use crate::global::object::{GetDirection, GetState, GetZPos};
 use super::*;
 
 impl Monster {
@@ -12,7 +15,7 @@ impl Monster {
         let Some(target) = player.runtime.network_identity else {
             return Ok(false);
         };
-        if !eligible || player.runtime.position()[2] > 0 {
+        if !eligible || GetZPos(&player.runtime) > 0 {
             self.switch(State::Waiting, now)?;
             return Ok(false);
         }
@@ -31,7 +34,7 @@ impl Monster {
             hold: Suspension {
                 origin,
                 position: origin,
-                facing: actor.resources.facing,
+                facing: GetDirection(&actor.resources),
                 impulse: None,
                 shakeable: true,
                 protect_target: false,
@@ -53,7 +56,7 @@ impl Monster {
     ) -> Result<()> {
         if self.attack_motion.releasing {
             if party.controller {
-                self.enter_reaction(State::Damage, vec![4, 0, 1, 200, 200], now)?;
+                self.enter_reaction(State::Damage, FallKind::Power.impact(200, 200), now)?;
             }
             return Ok(());
         }
@@ -70,7 +73,7 @@ impl Monster {
             return Ok(());
         };
         if self.attack_motion.attachment.is_none() {
-            if actor.runtime.position()[2] > 0 {
+            if GetZPos(&actor.runtime) > 0 {
                 if party.controller {
                     self.release_bite(now)?;
                 }
@@ -85,10 +88,10 @@ impl Monster {
         let dx = b.shake.advance_group(r, map, &mut b.hold, &mut left, 1);
         b.limit = left - 1;
         self.position[0] += dx as f32;
-        if self.animation.finished && (r.action.state == CharacterState::Down || r.hp.dead) {
+        if IsEnd(&self.animation) && (GetState(&r.action) == CharacterState::Down || r.hp.dead) {
             if !r.hp.dead && b.limit > 0 {
-                self.animation.seek_to_frame(0, now)?;
-                self.animation.advance(now)?;
+                SetAnimationCurrentTimeByFrame(&mut self.animation, 0, now)?;
+                ProcAnimation(&mut self.animation, now)?;
             } else if party.controller {
                 self.release_bite(now)?;
             }

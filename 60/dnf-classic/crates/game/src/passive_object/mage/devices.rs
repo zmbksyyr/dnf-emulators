@@ -1,7 +1,42 @@
 //! CNMage 的装置派生类。15h 只携带构造值与各类的附加数据，主附动画按实例计时。
+
+// 装置从使魔出现开始。钻孔车落地后弹起，融合装置的结束段由各自的结束通知驱动。
+const DEVICE_START: i32 = crate::passive_object::state::FIRST_CUSTOM as i32;
+const DEVICE_ASSEMBLY: i32 = 3;
+const DEVICE_OPERATING: i32 = 4;
+const DRILL_FALL: i32 = 4;
+const DRILL_BOUNCE: i32 = 5;
+const DRILL_READY: i32 = 6;
+const FUSION_OPERATING: i32 = 3;
+const FUSION_ENDING: i32 = 4;
+const PLUTO_PUNCH: i32 = 4;
+const PLUTO_END: i32 = 5;
+
+use crate::character::active_status::ActiveStatus;
+use crate::global::attack::{AddHitObject, SetCurrentAttackPower};
+use crate::global::skill::{GetPower, GetSkill};
 use super::*;
 use crate::{attack::AttackActiveStatus, character::equipment_effects::object_in_range};
+use crate::jobs::mage::witch::devices as templates;
+use dnf_protocol::peer::SkillTargetPacket;
+
+// 618E2A 的定义表用 DWORD。只从同一份 WORD 模板扩宽，不能截断传入的对象号。
+pub(crate) const ANTI_GRAVITY_STARTER: u32 = templates::ANTI_GRAVITY_STARTER as u32;
+pub(crate) const MEGA_DRILL: u32 = templates::MEGA_DRILL as u32;
+pub(crate) const FLUORE_COLLIDER: u32 = templates::FLUORE_COLLIDER as u32;
+pub(crate) const HEATING_FURNACE: u32 = templates::HEATING_FURNACE as u32;
+pub(crate) const FLUORE_RASA: u32 = templates::FLUORE_RASA as u32;
+pub(crate) const LANTERN_FACTORY: u32 = templates::LANTERN_FACTORY as u32;
+pub(crate) const FROST_SPIN_MACHINE: u32 = templates::FROST_SPIN_MACHINE as u32;
+pub(crate) const FUSION_END: u32 = templates::FUSION_END as u32;
+
 mod collider;
+pub(crate) use collider::{ADD_TARGETS, REMOVE_TARGETS};
+
+/// 1Ah 的物件命令。标识相同，按物件类别和附加区长度分派。
+pub(crate) const GRAVITY_END: u8 = 0;
+pub(crate) const FACTORY_RATE: u8 = 0;
+pub(crate) const FLUORE_TARGETS: u8 = 0;
 mod fluore_rasa;
 mod frost_spin;
 mod pluto;
@@ -68,14 +103,14 @@ impl DeviceDefinition {
             etc.push(AttachedClip::load(a, owner, name, 0, 0)?);
         }
         let extra: &[&str] = match index {
-            23047 => &[
+            ANTI_GRAVITY_STARTER => &[
                 "tube-normal",
                 "tube-failed",
                 "tube-success",
                 "tube-great",
                 "tube-dust",
             ],
-            23052 => &[
+            MEGA_DRILL => &[
                 "fail_n",
                 "fail_d",
                 "fail1",
@@ -91,7 +126,7 @@ impl DeviceDefinition {
                 "appeardrillgreat",
                 "appearglowgreat",
             ],
-            23054 => &[
+            FLUORE_COLLIDER => &[
                 "fail_n",
                 "fail_d",
                 "fail1",
@@ -106,13 +141,13 @@ impl DeviceDefinition {
             _ => &[],
         };
         let dir = match index {
-            23047 => "AntiGravity",
-            23052 => "MegaDrill",
-            23054 => "FluoreCollider",
+            ANTI_GRAVITY_STARTER => "AntiGravity",
+            MEGA_DRILL => "MegaDrill",
+            FLUORE_COLLIDER => "FluoreCollider",
             _ => "",
         };
         for (n, name) in extra.iter().enumerate() {
-            let familiar = if index == 23054 || index == 23052 && n < 10 {
+            let familiar = if index == FLUORE_COLLIDER || index == MEGA_DRILL && n < 10 {
                 "Familiar/"
             } else {
                 ""
@@ -125,7 +160,7 @@ impl DeviceDefinition {
                 0,
             )?);
         }
-        let sd = if matches!(index, 23052 | 23054 | 23067) {
+        let sd = if matches!(index, MEGA_DRILL | FLUORE_COLLIDER | FUSION_END) {
             dnf_pvf::sd::Document::parse(&a.read("data/skill/mage.sd")?)?
                 .integers
                 .into_iter()
@@ -133,7 +168,7 @@ impl DeviceDefinition {
         } else {
             BTreeMap::new()
         };
-        let smoke = if index == 23047 {
+        let smoke = if index == ANTI_GRAVITY_STARTER {
             [
                 "passiveobject/character/mage/animation/antigravity/smoke1.ani",
                 "passiveobject/character/mage/animation/antigravity/smoke2.ani",
@@ -143,7 +178,7 @@ impl DeviceDefinition {
             .into_iter()
             .map(|p| EffectClip::load(a, p))
             .collect::<Result<_>>()?
-        } else if index == 23054 {
+        } else if index == FLUORE_COLLIDER {
             [
                 "passiveobject/character/mage/animation/fluorecollider/smoke1.ani",
                 "passiveobject/character/mage/animation/fluorecollider/smoke2.ani",
@@ -154,7 +189,7 @@ impl DeviceDefinition {
         } else {
             Vec::new()
         };
-        let target = if index == 23047 {
+        let target = if index == ANTI_GRAVITY_STARTER {
             [
                 "passiveobject/character/mage/animation/antigravity/target-normal.ani",
                 "passiveobject/character/mage/animation/antigravity/target-dodge.ani",
@@ -165,7 +200,7 @@ impl DeviceDefinition {
         } else {
             Vec::new()
         };
-        let flash = if matches!(index, 23052 | 23054) {
+        let flash = if matches!(index, MEGA_DRILL | FLUORE_COLLIDER) {
             [
                 "character/mage/effect/animation/familiar/flashfail.ani",
                 "character/mage/effect/animation/familiar/flashsuccess1.ani",
@@ -179,7 +214,7 @@ impl DeviceDefinition {
         } else {
             Vec::new()
         };
-        let great = (index == 23054)
+        let great = (index == FLUORE_COLLIDER)
             .then(|| {
                 EffectClip::load(
                     a,
@@ -187,16 +222,16 @@ impl DeviceDefinition {
                 )
             })
             .transpose()?;
-        let thunder = if index == 23054 {
+        let thunder = if index == FLUORE_COLLIDER {
             thunder::load(a)?
         } else {
             Vec::new()
         };
         let rasa_clips = rasa_render::load(a, index)?;
-        let fire = if matches!(index, 23062 | 23063 | 23065 | 23067) {
+        let fire = if matches!(index, FLUORE_RASA | LANTERN_FACTORY | FROST_SPIN_MACHINE | FUSION_END) {
             (1..=4)
                 .map(|i| {
-                    crate::particle_scene::GraphicSource::load(
+                    crate::global::particle::CreateParticleCreater(
                         a,
                         &format!("passiveobject/common/particle/fireexplosionparticle{i}.ptl"),
                     )
@@ -273,7 +308,7 @@ impl PassiveObject {
             self.machine_layer(d, first + 3, 3, now)?;
         }
         // 69E83D、691EB6 仅第一张闪光写 4BA080(3)。690173 两层共用纵向 -30。
-        let offset = if self.definition.index == 23054 {
+        let offset = if self.definition.index == FLUORE_COLLIDER {
             [0, -30]
         } else {
             [-22, -29]
@@ -314,7 +349,7 @@ impl PassiveObject {
         let now = self.motion.spawn.at;
         let index = self.definition.index;
         let mut s = Device {
-            phase: 2,
+            phase: DEVICE_START,
             start: now,
             origin: self.position(),
             ..Device::default()
@@ -322,20 +357,16 @@ impl PassiveObject {
         let mut b = dnf_protocol::Reader::new(data);
         let mut damage = self.level;
         self.attack_enabled = false;
-        if matches!(index, 23047 | 23052 | 23054 | 23056) {
+        if matches!(index, ANTI_GRAVITY_STARTER | MEGA_DRILL | FLUORE_COLLIDER | HEATING_FURNACE) {
             ensure!((0..=2).contains(&self.level), "invalid device grade");
             s.grade = self.level;
         }
         match index {
-            23047 => {
+            ANTI_GRAVITY_STARTER => {
                 let scale = i32::from(b.u16()?);
                 s.radius = 200 * scale / 100;
-                let skill = source
-                    .skills
-                    .skills
-                    .get(&103)
-                    .context("missing anti gravity")?;
-                damage = skill.fixed_damage(s.grade, Some(m));
+                let skill = GetSkill(&source.skills, crate::jobs::constants::mage::ANTI_GRAVITY_STARTER).context("missing anti gravity")?;
+                damage = GetPower(skill, s.grade, Some(m));
                 if s.grade == 2 {
                     self.attack
                         .as_mut()
@@ -353,14 +384,14 @@ impl PassiveObject {
                 }
             }
             23048 | 23049 | 23053 => self.attack_enabled = true,
-            23052 => {
+            MEGA_DRILL => {
                 self.vanish_on_collision = false;
                 self.bounded = true;
                 damage = b.u32()? as i32;
                 s.max_hp = Some(b.u32()? as i32);
                 self.machine_familiar(&d, 1, now)?;
             }
-            23054 => {
+            FLUORE_COLLIDER => {
                 s.duration = b.u32()? as i32;
                 s.interval = [i32::from(b.u16()?), i32::from(b.u16()?)];
                 s.collider = Some(collider::Collider::new(
@@ -383,7 +414,7 @@ impl PassiveObject {
                         .as_mut()
                         .context("missing collider ATK")?
                         .active_status[0] = AttackActiveStatus {
-                        status: 6,
+                        status: ActiveStatus::Lightning as i32,
                         probability: f32::from_bits(b.u32()?),
                         level: i32::from(b.u8()?),
                         duration: b.u32()? as i32,
@@ -392,7 +423,7 @@ impl PassiveObject {
                 }
                 self.machine_familiar(&d, 23, now)?;
             }
-            23056 => {
+            HEATING_FURNACE => {
                 ensure!(i32::from(b.u8()?) == s.grade, "invalid furnace grade");
                 s.duration = b.u32()? as i32;
                 s.max_hp = Some(i32::from(b.u16()?));
@@ -400,9 +431,9 @@ impl PassiveObject {
                 self.machine_layer(&d, 0, -1, now)?;
                 let speed = source.movement.animation_rate as f32 * 0.1;
                 if let Some(a) = &mut self.animation {
-                    a.change_speed(speed, now)?;
+                    a.setSpeedRate(speed, now)?;
                 }
-                self.attached[0].clock.change_speed(speed, now)?;
+                self.attached[0].clock.setSpeedRate(speed, now)?;
             }
             23058 => {
                 s.grade = i32::from(b.u8()?);
@@ -428,7 +459,7 @@ impl PassiveObject {
                 }
                 self.attack_enabled = true;
             }
-            23062 => {
+            FLUORE_RASA => {
                 s.interval = [i32::from(b.u16()?); 2];
                 s.height = i32::from(b.u16()?);
                 s.radius = 250;
@@ -439,7 +470,7 @@ impl PassiveObject {
                     .as_mut()
                     .context("missing Fluore Rasa ATK")?
                     .active_status[0] = AttackActiveStatus {
-                    status: 16,
+                    status: ActiveStatus::Hold as i32,
                     probability: f32::from_bits(b.u32()?),
                     level: i32::from(b.u16()?),
                     duration: b.u32()? as i32,
@@ -450,13 +481,13 @@ impl PassiveObject {
                     a.ground = true;
                 }
             }
-            23063 | 23065 | 23067 => {
-                if index != 23067 {
+            LANTERN_FACTORY | FROST_SPIN_MACHINE | FUSION_END => {
+                if index != FUSION_END {
                     s.interval = [self.level, i32::from(b.u16()?)];
                     s.emission = Some(crate::interval_timer::IntervalTimer::new(
                         self.level, -1, false, true,
                     ));
-                    if index == 23065 {
+                    if index == FROST_SPIN_MACHINE {
                         s.scan = Some(crate::interval_timer::IntervalTimer::new(
                             50, 10, false, false,
                         ));
@@ -471,7 +502,7 @@ impl PassiveObject {
         }
         b.finish()?;
         if let Some(attack) = &mut self.attack {
-            attack.damage = damage as f32;
+            SetCurrentAttackPower(attack, damage as f32);
         }
         if s.max_hp.is_some() {
             self.hp = s.max_hp;
@@ -480,9 +511,19 @@ impl PassiveObject {
         Ok(())
     }
 
+    /// 688CA0 的受击回调按工厂模板分派，不要求装置仍能主动扫描目标。
+    pub(crate) fn anti_gravity_starter(&self) -> bool {
+        self.definition.index == ANTI_GRAVITY_STARTER
+    }
+
+    /// 694290、698D50 的单字节速率只属于两种发射装置，不能按觉醒整段编号认领。
+    pub(crate) fn fusion_rate_source(&self) -> bool {
+        matches!(self.definition.index, LANTERN_FACTORY | FROST_SPIN_MACHINE)
+    }
+
     /// 6885DD 的 4A8E70 查询装置本身，688646 调用 4FAF50(1,0)，不再抽取 STUCK。
     pub fn gravity_direct(&self) -> bool {
-        self.definition.index == 23047 && self.mage_device.is_some()
+        self.anti_gravity_starter() && self.mage_device.is_some()
     }
 
     /// 6885E6 至 68862D 只从目标取横坐标，纵坐标、高度和朝向都属于装置。
@@ -532,12 +573,10 @@ impl PassiveObject {
         self.device_contact([target_x, y, z])
             && crate::combat::hit_dispatch::quantize_hit_contact(self.gravity_point(target_x))
                 == (p.contact_x_bits, p.contact_remaining)
-            && self
-                .history
-                .objects
-                .insert(crate::combat::hit_history::HitHistory::party_target(
-                    p.target,
-                ))
+            && AddHitObject(
+                &mut self.history,
+                crate::combat::hit_history::HitHistory::party_target(p.target),
+            )
     }
 
     /// 687FB0 初次范围直击。电圈的 693890 只筛选新受体，不能在这里重复碰撞。
@@ -550,7 +589,7 @@ impl PassiveObject {
         }
         let here = self.position();
         match self.definition.index {
-            23047 => object_in_range(here, at, d.radius - 1),
+            ANTI_GRAVITY_STARTER => object_in_range(here, at, d.radius - 1),
             _ => false,
         }
     }
@@ -564,7 +603,7 @@ impl PassiveObject {
     pub(crate) fn machine_ready(&self) -> bool {
         self.mage_device
             .as_ref()
-            .is_some_and(|s| s.phase == if self.definition.index == 23052 { 6 } else { 4 })
+            .is_some_and(|s| s.phase == if self.definition.index == MEGA_DRILL { DRILL_READY } else { DEVICE_OPERATING })
     }
 
     /// 派生事件只有持有者可取走一次，观察席从 15h 收取结果。
@@ -580,7 +619,7 @@ impl PassiveObject {
         right: bool,
         now: i32,
     ) -> Result<()> {
-        if self.definition.index == 23047
+        if self.anti_gravity_starter()
             && let Some(d) = self.mage_device.as_mut()
             && d.grade != 0
             && !d.targets.contains(&target)
@@ -642,7 +681,7 @@ impl PassiveObject {
     /// 695890、696450 用原炉体与批次号索引。石块只转交分组，实际统计对象为它的爆炸。
     pub(crate) fn furnace_group(&mut self, seq: u8) -> Option<HitGroup> {
         let s = self.mage_device.as_mut()?;
-        if self.definition.index == 23056 {
+        if self.definition.index == HEATING_FURNACE {
             Some(
                 s.groups
                     .entry(seq)
@@ -675,7 +714,7 @@ impl PassiveObject {
         };
         for a in &mut self.attached {
             if [17, 19].into_iter().any(|i| a.path == d.etc[i].path) {
-                a.clock.change_speed(speed, now)?;
+                a.clock.setSpeedRate(speed, now)?;
             }
         }
         Ok(())
@@ -684,21 +723,21 @@ impl PassiveObject {
     /// 6906B6、696510、73A786 在每个独立粒子中顺序覆盖全部帧，粒子继续独立运行。
     pub(crate) fn device_pieces(&mut self, mut point: [i32; 3], _now: i32) {
         let (path, image) = match self.definition.index {
-            23052 => (
+            MEGA_DRILL => (
                 "character/mage/effect/particle/megadrilldestroy.ptl",
                 "character/mage/effect/megadrill/body_particle.img",
             ),
-            23054 => (
+            FLUORE_COLLIDER => (
                 "passiveobject/character/mage/particle/fluorecolliderdestroy.ptl",
                 "character/mage/effect/fluorecollider/parts.img",
             ),
-            23056 => (
+            HEATING_FURNACE => (
                 "passiveobject/character/mage/particle/heatingfurnacedestroy.ptl",
                 "character/mage/effect/heatingfurnace/piece.img",
             ),
             _ => return,
         };
-        point[2] += if self.definition.index == 23052 {
+        point[2] += if self.definition.index == MEGA_DRILL {
             70
         } else {
             100
@@ -739,11 +778,11 @@ impl PassiveObject {
         };
         let msg = dnf_protocol::peer::SkillEffectPacket {
             identity,
-            skill: 0,
+            skill: FACTORY_RATE,
             data: [percent],
         }
         .message();
-        if self.definition.index == 23065 {
+        if self.definition.index == FROST_SPIN_MACHINE {
             self.messages.push(msg);
             return Ok(None);
         }
@@ -752,24 +791,51 @@ impl PassiveObject {
 
     /// 694290、698D50 消费装置本身的单字节通知，只改下轮间隔，保留原时钟与计数。
     pub(crate) fn device_rate(&mut self, percent: u8, now: i32) -> Result<bool> {
-        let Some(d) = self.mage_device.as_mut() else {
-            return Ok(false);
-        };
-        if self.dead || d.phase != 3 || !matches!(self.definition.index, 23063 | 23065) {
+        if self.dead || !self.fusion_rate_source() {
             return Ok(false);
         }
+        let Some(d) = self.mage_device.as_mut().filter(|d| d.phase == FUSION_OPERATING) else {
+            return Ok(false);
+        };
         let Some(timer) = d.emission.as_mut() else {
             return Ok(false);
         };
         let ratio = |a, b| crate::random::interpolate_range(a, b, i32::from(percent), 100);
         let interval =
             crate::numeric::truncate_i32(ratio(d.interval[0] as f32, d.interval[1] as f32));
-        timer.configure(interval, -1, false, true);
-        if self.definition.index == 23065 {
+        timer.setParameter(interval, -1, false, true);
+        if self.definition.index == FROST_SPIN_MACHINE {
             for layer in &mut self.attached {
-                layer.clock.change_speed(ratio(300., 400.) as f32, now)?;
+                layer.clock.setSpeedRate(ratio(300., 400.) as f32, now)?;
             }
         }
         Ok(true)
+    }
+}
+
+impl PassiveObject {
+    /// 68898C、690CD1、693A61、694548 先识别数据形态。APC 的登记范围不能用玩家单次技能的筛选条件替代。
+    pub(in crate::passive_object) fn device_effect_source(&self, body: dnf_protocol::peer::SkillEffectData<'_>, apc: bool) -> bool {
+        let (header, data) = body.parts();
+        let skill = header.skill;
+        let index = self.definition.index;
+        let registered = apc && matches!(index, ANTI_GRAVITY_STARTER | FLUORE_COLLIDER | HEATING_FURNACE | FLUORE_RASA | LANTERN_FACTORY | FROST_SPIN_MACHINE);
+        match (skill, data) {
+            (GRAVITY_END, []) if registered || self.gravity_direct() => true,
+            (FACTORY_RATE, [_]) if registered || self.fusion_rate_source() => true,
+            (FLUORE_TARGETS, _)
+                if (registered || self.fluore_circle())
+                    && SkillTargetPacket::decode_body(body).is_ok() =>
+            {
+                true
+            }
+            (ADD_TARGETS | REMOVE_TARGETS, _) if registered || index == FLUORE_COLLIDER => {
+                SkillTargetPacket::decode_byte_count(body).is_ok()
+            }
+            (s, _) if crate::jobs::player::PlayerCharacter::DEVICE_EFFECTS.contains(&s) => {
+                registered || index == HEATING_FURNACE
+            }
+            _ => false,
+        }
     }
 }

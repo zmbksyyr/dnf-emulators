@@ -1,4 +1,13 @@
 //! 61592D 的五个 CNPriest 工厂。角色只负责生成，主体碰撞、附层和退场都在物件世界推进。
+
+const ATTACK_START: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const ATTACK_RELEASE: u8 = 3;
+const JUDGEMENT_FINISH: u8 = 4;
+const JUDGEMENT_END: u8 = 5;
+
+use crate::character::active_status::ActiveStatus;
+use crate::global::animation::{GetAnimationFrameIndex, GetFrameStartTime, IsEnd};
+use crate::global::attack::{SetCurrentAttackBonusRate, SetCurrentAttackPower};
 use super::*;
 mod judgement;
 mod spear;
@@ -51,7 +60,7 @@ impl Template {
         let particles = ptl
             .iter()
             .map(|n| {
-                GraphicSource::load(
+                crate::global::particle::CreateParticleCreater(
                     a,
                     &format!("passiveobject/character/priest/particle/{n}.ptl"),
                 )
@@ -119,7 +128,7 @@ impl Template {
     /// 额外攻击信息另装固定值。重置命中历史，使爆炸可以独立命中。
     fn explosion(&self, o: &mut PassiveObject, damage: i32) -> Result<()> {
         let mut atk = self.second.clone().context("missing CNPriest finish ATK")?;
-        atk.damage = damage as f32 * o.fixed_damage_scale;
+        SetCurrentAttackPower(&mut atk, damage as f32 * o.fixed_damage_scale);
         o.attack = Some(atk);
         o.attack_enabled = true;
         o.history.reset_for_attack();
@@ -193,7 +202,7 @@ impl PassiveObject {
             CNDeflectWall if data.len() == 18 => long(14),
             CNFlashGlobe if data.len() == 24 => self.level,
             CNSpearOfVictory if data.len() == 11 => {
-                atk.damage_bonus = word(1) as i16 as i32;
+                SetCurrentAttackBonusRate(atk, word(1) as i16 as i32);
                 if data[0] >= 100 {
                     atk.hit_wav = "R_SQUARESWDC_HIT".into();
                 }
@@ -203,13 +212,13 @@ impl PassiveObject {
             CNJudgement if data.len() == 14 => self.level,
             _ => anyhow::bail!("invalid CNPriest object data"),
         };
-        atk.damage = damage as f32 * self.fixed_damage_scale;
+        SetCurrentAttackPower(atk, damage as f32 * self.fixed_damage_scale);
         let phase = match self.definition.class {
             CNDeflectWall => {
                 // 6A7AD8、6A7ADF 清除移动碰撞销毁和中心边界位，消失由时间及盾的耐久决定。
                 self.vanish_on_collision = false;
                 self.bounded = false;
-                self.received_state = Some(2);
+                self.received_state = Some(ATTACK_START);
                 self.hp = Some(self.level);
                 self.damage_box_enabled = true;
                 t.main(self, 0, now, 1.)?;
@@ -230,7 +239,7 @@ impl PassiveObject {
                 }
             }
             CNFlashGlobe => {
-                self.received_state = Some(2);
+                self.received_state = Some(ATTACK_START);
                 t.layer(self, 0, now, -1, false, true, 1., [0; 2])?;
                 t.layer(self, 1, now, 0, true, true, 1., [0; 2])?;
                 Phase::Globe {
@@ -239,7 +248,7 @@ impl PassiveObject {
                     damage: long(6),
                     radius: word(10),
                     stun: crate::attack::AttackActiveStatus {
-                        status: 3,
+                        status: ActiveStatus::Stun as i32,
                         probability: f32::from_bits(long(12) as u32),
                         level: f32::from_bits(long(16) as u32) as i32,
                         duration: long(20),
@@ -263,7 +272,7 @@ impl PassiveObject {
             }
             CNJudgement => {
                 ensure!(word(4) > 0, "invalid Judgement duration");
-                self.received_state = Some(2);
+                self.received_state = Some(ATTACK_START);
                 self.attack_enabled = false;
                 let scale = word(0) as f32 * 0.0025;
                 for i in 2..=8 {
@@ -294,7 +303,7 @@ impl PassiveObject {
     /// 6A7518 护盾耐久为创建实参。消散后不再接收耐久变化。
     pub(super) fn deflect_hp(&self) -> Option<i32> {
         (matches!(self.definition.class, factory::Class::CNDeflectWall)
-            && self.received_state == Some(2))
+            && self.received_state == Some(ATTACK_START))
         .then_some(self.level)
     }
     /// 6A6C27 在真实耐久下降时播放一次受击附层。
@@ -331,7 +340,7 @@ impl PassiveObject {
     }
     /// 766597 检查场地状态，无须等待天使退场。
     pub(crate) fn judgement_finished(&self) -> bool {
-        self.dead || matches!(self.received_state, Some(4 | 5))
+        self.dead || matches!(self.received_state, Some(JUDGEMENT_FINISH | JUDGEMENT_END))
     }
 
     /// 6A89F0 遍历活动对象。受体与球横坐标相同的情形无朝向限制。
@@ -372,17 +381,17 @@ impl PassiveObject {
     pub(crate) fn accepts_crusader_state(&self, state: u8, args: &[i32]) -> Option<bool> {
         let source = self.received_state;
         Some(match &self.crusader_attack.as_deref()?.phase {
-            Phase::Wall { .. } if state == 1 => {
+            Phase::Wall { .. } if state == crate::passive_object::state::DAMAGE => {
                 matches!(args,[_,hp,_,_,_,a,b] if self.deflect_hp().is_some_and(|v|*hp<=v)&&u16::try_from(*a).is_ok()&&u16::try_from(*b).is_ok())
             }
             Phase::Wall { .. } | Phase::Globe { .. } => {
-                source == Some(2) && state == 3 && args.is_empty()
+                source == Some(ATTACK_START) && state == ATTACK_RELEASE && args.is_empty()
             }
             Phase::Judgement { .. } => {
                 matches!(
                     (source, state, args),
-                    (Some(2), 3, []) | (Some(2), 4, [0]) | (Some(4), 5, [])
-                ) || matches!((source,state,args),(Some(3),4,[ms]) if *ms>=0)
+                    (Some(ATTACK_START), ATTACK_RELEASE, []) | (Some(ATTACK_START), JUDGEMENT_FINISH, [0]) | (Some(JUDGEMENT_FINISH), JUDGEMENT_END, [])
+                ) || matches!((source,state,args),(Some(ATTACK_RELEASE),JUDGEMENT_FINISH,[ms]) if *ms>=0)
             }
             Phase::Spear { .. } => false,
         })
@@ -432,9 +441,9 @@ impl Instance {
         let frame = o
             .animation
             .as_ref()
-            .and_then(|a| a.frame)
+            .and_then(|a| GetAnimationFrameIndex(a))
             .unwrap_or_default();
-        let finished = o.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = o.animation.as_ref().is_some_and(|a| IsEnd(a));
         let pos = o.position();
         match &mut self.phase {
             Phase::Wall {
@@ -447,7 +456,7 @@ impl Instance {
                 previous,
                 ..
             } => {
-                if o.received_state == Some(2) {
+                if o.received_state == Some(ATTACK_START) {
                     for a in o.attached.iter_mut().filter(|a| a.ground) {
                         a.clock.alpha_override =
                             Some(((elapsed - 90).clamp(0, 180) * 255 / 180) as u8);
@@ -477,16 +486,16 @@ impl Instance {
                     }
                     *previous = now;
                     if elapsed >= *duration || o.hp.is_some_and(|v| v <= 0) {
-                        return self.request(o, 3, &[], now);
+                        return self.request(o, ATTACK_RELEASE, &[], now);
                     }
                 } else {
                     if !*broken && frame >= 1 {
-                        o.motion_emitters.push(MotionEmitter::new(
+                        crate::global::particle::AddParticleObject(MotionEmitter::new(
                             &t.particles[0],
                             [pos[0], pos[1], pos[2] + 70],
                             1.,
                             now,
-                        ));
+                        ), &mut o.motion_emitters);
                         *broken = true;
                     }
                     if finished {
@@ -502,8 +511,8 @@ impl Instance {
                 flashed,
                 ..
             } => {
-                if o.received_state == Some(2) {
-                    if hits.check(elapsed) {
+                if o.received_state == Some(ATTACK_START) {
+                    if hits.isOnEvent(elapsed) {
                         o.history.reset_for_attack();
                     }
                     if frame >= 2 && o.particle.is_none() {
@@ -519,14 +528,15 @@ impl Instance {
                             .animation
                             .as_mut()
                             .context("missing FlashGlobe animation")?;
-                        clock.seek_elapsed(clock.frame_time_ms(2), now)?;
+                        clock.seek_elapsed(GetFrameStartTime(clock, 2), now)?;
                         if let Some(sub) = o.attached.iter_mut().find(|a| t.clips[0].owns(&a.clock))
                         {
-                            sub.clock.seek_elapsed(sub.clock.frame_time_ms(2), now)?;
+                            sub.clock
+                                .seek_elapsed(GetFrameStartTime(&sub.clock, 2), now)?;
                         }
                     }
                     if elapsed >= *duration {
-                        return self.request(o, 3, &[], now);
+                        return self.request(o, ATTACK_RELEASE, &[], now);
                     }
                 } else {
                     if !*flashed && frame >= 3 {
@@ -571,23 +581,23 @@ impl Instance {
                 broken,
                 ..
             } => {
-                circle.advance(o, t, now, elapsed, o.received_state == Some(3))?;
+                circle.advance(o, t, now, elapsed, o.received_state == Some(ATTACK_RELEASE))?;
                 *ended |= !live;
-                if o.received_state == Some(2) {
-                    if !t.sub(o, 2).is_some_and(|a| a.finished) {
+                if o.received_state == Some(ATTACK_START) {
+                    if !t.sub(o, 2).is_some_and(|a| IsEnd(a)) {
                         return Ok(None);
                     }
                     let ended = *ended;
                     return if ended {
-                        self.request(o, 4, &[0], now)
+                        self.request(o, JUDGEMENT_FINISH, &[0], now)
                     } else {
-                        self.request(o, 3, &[], now)
+                        self.request(o, ATTACK_RELEASE, &[], now)
                     };
                 }
                 match o.received_state {
-                    Some(2 | 3) => {
+                    Some(ATTACK_START | ATTACK_RELEASE) => {
                         let age = now.wrapping_sub(self.started).clamp(0, *duration);
-                        if hits.check(age) {
+                        if hits.isOnEvent(age) {
                             o.attack_enabled = true;
                             o.history.reset_for_attack();
                         }
@@ -598,25 +608,25 @@ impl Instance {
                             for i in start..start + 2 {
                                 t.layer(o, i, now, i as i32, true, false, *scale, [0; 2])?;
                             }
-                            o.motion_emitters.push(MotionEmitter::new(
+                            crate::global::particle::AddParticleObject(MotionEmitter::new(
                                 &t.particles[0],
                                 pos,
                                 *scale,
                                 now,
-                            ));
+                            ), &mut o.motion_emitters);
                             *broken += 1;
                         }
                         if finish {
-                            return self.request(o, 4, &[age], now);
+                            return self.request(o, JUDGEMENT_FINISH, &[age], now);
                         }
                     }
-                    Some(4)
+                    Some(JUDGEMENT_FINISH)
                         if t.sub(o, 18)
-                            .is_some_and(|a| a.frame.is_some_and(|f| f >= 17) || a.finished) =>
+                            .is_some_and(|a| GetAnimationFrameIndex(a).is_some_and(|f| f >= 17) || IsEnd(a)) =>
                     {
-                        return self.request(o, 5, &[], now);
+                        return self.request(o, JUDGEMENT_END, &[], now);
                     }
-                    Some(5) if t.sub(o, 56).is_some_and(|a| a.finished) => {
+                    Some(JUDGEMENT_END) if t.sub(o, 56).is_some_and(|a| IsEnd(a)) => {
                         o.request_native_removal()?
                     }
                     _ => {}
@@ -732,7 +742,7 @@ impl Instance {
         let t = &self.template;
         let pos = o.position();
         match (&mut self.phase, state, args) {
-            (Phase::Wall { .. }, 3, []) => {
+            (Phase::Wall { .. }, ATTACK_RELEASE, []) => {
                 o.attack_enabled = false;
                 o.damage_box_enabled = false;
                 o.stop_motion_sound();
@@ -742,10 +752,10 @@ impl Instance {
                     t.layer(o, i, now, -((i - 8) as i32), false, false, 1., [0; 2])?;
                 }
                 o.class_sound("DW_OUT");
-                o.received_state = Some(3);
+                o.received_state = Some(ATTACK_RELEASE);
             }
-            (Phase::Globe { damage, .. }, 3, []) => {
-                o.received_state = Some(3);
+            (Phase::Globe { damage, .. }, ATTACK_RELEASE, []) => {
+                o.received_state = Some(ATTACK_RELEASE);
                 o.particle = None;
                 o.motion.velocity = [0.; 3];
                 o.attached.retain(|a| a.ground);
@@ -762,14 +772,14 @@ impl Instance {
                     hits,
                     ..
                 },
-                3,
+                ATTACK_RELEASE,
                 [],
             ) => {
                 self.started = now;
                 t.main(o, 0, now, *scale)?;
-                o.received_state = Some(3);
+                o.received_state = Some(ATTACK_RELEASE);
                 o.attack_enabled = false;
-                hits.start(200);
+                hits.resetInstant(200);
                 circle.advance(o, t, now, 0, true)?;
             }
             (
@@ -781,7 +791,7 @@ impl Instance {
                     broken,
                     ..
                 },
-                4,
+                JUDGEMENT_FINISH,
                 [ms],
             ) => {
                 let age = (*ms).clamp(0, *duration);
@@ -790,11 +800,10 @@ impl Instance {
                     for i in start..start + 2 {
                         t.layer(o, i, now, i as i32, true, false, *scale, [0; 2])?;
                     }
-                    o.motion_emitters
-                        .push(MotionEmitter::new(&t.particles[0], pos, *scale, now));
+                    crate::global::particle::AddParticleObject(MotionEmitter::new(&t.particles[0], pos, *scale, now), &mut o.motion_emitters);
                     *broken += 1;
                 }
-                o.received_state = Some(4);
+                o.received_state = Some(JUDGEMENT_FINISH);
                 o.attack_enabled = false;
                 o.animation = None;
                 o.motion_path = None;
@@ -812,10 +821,10 @@ impl Instance {
                     shake,
                     ..
                 },
-                5,
+                JUDGEMENT_END,
                 [],
             ) => {
-                o.received_state = Some(5);
+                o.received_state = Some(JUDGEMENT_END);
                 o.attached.retain(|a| !a.ground);
                 t.main(o, 1, now, *scale)?;
                 t.explosion(o, damage[1])?;
@@ -837,8 +846,7 @@ impl Instance {
                     };
                     t.layer(o, i, now, layer, i >= 56, i == 56, *scale, [0, dy])?;
                 }
-                o.motion_emitters
-                    .push(MotionEmitter::new(&t.particles[1], pos, *scale, now));
+                crate::global::particle::AddParticleObject(MotionEmitter::new(&t.particles[1], pos, *scale, now), &mut o.motion_emitters);
                 if o.native_controls() {
                     return Ok(shake.take());
                 }

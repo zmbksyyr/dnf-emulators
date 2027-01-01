@@ -1,5 +1,8 @@
 //! 772B25 的角色缓存与 51F090 创建的独立图形各持自己的时钟，附层不参与碰撞。
-use super::{CharacterRuntime, MovementDirection, ObjectWorld, PUNCH, PlayerEffects};
+use crate::global::effects::{SetShake, flashScreen};
+use crate::global::motion::GetUniformVelocity;
+use crate::global::object::{GetDirection, GetObjectTime};
+use super::{READY, FIRST, SECOND, THIRD, FINAL, CharacterRuntime, MovementDirection, ObjectWorld, PUNCH, PlayerEffects};
 use crate::{
     character::action_effects::FlashScreen,
     jobs::player::EffectAnimation,
@@ -149,15 +152,15 @@ impl Visual {
         self.explosion = false;
         self.flash_start = None;
         self.attach(r, fx, PUNCHES + phase, [0; 2])?;
-        if phase == 0 {
+        if phase == READY {
             for i in START..BREAK {
                 self.attach(r, fx, i, [0; 2])?;
             }
-        } else if phase == 4 {
-            w.effects.push(self.remain.independent(
+        } else if phase == FINAL {
+            w.effects.push(self.remain.CreateDrawOnlyObject(
                 r.resources.now_ms,
                 r.position(),
-                r.resources.facing == MovementDirection::Right,
+                GetDirection(&r.resources) == MovementDirection::Right,
             )?);
         }
         Ok(())
@@ -200,7 +203,8 @@ impl Visual {
         } else {
             (Layer::Cover, [255, 255, 255, alpha], 2)
         };
-        fx.flash_screen(
+        flashScreen(
+            fx,
             false,
             FlashScreen {
                 origin: r.position(),
@@ -223,10 +227,10 @@ impl Visual {
         flip: i16,
     ) -> Result<()> {
         let now = r.resources.now_ms;
-        let mut effect = main.independent(
+        let mut effect = main.CreateDrawOnlyObject(
             now,
             position,
-            r.resources.facing == MovementDirection::Right,
+            GetDirection(&r.resources) == MovementDirection::Right,
         )?;
         if flip != 0 {
             effect.animation.set_flip_type(flip);
@@ -253,7 +257,7 @@ impl Visual {
     fn position(r: &CharacterRuntime, x: i32, z: i32) -> [i32; 3] {
         let [px, py, pz] = r.position();
         [
-            px + if r.resources.facing == MovementDirection::Right {
+            px + if GetDirection(&r.resources) == MovementDirection::Right {
                 x
             } else {
                 -x
@@ -273,16 +277,16 @@ impl Visual {
         enhanced: [bool; 4],
     ) -> Result<()> {
         if let Some(shake) = r.skills.skills[&PUNCH].shake_screen(-1) {
-            w.shake_in_view(r.position(), shake);
+            SetShake(w, r.position(), shake);
         }
-        if phase == 0 || !enhanced[phase - 1] {
+        if phase == READY || !enhanced[phase - 1] {
             Self::flash(r, fx, false, 120, [0, 0, 160]);
             return Ok(());
         }
         let [x, z] = [[123, 64], [117, 67], [76, 0], [150, 73]][phase - 1];
         let position = Self::position(r, x, z);
         let clips = &self.impacts;
-        if phase == 4 && enhanced.iter().all(|&s| s) {
+        if phase == FINAL && enhanced.iter().all(|&s| s) {
             Self::flash(r, fx, true, 255, [0, 560, 160]);
             Self::group(r, w, position, &clips[6], &clips[7..10], 0)?;
             Self::group(r, w, position, &clips[5], &clips[2..4], 3)?;
@@ -291,7 +295,7 @@ impl Visual {
             Self::flash(r, fx, false, 150, [0, 0, 240]);
             Self::group(r, w, position, &clips[4], &clips[0..2], 3)?;
             fx.zoom(r.resources.now_ms, 1.2, 50, 200, position, [true; 3]);
-            self.flash_start = Some(r.elapsed_ms());
+            self.flash_start = Some(GetObjectTime(r));
         }
         Ok(())
     }
@@ -305,13 +309,13 @@ impl Visual {
         phase: usize,
     ) -> Result<()> {
         match phase {
-            1 | 2 => {
-                let offset = if phase == 1 { [123, -64] } else { [117, -67] };
+            FIRST | SECOND => {
+                let offset = if phase == FIRST { [123, -64] } else { [117, -67] };
                 for layer in [EXP, EXP + 3] {
                     self.attach(r, fx, layer, offset)?;
                 }
             }
-            3 => {
+            THIRD => {
                 for layer in [EXP + 1, EXP + 2, EXP + 4, EXP + 5, BREAK, BREAK + 1] {
                     self.attach(r, fx, layer, [76, 0])?;
                 }
@@ -320,7 +324,7 @@ impl Visual {
                     self.attach(r, fx, layer, [76 + dx, 0])?;
                 }
             }
-            4 => Self::group(
+            FINAL => Self::group(
                 r,
                 w,
                 Self::position(r, 115, 73),
@@ -348,26 +352,21 @@ impl Visual {
             self.impact = true;
             self.impact(r, fx, w, phase, enhanced)?;
         }
-        if local && phase == 0 && !self.shade && frame >= 5 {
+        if local && phase == READY && !self.shade && frame >= 5 {
             self.shade = true;
             Self::flash(r, fx, true, 120, [0, 80, 0]);
         }
-        if phase != 0 && !self.explosion && frame >= [1, 0, 1, 2][phase - 1] {
+        if phase != READY && !self.explosion && frame >= [1, 0, 1, 2][phase - 1] {
             self.explosion = true;
             self.explosion(r, fx, w, phase)?;
         }
         if let Some(start) = self.flash_start {
-            let elapsed = r.elapsed_ms().wrapping_sub(start);
+            let elapsed = GetObjectTime(r).wrapping_sub(start);
             if elapsed >= 300 {
                 self.flash_start = None;
                 fx.body_pass = None;
             } else {
-                let alpha = crate::numeric::truncate_i32(crate::random::interpolate_range(
-                    255.,
-                    0.,
-                    elapsed - 150,
-                    150,
-                )) as u8;
+                let alpha = GetUniformVelocity(255., 0., elapsed - 150, 150) as u8;
                 fx.body_pass = Some((self.base + phase, [0, 0, 0, alpha]));
             }
         }

@@ -1,4 +1,9 @@
 //! 608480 / D98ECC，CNNugolBall 的飞行、落地和爆炸使用同一个对象身份。
+/// 608480 的飞行和落地爆炸。
+pub(super) const NUGOL_FLYING: u8 = crate::passive_object::state::FIRST_CUSTOM;
+pub(super) const NUGOL_BURST: u8 = 3;
+
+use crate::global::object::GetZPos;
 use super::*;
 
 pub(super) struct Resources {
@@ -25,7 +30,7 @@ impl Resources {
         Ok(Self {
             layers: [layer(0, -100)?, layer(1, 0)?, layer(2, 1)?],
             explosion,
-            trail: crate::particle_scene::GraphicSource::load(
+            trail: crate::global::particle::CreateParticleCreater(
                 pvf,
                 "passiveobject/monster/nugol/animation/bug-growl-ball1.ptl",
             )?,
@@ -37,13 +42,13 @@ impl PassiveObject {
     pub(super) fn start_nugol_ball(&mut self) -> Result<()> {
         if let factory::Class::CNNugolBall(r) = &self.definition.class {
             self.attached.push(r.layers[0].start(self.last, 0.)?);
-            self.received_state = Some(2);
+            self.received_state = Some(NUGOL_FLYING);
         }
         Ok(())
     }
     /// 6CC260、6CC2CC、6CC644 共用一次 +2A0/+2A4，副本只等控制席的 05。
     pub(super) fn burst_nugol_ball(&mut self, now: i32) -> Result<()> {
-        if self.received_state == Some(2) && !self.remote {
+        if self.received_state == Some(NUGOL_FLYING) && !self.remote {
             self.request_action(ActionTarget::Custom(1), now)?;
         }
         Ok(())
@@ -55,7 +60,7 @@ impl PassiveObject {
             return Ok(false);
         };
         ensure!(
-            self.received_state == Some(2) && state == 3,
+            self.received_state == Some(NUGOL_FLYING) && state == NUGOL_BURST,
             "invalid CNNugolBall state"
         );
         self.received_state = Some(state);
@@ -78,8 +83,8 @@ impl PassiveObject {
             return Ok(false);
         }
         match self.received_state {
-            Some(2) if self.position()[2] <= 0 => self.burst_nugol_ball(now)?,
-            Some(3) if finished => self.destroy()?,
+            Some(NUGOL_FLYING) if GetZPos(self) <= 0 => self.burst_nugol_ball(now)?,
+            Some(NUGOL_BURST) if finished => self.destroy()?,
             _ => {}
         }
         Ok(true)

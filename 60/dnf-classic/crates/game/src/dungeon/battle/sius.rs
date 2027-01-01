@@ -1,4 +1,7 @@
 //! 雷环休斯。7FD170 先构造龙人，再设置状态评分与力量基准。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::object::IsMyControlObject;
+use crate::global::status::{IsValidActiveStatus, ReleaseActiveStatus};
 use super::*;
 use crate::character::active_status::ActiveStatus;
 
@@ -17,7 +20,7 @@ impl Monster {
         mut roll: impl FnMut() -> u32,
     ) {
         for ([x, y, _], mask) in targets {
-            if (0..18).any(|i| mask & (1 << i) != 0 && roll() % 100 < 1) {
+            if (0..ActiveStatus::ALL.len()).any(|i| mask & (1 << i) != 0 && roll() % 100 < 1) {
                 self.native
                     .markers
                     .push([x + (roll() % 50) as i32 - 25, y + (roll() % 50) as i32 - 25]);
@@ -34,9 +37,9 @@ impl Monster {
             return;
         }
         let base = self.data.attacker.strength;
-        let rate = self.native_multipliers.get(&0).copied().unwrap_or(1.);
+        let rate = self.native_multipliers.get(&stat::STRENGTH).copied().unwrap_or(1.);
         if (base * rate).trunc() < base * 2. {
-            self.set_native_attribute_multiplier(0, rate + 0.1);
+            self.set_native_attribute_multiplier(stat::STRENGTH, rate + 0.1);
         }
     }
 
@@ -55,10 +58,10 @@ impl Monster {
         }
         let status = POSITIVE
             .into_iter()
-            .find(|&k| target.runtime.has_active_status(k));
+            .find(|&k| IsValidActiveStatus(&target.runtime, k));
         if let Some(kind) = status {
-            let notify = target.runtime.controlling;
-            target.runtime.remove_active_status(kind, notify)?;
+            let notify = IsMyControlObject(&target.runtime);
+            ReleaseActiveStatus(&mut target.runtime, kind, notify)?;
         }
         self.sius_absorb(buff, status.is_some());
         Ok(true)

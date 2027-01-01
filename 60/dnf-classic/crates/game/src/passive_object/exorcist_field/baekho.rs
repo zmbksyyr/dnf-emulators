@@ -1,4 +1,21 @@
 //! 6A4500 按同队场地对象的创建顺序连接白虎。6A4DF0 以相邻两只的实际距离派生运动块。
+
+// 白虎切换动作通过附加参数指定进入传球还是返回光环。
+const SWITCH_TO_LINK: i32 = 0;
+const SWITCH_TO_AURA: i32 = 1;
+
+
+const BAEKHO_APPEAR: u8 = crate::passive_object::state::FIRST_CUSTOM;
+const BAEKHO_SWITCH: u8 = 3;
+pub(super) const BAEKHO_AURA: u8 = 4;
+const BAEKHO_WAIT: u8 = 5;
+const BAEKHO_SEND: u8 = 6;
+const BAEKHO_RECEIVE: u8 = 7;
+const BAEKHO_LEAVE: u8 = 8;
+
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::attack::SetCurrentAttackBonusRate;
+use crate::global::motion::GetUniformVelocity;
 use super::*;
 use crate::particle_scene::{GraphicSource, MotionEmitter};
 use dnf_protocol::peer::{ParticleMovement, PassiveObjectPacket};
@@ -48,7 +65,7 @@ impl Flight {
             from,
             to,
             right,
-            life: (object_distance(from, to) * 1000 / speed).max(1),
+            life: (crate::global::motion::GetDistanceObject(from, to, false) * 1000 / speed).max(1),
         })
     }
 }
@@ -83,7 +100,7 @@ impl Node {
     fn member(&self) -> bool {
         self.instance.upgrade().is_some_and(|e| {
             let e = e.lock().unwrap();
-            e.id == self.id && e.team == self.team && matches!(e.state, 3..=7)
+            e.id == self.id && e.team == self.team && matches!(e.state, BAEKHO_SWITCH..=BAEKHO_RECEIVE)
         })
     }
 
@@ -92,7 +109,7 @@ impl Node {
         let entry = self.instance.upgrade()?;
         {
             let e = entry.lock().unwrap();
-            if e.id != self.id || e.team != self.team || !matches!(e.state, 5..=7) {
+            if e.id != self.id || e.team != self.team || !matches!(e.state, BAEKHO_WAIT..=BAEKHO_RECEIVE) {
                 return None;
             }
         }
@@ -131,7 +148,7 @@ impl OrbResources {
         sd: &dnf_pvf::sd::Document,
     ) -> Result<Arc<Self>> {
         let smoke =
-            GraphicSource::load(a, &relative(&def.owner, "Particle/BaekHoThunderSmoke.ptl")?)?;
+            crate::global::particle::CreateParticleCreater(a, &relative(&def.owner, "Particle/BaekHoThunderSmoke.ptl")?)?;
         let send = EffectClip::load(
             a,
             "passiveobject/character/priest/animation/baekhothundersend.ani",
@@ -175,13 +192,13 @@ impl BaekHo {
         r: &mut dnf_protocol::Reader<'_>,
         hp: i32,
     ) -> Result<(i32, i32, Mode, ChangeStatus)> {
-        let jump = change(8, false, f32::from(r.u16()?));
+        let jump = change(stat::JUMP_POWER, false, f32::from(r.u16()?));
         let distances = [r.u16()?, r.u16()?].map(i32::from);
         let reduction = r.u8()?;
         let bonus = [r.u16()?, r.u16()?, r.u16()?].map(i32::from);
         let delays = [r.u16()?, r.u16()?, r.u16()?, r.u16()?].map(i32::from);
         let duration = r.u32()? as i32;
-        let speed = change(11, false, f32::from(r.u16()?));
+        let speed = change(stat::MOVE_SPEED, false, f32::from(r.u16()?));
         let base = r.u32()? as i32;
         Ok((
             hp,
@@ -247,7 +264,7 @@ impl BaekHo {
     fn update_endpoint(&self, o: &PassiveObject, state: u8, team: Option<u16>) {
         let mut endpoint = self.endpoint.lock().unwrap();
         let id = o.local_identity();
-        if endpoint.id != id || team.is_some_and(|t| t != endpoint.team) || !matches!(state, 5..=7)
+        if endpoint.id != id || team.is_some_and(|t| t != endpoint.team) || !matches!(state, BAEKHO_WAIT..=BAEKHO_RECEIVE)
         {
             endpoint.incoming = None;
             endpoint.early.clear();
@@ -256,7 +273,7 @@ impl BaekHo {
         if let Some(team) = team {
             endpoint.team = team;
         }
-        if state != 6 {
+        if state != BAEKHO_SEND {
             endpoint.turned = None;
         }
         endpoint.remote = o.remote;
@@ -338,7 +355,7 @@ impl BaekHo {
             }
             let entry = n.resolve()?;
             let src = entry.lock().unwrap();
-            if !src.remote || !matches!(src.state, 5 | 7) {
+            if !src.remote || !matches!(src.state, BAEKHO_WAIT | BAEKHO_RECEIVE) {
                 return None;
             }
             let expected =
@@ -356,13 +373,13 @@ impl BaekHo {
         args: &[i32],
     ) -> bool {
         match (o.received_state, state, args) {
-            (Some(2 | 4), 3, [0])
-            | (Some(5 | 7), 3, [1])
-            | (Some(2 | 3), 4, [])
-            | (Some(3 | 6), 5, [])
-            | (Some(2..=7), 8, []) => true,
-            (Some(7), 5, [ms]) => *ms >= 0,
-            (Some(5 | 6), 7, [ms]) => {
+            (Some(BAEKHO_APPEAR | BAEKHO_AURA), BAEKHO_SWITCH, [SWITCH_TO_LINK])
+            | (Some(BAEKHO_WAIT | BAEKHO_RECEIVE), BAEKHO_SWITCH, [SWITCH_TO_AURA])
+            | (Some(BAEKHO_APPEAR | BAEKHO_SWITCH), BAEKHO_AURA, [])
+            | (Some(BAEKHO_SWITCH | BAEKHO_SEND), BAEKHO_WAIT, [])
+            | (Some(BAEKHO_APPEAR..=BAEKHO_RECEIVE), BAEKHO_LEAVE, []) => true,
+            (Some(BAEKHO_RECEIVE), BAEKHO_WAIT, [ms]) => *ms >= 0,
+            (Some(BAEKHO_WAIT | BAEKHO_SEND), BAEKHO_RECEIVE, [ms]) => {
                 let (incoming, turned) = {
                     let e = self.endpoint.lock().unwrap();
                     (e.incoming, e.turned)
@@ -374,7 +391,7 @@ impl BaekHo {
                     self.early_sources(o, res, *ms).next().is_some()
                 }
             }
-            (Some(5 | 7), 6, [id]) => self.target(o, *id).is_some(),
+            (Some(BAEKHO_WAIT | BAEKHO_RECEIVE), BAEKHO_SEND, [id]) => self.target(o, *id).is_some(),
             _ => false,
         }
     }
@@ -395,7 +412,7 @@ impl BaekHo {
             start || self.accepts(o, res, state, args),
             "invalid BaekHo state"
         );
-        if state == 6 {
+        if state == BAEKHO_SEND {
             let dest = self.target(o, args[0]).context("invalid BaekHo target")?;
             // 6A4FFD 在状态六提交时按当前成员计算。不同控制席同帧各自推进后才互相收包，
             // 发射席可能尚未见到本机刚提交的入圈或退场。同席及其他已到达的 05h 一律用实时值。
@@ -440,7 +457,7 @@ impl BaekHo {
             self.due = Some(now.wrapping_add(500));
             o.motion.right = shot.motion.right;
             self.pending = Some(shot);
-        } else if state == 7 {
+        } else if state == BAEKHO_RECEIVE {
             // 6A57EA 读取目标控制席提交的完整时长。仅登记一次，迟到的来源 6 不再重放接球。
             let life = args[0];
             let early = self.endpoint.lock().unwrap().incoming.take().is_none();
@@ -450,7 +467,7 @@ impl BaekHo {
             }
             self.due = Some(now.wrapping_add(life));
         } else {
-            self.due = if state == 5 {
+            self.due = if state == BAEKHO_WAIT {
                 args.first().map(|t| now.wrapping_add(*t))
             } else {
                 None
@@ -458,14 +475,14 @@ impl BaekHo {
         }
         let mut floor = false;
         match state {
-            2 => {
+            BAEKHO_APPEAR => {
                 for (i, layer) in [1, -2, -1].into_iter().enumerate() {
                     res.attach(o, i, layer, 0, false, 1., now)?;
                 }
                 floor = true;
             }
-            3 => {
-                self.switch = args[0] != 0;
+            BAEKHO_SWITCH => {
+                self.switch = args[0] != SWITCH_TO_LINK;
                 let base = if self.switch { 8 } else { 3 };
                 res.motion(o, base, now)?;
                 for (i, layer) in [1, -2, -1, 1].into_iter().enumerate() {
@@ -477,24 +494,24 @@ impl BaekHo {
                 o.class_sound("BECK_CHANGE");
                 floor = self.switch;
             }
-            4 => {
+            BAEKHO_AURA => {
                 res.motion(o, 13, now)?;
                 for (i, layer) in [1, -2, -1].into_iter().enumerate() {
                     res.attach(o, 14 + i, layer, 0, false, 1., now)?;
                 }
                 o.play_motion_sound(10000, "BECK_CIRCLE_LOOP");
             }
-            5..=7 => {
-                if !matches!(old, Some(5..=7)) {
+            BAEKHO_WAIT..=BAEKHO_RECEIVE => {
+                if !matches!(old, Some(BAEKHO_WAIT..=BAEKHO_RECEIVE)) {
                     res.motion(o, 17, now)?;
                     o.attached.clear();
                     res.attach(o, 18, 1, 0, false, 1., now)?;
                     res.attach(o, 19, 1, 0, true, 1., now)?;
                 }
             }
-            8 => {
+            BAEKHO_LEAVE => {
                 o.damage_box_enabled = false;
-                if old == Some(4) {
+                if old == Some(BAEKHO_AURA) {
                     res.motion(o, 20, now)?;
                     for (i, layer) in [1, -2, -1].into_iter().enumerate() {
                         res.attach(o, 21 + i, layer, 0, false, 1., now)?;
@@ -535,10 +552,10 @@ impl BaekHo {
         expired: bool,
         finished: bool,
     ) -> Result<Option<(u8, Vec<i32>)>> {
-        if state == 4 {
+        if state == BAEKHO_AURA {
             res.cycle_ground(o, now, false)?;
         }
-        if state == 8 {
+        if state == BAEKHO_LEAVE {
             if finished {
                 // 6A4BBC…6A4C52 连线中退场先播放 ChainToAura，再转入消失本体。
                 if o.motion_path.as_deref() == Some(res.clip(8)?.path.as_str()) {
@@ -554,55 +571,55 @@ impl BaekHo {
         if o.remote {
             return Ok(None);
         }
-        if !alive || expired && matches!(state, 4 | 5) {
-            return Ok(Some((8, vec![])));
+        if !alive || expired && matches!(state, BAEKHO_AURA | BAEKHO_WAIT) {
+            return Ok(Some((BAEKHO_LEAVE, vec![])));
         }
         let incoming = self.endpoint.lock().unwrap().incoming;
         let next = match state {
-            2 if finished => Some(
+            BAEKHO_APPEAR if finished => Some(
                 if self
                     .nodes
                     .iter()
                     .any(|n| n.id != o.local_identity() && n.member())
                 {
-                    (3, vec![0])
+                    (BAEKHO_SWITCH, vec![SWITCH_TO_LINK])
                 } else {
-                    (4, vec![])
+                    (BAEKHO_AURA, vec![])
                 },
             ),
-            3 if finished => Some((if self.switch { 4 } else { 5 }, vec![])),
-            4 if self.targets(o.local_identity()).next().is_some() => Some((3, vec![0])),
-            5 | 6 if let Some(delivery) = incoming => Some((7, vec![delivery.life])),
-            5 if self.targets(o.local_identity()).next().is_none() => Some((3, vec![1])),
-            5 if self.first(o.local_identity()) => {
+            BAEKHO_SWITCH if finished => Some((if self.switch { BAEKHO_AURA } else { BAEKHO_WAIT }, vec![])),
+            BAEKHO_AURA if self.targets(o.local_identity()).next().is_some() => Some((BAEKHO_SWITCH, vec![SWITCH_TO_LINK])),
+            BAEKHO_WAIT | BAEKHO_SEND if let Some(delivery) = incoming => Some((BAEKHO_RECEIVE, vec![delivery.life])),
+            BAEKHO_WAIT if self.targets(o.local_identity()).next().is_none() => Some((BAEKHO_SWITCH, vec![SWITCH_TO_AURA])),
+            BAEKHO_WAIT if self.first(o.local_identity()) => {
                 // 6A4978…6A49D8 首次设定等待时才沿 +8C8 检查 6 和 7，已有的截止时间不重新计算。
                 if self.due.is_none()
                     && !self.targets(o.local_identity()).any(|node| {
                         node.resolve()
-                            .is_some_and(|e| matches!(e.lock().unwrap().state, 6 | 7))
+                            .is_some_and(|e| matches!(e.lock().unwrap().state, BAEKHO_SEND | BAEKHO_RECEIVE))
                     })
                 {
                     self.due = Some(now.wrapping_add(res.sd.int("bh init delay")?));
                 }
                 if self.due.is_some_and(|t| now >= t) {
                     self.next_target(o.local_identity())
-                        .map(|(id, _)| (6, vec![id]))
+                        .map(|(id, _)| (BAEKHO_SEND, vec![id]))
                 } else {
                     None
                 }
             }
-            6 if self.due.is_some_and(|t| now >= t) && now >= phase_at => Some((5, vec![])),
-            7 if self.due.is_some_and(|t| now >= t) => {
+            BAEKHO_SEND if self.due.is_some_and(|t| now >= t) && now >= phase_at => Some((BAEKHO_WAIT, vec![])),
+            BAEKHO_RECEIVE if self.due.is_some_and(|t| now >= t) => {
                 // 6A4AEF…6A4BB7 到达时先重查下一只。只剩自己则回光环，首只的等待也不能提前触发。
                 let Some((id, _)) = self.next_target(o.local_identity()) else {
-                    return Ok(Some((3, vec![1])));
+                    return Ok(Some((BAEKHO_SWITCH, vec![SWITCH_TO_AURA])));
                 };
                 let count = self.nodes.iter().filter(|n| n.member()).count();
                 let delay = self.delays[count.saturating_sub(2).min(3)];
                 if self.first(o.local_identity()) && delay > 0 {
-                    Some((5, vec![delay]))
+                    Some((BAEKHO_WAIT, vec![delay]))
                 } else {
-                    Some((6, vec![id]))
+                    Some((BAEKHO_SEND, vec![id]))
                 }
             }
             _ => None,
@@ -618,16 +635,16 @@ impl ObjectWorld {
             let Mode::BaekHo(b) = &o.additional.priest_field.as_ref()?.mode else {
                 return None;
             };
-            let state = if o.dead { 0 } else { o.received_state? };
+            let state = if o.dead { crate::passive_object::state::STAND } else { o.received_state? };
             b.update_endpoint(o, state, Some(team));
-            if !matches!(state, 2..=7) {
+            if !matches!(state, BAEKHO_APPEAR..=BAEKHO_RECEIVE) {
                 return None;
             }
             Some(Node {
                 team,
                 id: o.local_identity(),
                 at: o.motion.spawn.at,
-                local_member: (!o.remote).then_some(matches!(state, 3..=7)),
+                local_member: (!o.remote).then_some(matches!(state, BAEKHO_SWITCH..=BAEKHO_RECEIVE)),
                 instance: Arc::downgrade(&b.endpoint),
             })
         })
@@ -672,7 +689,7 @@ impl ObjectWorld {
         doc.life = Some(p.motion.life);
         let limits = [0, 2].map(|i| i32::from(u16::from_le_bytes([p.data[i], p.data[i + 1]])));
         let binding = peer.then_some((p.identity[0], Some(p.identity[1])));
-        self.spawn_registered(
+        crate::global::projectile::AddObject(self,
             ObjectSpawn {
                 definition: def,
                 master,
@@ -689,14 +706,14 @@ impl ObjectWorld {
             .context("missing BaekHoThunder ATK")?
             .damage_bonus = p.parameter;
         o.attached.push(orb.trail.start(now, 0.)?);
-        o.motion_emitters.push(MotionEmitter::new(
+        crate::global::particle::AddParticleObject(MotionEmitter::new(
             &orb.smoke,
             o.position(),
             orb.initial,
             now,
-        ));
+        ), &mut o.motion_emitters);
         o.scene_effects
-            .push(orb.send.place(now, o.position(), o.motion.right)?);
+            .push(orb.send.CreatePooledObject(now, o.position(), o.motion.right)?);
         o.additional.baekho_orb = Some(Box::new(Orb {
             limits,
             floor: i32::from(p.data[4]),
@@ -730,18 +747,16 @@ impl Node {
     }
 }
 
-impl PlayerCharacter {
+impl ObjectWorld {
     /// 944F1F 验证生成席、第一归属、完整运动参数及所有五个附加字节。
-    pub fn receive_baekho(&mut self, body: &[u8], seat: u8, now: i32) -> Result<bool> {
+    pub(crate) fn receive_baekho_orb(&mut self, body: &[u8], seat: u8, now: i32) -> Result<bool> {
         let Ok(packet) = Packet::decode_particle(body) else {
             return Ok(false);
         };
-        if self.runtime.controlling
-            || packet.index != ORB
+        if packet.index != ORB
             || packet.identity[0] != passive_network(seat)
             || packet.identity[1] == u16::MAX
             || self
-                .objects
                 .instances
                 .iter()
                 .any(|o| o.peer_id == Some(packet.identity))
@@ -749,7 +764,6 @@ impl PlayerCharacter {
             return Ok(false);
         }
         let Some(index) = self
-            .objects
             .instances
             .iter()
             .position(|o| !o.dead && o.remote && o.peer_id == Some(packet.owner))
@@ -759,7 +773,7 @@ impl PlayerCharacter {
         let Some(Field {
             mode: Mode::BaekHo(b),
             ..
-        }) = self.objects.instances[index]
+        }) = self.instances[index]
             .additional
             .priest_field
             .as_deref_mut()
@@ -776,7 +790,7 @@ impl PlayerCharacter {
         }
         b.pending = None;
         b.before_local_update = None;
-        self.objects.place_baekho(index, packet, now, true)?;
+        self.place_baekho(index, packet, now, true)?;
         Ok(true)
     }
 }
@@ -805,14 +819,9 @@ impl PassiveObject {
         if age > orb.limits[0] {
             let t = age - orb.limits[0];
             let span = orb.limits[1] - orb.limits[0];
-            let rate = crate::numeric::truncate_i32(crate::random::interpolate_range(
-                100.,
-                orb.floor as f32,
-                t,
-                span,
-            ));
+            let rate = GetUniformVelocity(100., orb.floor as f32, t, span);
             if let Some(atk) = self.attack.as_mut() {
-                atk.damage_bonus = (self.level + 100).wrapping_mul(rate) / 100 - 100;
+                SetCurrentAttackBonusRate(atk, (self.level + 100).wrapping_mul(rate) / 100 - 100);
             }
             let size =
                 crate::random::interpolate_range(orb.res.initial, orb.res.reduced, t, span) as f32;
@@ -828,7 +837,7 @@ impl PassiveObject {
             }
         }
         for stream in &mut self.motion_emitters {
-            stream.point = position;
+            crate::global::particle::SetCNRDObjectParticlePos(stream, position);
             stream.scale = orb.scale;
         }
     }

@@ -1,4 +1,7 @@
 //! 73714D 标记实际命中的受体，743C77 在横扫动作离开时逐一提交爆炸。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::object::{GetDirection, GetState, IsMyControlObject};
+use crate::global::skill::{GetIntData, GetLevelData, GetPower};
 use super::*;
 use crate::{
     action::{Candidate, Key, Kind, Subject},
@@ -8,7 +11,6 @@ use crate::{
 use dnf_protocol::peer::{StationaryObjectPacket, passive_network};
 use std::collections::BTreeMap;
 
-const EXPLOSION: u16 = 23024;
 type Target = [u16; 2];
 
 /// 737168…73718E 沿当前场景的活动对象和敌对关系筛选，物件不能充当横扫受体。
@@ -45,11 +47,11 @@ pub(super) struct Swing {
 fn payload(target: Target, [x, y, z]: [i32; 3]) -> [u8; 37] {
     let mut data = [0; 37];
     data[..2].copy_from_slice(&200u16.to_le_bytes());
-    data[4] = 18;
+    data[4] = dnf_pvf::active_status::NONE as u8;
     data[17] = 1;
     let hit = CNTemporaryHitData {
         target,
-        contact: CollisionBox::from_bounds([x, y, z, 0, 0, 0]),
+        contact: crate::global::attack::GetBoundRect(x, y, z),
         reaction: true,
     };
     data[18..36].copy_from_slice(&hit.encode());
@@ -63,7 +65,7 @@ fn spawn(
     world: &mut ObjectWorld,
     p: StationaryObjectPacket<37>,
 ) -> Result<()> {
-    let binding = (!r.controlling).then_some((p.identity[0], Some(p.identity[1])));
+    let binding = (!IsMyControlObject(r)).then_some((p.identity[0], Some(p.identity[1])));
     let id = world.stationary_with_binding(
         ObjectSpawn {
             definition: t.explosion.clone(),
@@ -80,8 +82,8 @@ fn spawn(
         .iter_mut()
         .find(|o| o.id == id)
         .context("missing Bellatrix explosion")?;
-    o.apply_creator_data(&p.data, r.controlling)?;
-    if r.controlling && p.owner.is_some() {
+    o.apply_creator_data(&p.data, IsMyControlObject(r))?;
+    if IsMyControlObject(r) && p.owner.is_some() {
         o.stationary_creation = Some(Box::new(StationaryCreation::Additional(
             StationaryObjectPacket {
                 owner: p.owner,
@@ -125,10 +127,10 @@ impl Swing {
         if self.marked.contains_key(&id) {
             return Ok(false);
         }
-        let mut spark = t.spark.independent(
+        let mut spark = t.spark.CreateDrawOnlyObject(
             r.resources.now_ms,
             [pos[0], pos[1] + 1, pos[2] + height / 2],
-            r.resources.facing == MovementDirection::Right,
+            GetDirection(&r.resources) == MovementDirection::Right,
         )?;
         spark.follow_offset = Some([0, 1, height / 2]);
         spark.follow_target = Some(id);
@@ -146,7 +148,7 @@ impl Swing {
         m: &mut SkillModifierChain,
         world: &mut ObjectWorld,
     ) -> Result<()> {
-        if !r.controlling || self.pending.is_empty() {
+        if !IsMyControlObject(r) || self.pending.is_empty() {
             return Ok(());
         }
         for (target, (fallback, h)) in std::mem::take(&mut self.pending) {
@@ -169,8 +171,8 @@ impl Swing {
                     owner: r.network_identity,
                     identity: [u16::MAX; 2],
                     index: EXPLOSION,
-                    parameter: r.skills.skills[&TEANA].fixed_damage(15, Some(m)),
-                    direction: (r.resources.facing == MovementDirection::Right).into(),
+                    parameter: GetPower(&r.skills.skills[&TEANA], 15, Some(m)),
+                    direction: (GetDirection(&r.resources) == MovementDirection::Right).into(),
                     position: position.map(|v| v as i16),
                     data: payload(target, position),
                 },
@@ -193,10 +195,10 @@ impl Teana {
             && let Some(t) = &self.loaded
         {
             let [x, _, z] = bounds.center();
-            world.effects.push(t.hit.independent(
+            world.effects.push(t.hit.CreateDrawOnlyObject(
                 r.resources.now_ms,
                 [x, pos[1], z],
-                r.resources.facing == MovementDirection::Right,
+                GetDirection(&r.resources) == MovementDirection::Right,
             )?);
         }
         Ok(())
@@ -209,14 +211,14 @@ impl Teana {
         }
         self.groove = stage;
         r.common_skills.linked_changes.remove(&GROOVE);
-        if stage > 0 {
+        if stage > GROOVE_INACTIVE {
             let skill = &r.skills.skills[&GROOVE];
             let column = i32::from(stage - 1) * 2;
-            let changes = [(0, column), (27, column + 1)].map(|(kind, col)| ChangeStatus {
+            let changes = [(stat::STRENGTH, column), (stat::STUCK_RESISTANCE, column + 1)].map(|(kind, col)| crate::global::status::CreateChangeStatus(
                 kind,
-                percent: false,
-                value: skill.level_data(col, skill.level, Some(m)) as f32,
-            });
+                false,
+                GetLevelData(skill, col, skill.level, Some(m)) as f32,
+            ));
             r.common_skills
                 .linked_changes
                 .insert(GROOVE, changes.into());
@@ -230,24 +232,24 @@ impl Teana {
         m: &mut SkillModifierChain,
         count: i32,
     ) -> Result<()> {
-        let mut stage = 0;
+        let mut reached = GROOVE_INACTIVE;
         if learned(r, GROOVE) {
             let skill = &r.skills.skills[&GROOVE];
-            for col in 0..6 {
-                if count < skill.static_data(col, Some(m)) {
+            for col in 0..i32::from(GROOVE_THRESHOLDS) {
+                if count < GetIntData(skill, col, Some(m)) {
                     break;
                 }
-                stage += 1;
+                reached += 1;
             }
         }
-        if stage != self.groove {
-            self.combo(r, m, stage);
+        if reached != self.groove {
+            self.combo(r, m, reached);
             if let Some(identity) = r.network_identity {
                 self.messages.push(
                     SkillEffectPacket {
                         identity,
                         skill: GROOVE as u8,
-                        data: [stage],
+                        data: [reached],
                     }
                     .message(),
                 );
@@ -262,15 +264,15 @@ impl PlayerCharacter {
     pub(crate) fn teana_hit(&mut self, id: Target, pos: [i32; 3], height: i32) -> Result<()> {
         let r = &mut self.runtime;
         if !active(r)
-            || !r.controlling
-            || r.action.state.job::<MageState>() != Some(MageState::BellatrixSwing)
+            || !IsMyControlObject(r)
+            || GetState(&r.action).job::<MageState>() != Some(MageState::BellatrixSwing)
             || r.network_identity == Some(id)
             || !self.objects.action_scene().is_empty()
                 && target_candidate(&self.objects, r, id).is_none()
         {
             return Ok(());
         }
-        let Some(mage) = &mut self.mage else {
+        let Some(mage) = self.profession.mage_mut() else {
             return Ok(());
         };
         let b = &mut mage.teana;
@@ -297,17 +299,17 @@ impl PlayerCharacter {
         let r = &mut self.runtime;
         let [a, b, c, d] = p.data;
         let id = [u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])];
-        if r.controlling
+        if IsMyControlObject(r)
             || !active(r)
             || r.hp.dead
             || r.network_identity != Some(p.identity)
             || p.skill != TEANA as u8
             || p.identity == id
-            || r.action.state.job::<MageState>() != Some(MageState::BellatrixSwing)
+            || GetState(&r.action).job::<MageState>() != Some(MageState::BellatrixSwing)
         {
             return Ok(false);
         }
-        let Some(mage) = &mut self.mage else {
+        let Some(mage) = self.profession.mage_mut() else {
             return Ok(false);
         };
         let t = &mut mage.teana;
@@ -330,19 +332,48 @@ impl PlayerCharacter {
         )
     }
 
+    /// 统一交由角色可靠流发送，副本不会回传同一事件。
+    pub(crate) fn take_teana_effects(&mut self) -> Vec<dnf_protocol::nudp::PeerMessage> {
+        self.profession.mage_mut()
+            .map_or_else(Vec::new, |m| std::mem::take(&mut m.teana.messages))
+    }
+}
+
+impl Teana {
+    /// 739F2D 斗神意志一字节阶级。副本只接受所属角色发来的有效阶级。
+    pub(in crate::jobs) fn receive_combo_mastery(
+        &mut self,
+        r: &mut CharacterRuntime,
+        modifier: &mut SkillModifierChain,
+        p: SkillEffectPacket<1>,
+    ) -> Result<bool> {
+        if IsMyControlObject(r)
+            || r.hp.dead
+            || Some(p.identity) != r.network_identity
+            || p.skill != GROOVE as u8
+            || !learned(r, GROOVE)
+            || p.data[0] > GROOVE_THRESHOLDS
+            || self.groove == p.data[0]
+        {
+            return Ok(false);
+        }
+        self.combo(r, modifier, p.data[0]);
+        Ok(true)
+    }
+}
+
+impl Teana {
     /// 15h 只能消费该控制席本次登记的一名受体一次。给公共工厂前核对附加数据及攻击参数。
     pub(in crate::jobs) fn receive_bellatrix_explosion(
         &mut self,
+        r: &CharacterRuntime,
+        world: &mut ObjectWorld,
+        modifier: &mut SkillModifierChain,
         p: StationaryObjectPacket<37>,
         seat: u8,
     ) -> Result<bool> {
-        let r = &self.runtime;
-        let Some(mage) = &mut self.mage else {
-            return Ok(false);
-        };
-        let t = &mut mage.teana;
         let target = CNTemporaryHitData::decode(&p.data[18..36])?.target;
-        if r.controlling
+        if IsMyControlObject(r)
             || r.hp.dead
             || p.owner.is_none()
             || p.owner != r.network_identity
@@ -351,60 +382,24 @@ impl PlayerCharacter {
             || p.identity[1] == u16::MAX
             || p.index != EXPLOSION
             || !p.direction.horizontal()
-            || self
-                .objects
+            || world
                 .instances
                 .iter()
                 .any(|o| o.network_identity() == Some(p.identity))
-            || !t.swing.pending.contains_key(&target)
+            || !self.swing.pending.contains_key(&target)
             || p.data != payload(target, p.position.map(i32::from))
-            || p.parameter
-                != r.skills.skills[&TEANA]
-                    .fixed_damage(15, Some(&mut self.skill_environment.modifier))
-            || !self
-                .objects
-                .permits_creation(p.owner.map(Key::Character), u32::from(EXPLOSION))
+            || p.parameter != GetPower(&r.skills.skills[&TEANA], 15, Some(modifier))
+            || !world.permits_creation(p.owner.map(Key::Character), u32::from(EXPLOSION))
         {
             return Ok(false);
         }
         spawn(
-            t.loaded.as_ref().context("missing Bellatrix")?,
+            self.loaded.as_ref().context("missing Bellatrix")?,
             r,
-            &mut self.objects,
+            world,
             p,
         )?;
-        t.swing.pending.remove(&target);
+        self.swing.pending.remove(&target);
         Ok(true)
-    }
-
-    /// 739F2D 斗神意志一字节阶级。副本只接受所属角色发来的有效阶级。
-    pub(in crate::jobs) fn receive_combo_mastery(
-        &mut self,
-        p: SkillEffectPacket<1>,
-    ) -> Result<bool> {
-        let r = &mut self.runtime;
-        let Some(mage) = &mut self.mage else {
-            return Ok(false);
-        };
-        if r.controlling
-            || r.hp.dead
-            || Some(p.identity) != r.network_identity
-            || p.skill != GROOVE as u8
-            || !learned(r, GROOVE)
-            || p.data[0] > 6
-            || mage.teana.groove == p.data[0]
-        {
-            return Ok(false);
-        }
-        mage.teana
-            .combo(r, &mut self.skill_environment.modifier, p.data[0]);
-        Ok(true)
-    }
-
-    /// 统一交由角色可靠流发送，副本不会回传同一事件。
-    pub(crate) fn take_teana_effects(&mut self) -> Vec<dnf_protocol::nudp::PeerMessage> {
-        self.mage
-            .as_mut()
-            .map_or_else(Vec::new, |m| std::mem::take(&mut m.teana.messages))
     }
 }

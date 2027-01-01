@@ -1,4 +1,7 @@
 //! 526460 绘制分派。主体暂停不应停止独立 ANI、PTL 的时钟。
+use crate::global::animation::{
+    AnimationSetPause, CreateAnimation, GetAnimationFrameIndex, IsEnd, ProcAnimation,
+};
 use super::{
     ActiveStatus::{self, *},
     ActiveStatuses,
@@ -134,7 +137,7 @@ impl Visuals {
     /// 52416B 暂停指定槽的独立 ANI。
     pub(super) fn pause(&mut self, kind: ActiveStatus, paused: bool, now: i32) -> Result<()> {
         for layer in self.layers.iter_mut().filter(|l| l.owner == Some(kind)) {
-            layer.animation.set_paused(paused, now)?;
+            AnimationSetPause(&mut layer.animation, paused, now)?;
         }
         Ok(())
     }
@@ -188,7 +191,7 @@ impl ActiveStatuses {
         }
         for layer in &mut self.visuals.layers {
             if layer.owner.is_none() && layer.attachment_layer.is_some() {
-                layer.animation.change_speed(speed, now)?;
+                layer.animation.setSpeedRate(speed, now)?;
             }
         }
         Ok(())
@@ -260,7 +263,7 @@ impl ActiveStatuses {
                 let mut animation = clip.start(at)?;
                 animation.image_position_offset[1] = -height;
                 animation.ignore_parent_direction = true;
-                animation.change_speed(speed, at)?;
+                animation.setSpeedRate(speed, at)?;
                 v.layers.push(StatusLayer {
                     path: clip.path.into(),
                     owner: None,
@@ -281,7 +284,7 @@ impl ActiveStatuses {
             let folder = if common { "status_effect/" } else { "" };
             if name.ends_with(".ptl") {
                 let path = format!("{root}/particle/{folder}{name}");
-                let source = GraphicSource::load(a, &path)?;
+                let source = crate::global::particle::CreateParticleCreater(a, &path)?;
                 v.streams.push(Stream {
                     owner,
                     source,
@@ -302,7 +305,7 @@ impl ActiveStatuses {
             } else {
                 let path = format!("{root}/animation/{folder}{name}.ani");
                 let clip = AnimationClip::from_animation(&Animation::parse(&a.read(&path)?)?)?;
-                let mut animation = CNRDAnimation::new(Arc::new(clip), at)?;
+                let mut animation = CreateAnimation(Arc::new(clip), at)?;
                 // 523E60 为三个冰层写入相同的比例，529175 将它保留给脱离角色的碎冰。
                 if owner == Some(Freeze) || name == "freezedie" {
                     animation.image_rate = v.freeze_rate;
@@ -344,18 +347,18 @@ impl ActiveStatuses {
                 });
         }
         for layer in &mut v.layers {
-            layer.animation.advance(now)?;
+            ProcAnimation(&mut layer.animation, now)?;
         }
         // 525D79 冰层保留前后两面，第三层结束即停止绘制。
         v.layers.retain(|l| {
-            !l.animation.finished || (l.owner == Some(Freeze) && !l.path.ends_with("/freeze3.ani"))
+            !IsEnd(&l.animation) || (l.owner == Some(Freeze) && !l.path.ends_with("/freeze3.ani"))
         });
         // 527217..527256 按石化 ANI 当前帧逐步抬高发射原点。
         let stone_z = v
             .layers
             .iter()
             .find(|l| l.owner == Some(Stone))
-            .and_then(|l| l.animation.frame)
+            .and_then(|l| GetAnimationFrameIndex(&l.animation))
             .unwrap_or_default() as i32
             * 10;
         let mut i = 0;
@@ -395,62 +398,5 @@ impl ActiveStatuses {
     }
 }
 
-/// 528F38 只在达到下一次检查时抽取，成功时才消耗第二个数。释放状态后地面图仍按自身 ANI 到期。
-#[test]
-fn status_projection_poison_floor() -> Result<()> {
-    use crate::{
-        particle_scene::{ParticleRandom, Visual},
-        passive_object::ObjectWorld,
-        random::SeededRandom,
-    };
-    let archive = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &Default::default(),
-    )?;
-    let random = ParticleRandom {
-        clock: || 0,
-        ..Default::default()
-    };
-    let mut scene = ParticleScene::default();
-    scene.configure(Default::default(), &random);
-    let mut floor = PoisonFloor::default();
-    let mut objects = ObjectWorld::default();
-    for (time, right, expected) in [
-        (0, false, None),
-        (300, false, Some(0)),
-        (600, true, Some(1)),
-    ] {
-        let seed = (0..)
-            .find(|&seed| {
-                let mut r = SeededRandom { seed };
-                (r.next_value() % 5 == 0).then(|| r.next_value() % 2) == expected
-            })
-            .unwrap();
-        random.state.borrow_mut().seed = seed;
-        let point = [100 + time, 123, 70];
-        let count = scene.particles.len();
-        floor.advance(&archive, &mut scene, time, point, right, time)?;
-        assert_eq!(
-            scene.particles.len(),
-            count + usize::from(expected.is_some())
-        );
-        let after = random.state.borrow().seed;
-        floor.advance(&archive, &mut scene, time + 299, [0; 3], !right, time + 299)?;
-        assert_eq!(random.state.borrow().seed, after);
-        let Some(index) = expected else { continue };
-        let p = scene.particles.last().unwrap();
-        let Visual::Animation(path, _) = &p.visual else {
-            unreachable!()
-        };
-        assert!(path.ends_with(&format!("poisonfloor{}.ani", index + 1)));
-        assert_eq!(p.layer()?, dnf_pvf::town::Layer::Bottom);
-        assert_eq!(p.motion.position, [point[0] as f32, 123., 0.]);
-        assert_eq!(p.motion.right, right);
-    }
-    drop(floor);
-    scene.advance_instances(&mut objects, 1000)?;
-    assert_eq!(scene.particles.len(), 2);
-    scene.advance_instances(&mut objects, 10000)?;
-    assert!(scene.particles.is_empty());
-    Ok(())
-}
+#[cfg(test)]
+include!("effects_test.rs");

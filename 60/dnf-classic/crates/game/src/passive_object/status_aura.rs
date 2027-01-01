@@ -1,4 +1,5 @@
 //! 578320 的范围成员与 +42C/+428 异常回调；进入直接安装，离开由受体控制端请求解除。
+use crate::character::active_status::ActiveStatus;
 use super::*;
 use crate::character::{active_status::ActiveStatusSource,equipment_effects::{AuraActor,scan_members}};
 use std::collections::BTreeSet;
@@ -59,7 +60,7 @@ impl PassiveObject {
         let d=&self.definition.document.int_data;
         ensure!(d.len()>=6,"incomplete generator aura");
         self.status_aura=Some(Aura::new(300,250,crate::attack::AttackActiveStatus{
-            status:9,level:d[4],duration:86400000,parameters:vec![d[5].wrapping_mul(86400),1,0,3000],
+            status: ActiveStatus::Burn as i32,level:d[4],duration:86400000,parameters:vec![d[5].wrapping_mul(86400),1,0,3000],
             ..Default::default()
         }));
         Ok(())
@@ -78,5 +79,29 @@ impl PassiveObject {
     /// 6C1330→5782C0 在世界注销时解除成员；移出实例表前先保存最终请求。
     pub(super) fn remove_status_aura(&mut self) {
         if self.dead {self.advance_status_aura(self.last);}
+    }
+}
+
+impl ObjectWorld {
+    /// 范围模块和绑定受体两类来源都需要房间成员表。绑定来源只遍历一次。
+    pub(crate) fn has_object_auras(&self) -> bool {
+        self.object_auras().next().is_some()
+            || self.instances.iter().any(|o| {
+                !o.dead && (o.rasa_binding().is_some() || o.c4_target().is_some())
+            })
+    }
+
+    /// 范围扫描之后按实际对象顺序投影受体属性，再合并疫病附着的同源变化。
+    pub(crate) fn collect_target_changes(
+        &self,
+        actors: &[AuraActor],
+        out: &mut Vec<(Identity, dnf_pvf::equipment::ChangeStatus)>,
+        skills: &mut crate::character::equipment_effects::AuraChanges,
+    ) {
+        for object in &self.instances {
+            object.c4_changes(actors, out, skills);
+            object.collect_hyunmoo_defense(out, skills);
+        }
+        self.collect_rasa(out, skills);
     }
 }

@@ -1,4 +1,5 @@
 //! 60DFF0 共用构造和 636210 模板编号解码。
+use dnf_pvf::equipment::change_status as stat;
 use super::*;
 use crate::character::active_status::ActiveStatus;
 
@@ -201,17 +202,23 @@ impl PassiveObject {
 }
 
 use crate::character::equipment_effects::EquipmentEffects;
-use dnf_pvf::equipment::ChangeStatus;
 
 /// 60E7B0…60EC90 的 +5C 分类与 579A50 读取的 FD63D8 上限。任一分类仍有空位即可拾取。
 fn limits(index: u32) -> &'static [(i32, usize)] {
     match index {
-        2951 | 2952 => &[(0, 20)],
-        2955 | 2956 => &[(1, 20)],
-        2953 | 2954 => &[(15, 3), (16, 3)],
-        2958 => &[(5, 20), (32, 20)],
-        2959 => &[(10, 7), (11, 7)],
-        2957 => &[(0, 20), (1, 20), (5, 20), (32, 20), (10, 7), (11, 7)],
+        2951 | 2952 => &[(stat::STRENGTH, 20)],
+        2955 | 2956 => &[(stat::INTELLIGENCE, 20)],
+        2953 | 2954 => &[(stat::PHYSICAL_CRITICAL, 3), (stat::MAGICAL_CRITICAL, 3)],
+        2958 => &[(stat::PHYSICAL_DEFENSE, 20), (stat::MAGICAL_DEFENSE, 20)],
+        2959 => &[(stat::ATTACK_SPEED, 7), (stat::MOVE_SPEED, 7)],
+        2957 => &[
+            (stat::STRENGTH, 20),
+            (stat::INTELLIGENCE, 20),
+            (stat::PHYSICAL_DEFENSE, 20),
+            (stat::MAGICAL_DEFENSE, 20),
+            (stat::ATTACK_SPEED, 7),
+            (stat::MOVE_SPEED, 7),
+        ],
         _ => &[],
     }
 }
@@ -254,22 +261,22 @@ impl EquipmentEffects {
             }
             let slot = if blades {
                 match kind {
-                    1 => 1,
-                    5 | 32 => 2,
-                    10 | 11 => 3,
+                    stat::INTELLIGENCE => 1,
+                    stat::PHYSICAL_DEFENSE | stat::MAGICAL_DEFENSE => 2,
+                    stat::ATTACK_SPEED | stat::MOVE_SPEED => 3,
                     _ => 0,
                 }
             } else {
                 0
             };
             let mut value = data[slot] as f32;
-            if matches!(kind, 5 | 32) {
+            if matches!(kind, stat::PHYSICAL_DEFENSE | stat::MAGICAL_DEFENSE) {
                 let level = rules
                     .pvp_equalization
                     .as_ref()
                     .context("missing PVP reference level")?
                     .reference_level;
-                let factor = if kind == 5 {
+                let factor = if kind == stat::PHYSICAL_DEFENSE {
                     rules.physical_defense_level_coefficient
                 } else {
                     rules.magical_defense_level_coefficient
@@ -278,11 +285,11 @@ impl EquipmentEffects {
                 value = level as f32 * factor / value;
             }
             self.fairy_changes.push((
-                ChangeStatus {
+                crate::global::status::CreateChangeStatus(
                     kind,
-                    percent: matches!(kind, 10 | 11 | 15 | 16),
+                    matches!(kind, 10 | 11 | 15 | 16),
                     value,
-                },
+                ),
                 now.wrapping_add(duration),
             ));
         }

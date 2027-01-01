@@ -1,4 +1,8 @@
 //! 4BBD4B、4BEB34 的装备虚函数先处理派生类，再由 58E3F0 分派普通条件。
+use dnf_pvf::equipment::change_status as stat;
+use crate::jobs::constants::{job, mage, swordman};
+use crate::global::object::{GetDirection, getJob};
+use crate::global::skill::{GetIntData, GetLevelData, GetSkill};
 pub(crate) mod native;
 mod quick_slots;
 use super::*;
@@ -10,8 +14,14 @@ pub use native::{Activation, Combo};
 use native::Native;
 
 /// 72BAC0 在 DDBD48..DDBD84 逐项比较技能号，不能用技能名判断。
-pub(crate) const SUMMON_SKILLS: [i32; 15] =
-    [21, 22, 23, 24, 25, 44, 45, 46, 47, 76, 77, 78, 79, 80, 82];
+pub(crate) const SUMMON_SKILLS: [i32; 15] = [
+    mage::SUMMON_SPIRIT_FIRE, mage::SUMMON_SPIRIT_WATER,
+    mage::SUMMON_SPIRIT_DARK, mage::SUMMON_SPIRIT_LIGHT, mage::SUMMON_HODOR,
+    mage::SUMMON_SANDOR, mage::SUMMON_AUXO, mage::SUMMON_LUIS, mage::SUMMON_ECHEVERRA,
+    mage::SUMMON_SPIRIT_DARK_HIGHER, mage::SUMMON_SPIRIT_LIGHT_HIGHER,
+    mage::SUMMON_SPIRIT_WATER_HIGHER, mage::SUMMON_SPIRIT_FIRE_HIGHER,
+    mage::SUMMON_BABY_DRAGON, mage::SUMMON_CASILLAS,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
@@ -49,24 +59,16 @@ impl Class {
     /// 591F30 创建两条 CNChangeStatus，5A404A 和 5A4086 提供耗材和时限。
     fn timed_status(self) -> Option<&'static TimedStatus> {
         match self {
-            Self::SoulChaser => Some(&TimedStatus {
+            Self::SoulChaser => Some(const { &TimedStatus {
                 material: 3187,
                 amount: 1,
                 duration: 60_000,
                 interval: 1_000,
                 changes: &[
-                    ChangeStatus {
-                        kind: 4,
-                        percent: true,
-                        value: 20.,
-                    },
-                    ChangeStatus {
-                        kind: 31,
-                        percent: true,
-                        value: 20.,
-                    },
+                    crate::global::status::CreateChangeStatus(stat::PHYSICAL_ATTACK, true, 20.),
+                    crate::global::status::CreateChangeStatus(stat::MAGICAL_ATTACK, true, 20.),
                 ],
-            }),
+            } }),
             _ => None,
         }
     }
@@ -81,7 +83,7 @@ impl crate::skill::SkillModifierSlot {
     /// 5A96A0 在 58E580 之后从第一个实参取技能编号，不读取技能等级和命中结果。
     pub(crate) fn skill_use_effect(&self, skill: i32) -> Option<SkillUseEffect> {
         match (Class::factory(self.item_index?)?, skill) {
-            (Class::TauCaptainHorn, 50 | 58) => Some(SkillUseEffect::WaveMark),
+            (Class::TauCaptainHorn, swordman::GRAND_WAVE | swordman::VANE_SLASH) => Some(SkillUseEffect::WaveMark),
             _ => None,
         }
     }
@@ -190,8 +192,8 @@ impl Instance {
 impl AttackInstances {
     /// 59A567 的跳转表经 59A5CA 安装 D4271C。5A97D1 只接受剑士的技能 76。
     pub(crate) fn skill_damage(job: u8, item: u32, data: &[i32]) -> Option<(i32, f32)> {
-        match (job, Class::factory(item)?, data) {
-            (0, Class::ApophisSword, [rate, ..]) => Some((76, *rate as f32)),
+        match (i32::from(job), Class::factory(item)?, data) {
+            (job::SWORDMAN, Class::ApophisSword, [rate, ..]) => Some((swordman::FRENZY, *rate as f32)),
             _ => None,
         }
     }
@@ -427,12 +429,12 @@ impl AttackInstances {
             {
                 // 狂乱之核按说明单人取基础值，每多一人再加一份。原整数已是速度的千分值。
                 let value = (*base + *step * count.saturating_sub(1) as i32) as f32;
-                for kind in [12, 10] {
-                    changes.push(ChangeStatus {
+                for kind in [stat::CAST_SPEED, stat::ATTACK_SPEED] {
+                    changes.push(crate::global::status::CreateChangeStatus(
                         kind,
-                        percent: *operation == 1,
+                        *operation == 1,
                         value,
-                    });
+                    ));
                 }
             }
         }
@@ -444,7 +446,7 @@ impl AttackInstances {
                 && o.data
                     .first()
                     .is_some_and(|chance| ((draw() % 100) as i32) < *chance)
-        }) && job == 3
+        }) && i32::from(job) == job::MAGE
             && SUMMON_SKILLS.contains(&skill)
     }
     /// 5A9B20 从已装入的技能实例取当前等级、静态列和等级列。收包端只校验，不抽取。
@@ -454,7 +456,7 @@ impl AttackInstances {
         id: Option<i32>,
         received: Option<SummonCircleData>,
     ) -> Option<(summon::SummonRequest, SummonOptions)> {
-        if player.skill_environment.job != 3
+        if getJob(&player.skill_environment) != job::MAGE
             || !self
                 .instances
                 .iter()
@@ -464,24 +466,24 @@ impl AttackInstances {
         }
         let r = &player.runtime;
         let owner = r.network_identity?;
-        let right = r.resources.facing == MovementDirection::Right;
+        let right = GetDirection(&r.resources) == MovementDirection::Right;
         let modifier = &mut player.skill_environment.modifier;
         for skill_id in SUMMON_SKILLS {
             if id.is_some_and(|n| n != skill_id) {
                 continue;
             }
-            let Some(s) = r.skills.skills.get(&skill_id).filter(|s| s.level > 0) else {
+            let Some(s) = GetSkill(&r.skills, skill_id).filter(|s| s.level > 0) else {
                 continue;
             };
-            let index = u16::try_from(s.static_data(2, Some(modifier))).ok()?;
-            let level = u8::try_from(s.level_data(0, s.level, Some(modifier))).ok()?;
+            let index = u16::try_from(GetIntData(s, 2, Some(modifier))).ok()?;
+            let level = u8::try_from(GetLevelData(s, 0, s.level, Some(modifier))).ok()?;
             let options = SummonOptions {
                 flags: [
-                    u8::from(s.static_data(6, Some(modifier)) == 1),
+                    u8::from(GetIntData(s, 6, Some(modifier)) == 1),
                     2,
                     s.level.try_into().ok()?,
                 ],
-                duration: s.level_data(3, s.level, Some(modifier)),
+                duration: GetLevelData(s, 3, s.level, Some(modifier)),
             };
             if received.is_some_and(|v| {
                 v != SummonCircleData {
@@ -493,9 +495,9 @@ impl AttackInstances {
             }) {
                 continue;
             }
-            let dx = match s.static_data(0, Some(modifier)) {
+            let dx = match GetIntData(s, 0, Some(modifier)) {
                 0 | 1 => 100,
-                2 => s.static_data(5, Some(modifier)),
+                2 => GetIntData(s, 5, Some(modifier)),
                 _ => continue,
             };
             let [x, y, _] = r.position();

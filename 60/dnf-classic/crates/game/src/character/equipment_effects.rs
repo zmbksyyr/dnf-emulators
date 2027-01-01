@@ -1,4 +1,9 @@
 //! 46C030、463B20、46C270 的装备事件与 5E5770 的范围属性。计时属于实例，不写回 PVF。
+use dnf_pvf::equipment::change_status as stat;
+use crate::character::active_status::ActiveStatus;
+use crate::global::attack::GetAttackType;
+use crate::global::motion::GetUniformVelocity;
+use crate::global::object::{IsMyControlObject, getJob};
 mod aura;
 pub mod attack;
 pub mod specific;
@@ -6,6 +11,7 @@ pub mod buff;
 pub(crate) mod damage;
 pub mod summon;
 #[cfg(test)]
+#[path = "equipment_effects/equipment_effects_test.rs"]
 mod tests;
 use super::equipment_sets::SetAbilitySelection;
 use crate::random::room_random;
@@ -59,7 +65,7 @@ impl EffectSource {
         for item in ordered {
             let equ = catalog.get(item.id)?;
             let mut add = |a: &Ability, set: Option<SetAbilitySelection>, enchant: Option<EnchantSource>| {
-                let aura = a.item_aura.clone().filter(|a| a.change.kind != 50);
+                let aura = a.item_aura.clone().filter(|a| a.change.kind != stat::INVALID);
                 let mut conditions=a.conditions.clone();
                 if enchant.is_none() && equ.usable(item.durability) {
                     specific::complete_conditions(item.id,set.as_ref(),&mut conditions);
@@ -116,7 +122,7 @@ impl EffectSource {
                         ],
                     });
                 }
-                let aura = a.ability.item_aura.clone().filter(|a| a.change.kind != 50);
+                let aura = a.ability.item_aura.clone().filter(|a| a.change.kind != stat::INVALID);
                 if aura.is_some() || !conditions.is_empty() {
                     sources.push(Self {
                         item: item.id, slot: item.slot, set: None, enchant: None, aura, conditions,
@@ -134,7 +140,7 @@ impl EffectSource {
                             slot: item.slot,
                             set: None,
                             enchant: Some(EnchantSource::Socket { index: cell.index, jewel: cell.jewel }),
-                            aura: ability.item_aura.clone().filter(|a| a.change.kind != 50),
+                            aura: ability.item_aura.clone().filter(|a| a.change.kind != stat::INVALID),
                             conditions: ability.conditions.clone(),
                         });
                     }
@@ -178,7 +184,7 @@ impl EquipmentEvent {
 
 #[derive(Default, Debug, Clone)]
 pub struct EventContext {
-    pub status_probability: [i32; 18],
+    pub status_probability: [i32; ActiveStatus::ALL.len()],
     pub mode: i32,
     pub target: Option<[u16; 2]>,
     /// 58ED00 在原判交点创建，队友回传伤害时目标可能已经位移。
@@ -196,8 +202,8 @@ pub struct EventContext {
     /// 461832 → 470BD0 查询整个类别向量。
     pub categories: Vec<usize>,
     pub target_type: Option<&'static str>,
-    pub my_statuses: Vec<super::active_status::ActiveStatus>,
-    pub target_statuses: Vec<super::active_status::ActiveStatus>,
+    pub my_statuses: Vec<ActiveStatus>,
+    pub target_statuses: Vec<ActiveStatus>,
     pub hp_mp: [(i32, i32); 2],
     pub skill: Option<(u8, i32)>,
     pub overkill: bool,
@@ -219,7 +225,7 @@ impl EventContext {
     ) -> Option<Self> {
         let r = &player.runtime;
         let owner = r.network_identity?;
-        if !r.controlling || packet.stuck {
+        if !IsMyControlObject(r) || packet.stuck {
             return None;
         }
         if let Some(o) = object {
@@ -243,7 +249,10 @@ impl EventContext {
             ..Self::from_attack(attack)
         };
         if object.is_none() {
-            ctx.record_character(player.skill_environment.job, r.action.current_attack_skill);
+            ctx.record_character(
+                getJob(&player.skill_environment),
+                r.action.getCurrentSkillIndex(),
+            );
         }
         Some(ctx)
     }
@@ -291,8 +300,8 @@ impl EventContext {
     pub fn from_attack(attack: &crate::attack::AttackInfo) -> Self {
         Self {
             elements: attack.elemental_properties.iter().copied().collect(),
-            attack_type: attack.attack_type,
-            magical: match attack.attack_type {
+            attack_type: GetAttackType(attack),
+            magical: match GetAttackType(attack) {
                 0 => Some(false),
                 1 => Some(true),
                 _ => None,
@@ -376,11 +385,11 @@ impl EventContext {
                 .is_some_and(|(k, i)| name == k && (*id == -1 || i == *id)),
             Test::MyState(name) => self.state == Some(name.as_str()),
             Test::MyActiveStatus(name) => {
-                super::active_status::ActiveStatus::from_equipment_name(name)
+                ActiveStatus::from_equipment_name(name)
                     .is_some_and(|kind| self.my_statuses.contains(&kind))
             }
             Test::TargetActiveStatus(name) => {
-                super::active_status::ActiveStatus::from_equipment_name(name)
+                ActiveStatus::from_equipment_name(name)
                     .is_some_and(|kind| self.target_statuses.contains(&kind))
             }
             Test::Overkill(n) => {
@@ -552,7 +561,7 @@ pub fn adjust_duration(duration: i32, reduce: i32, human_reduce: i32, human: boo
 /// 46CF01..46D0F2 先按名称或 any 选择种类，再用目标的类别和等级表构造一次异常请求。
 pub fn status_request(
     effect: &Effect,
-    selected: super::active_status::ActiveStatus,
+    selected: ActiveStatus,
     table: &dnf_pvf::active_status::ActiveStatusTable,
     flags: u32,
     duration: i32,
@@ -671,12 +680,7 @@ impl Restore {
     /// 仅交付本帧尚未计入的部分，已经到期的记录可在提交后移除。
     pub(crate) fn tick(&mut self, now: i32) -> i32 {
         let elapsed = now.wrapping_sub(self.start);
-        let value = crate::numeric::truncate_i32(crate::random::interpolate_range(
-            0.,
-            self.total as f32,
-            elapsed,
-            self.duration,
-        ));
+        let value = GetUniformVelocity(0., self.total as f32, elapsed, self.duration);
         let delta = value.wrapping_sub(self.delivered);
         self.delivered = value;
         delta
@@ -737,7 +741,7 @@ impl EquipmentEffects {
             }
             // 副本只推进累计量，资源由 0C、0D 校准。接管时不能再交付之前已经过的部分。
             let delta = row.tick(now);
-            if delta == 0 || !r.controlling {
+            if delta == 0 || !IsMyControlObject(r) {
                 continue;
             }
             if row.hp {
@@ -748,7 +752,7 @@ impl EquipmentEffects {
                 player
                     .usage
                     .mp
-                    .request(player.usage.mp.value.wrapping_add(delta), false, env)?;
+                    .sendSetMpPacket(player.usage.mp.value.wrapping_add(delta), false, env)?;
             }
         }
         self.restores
@@ -760,19 +764,19 @@ impl EquipmentEffects {
     pub fn equipment_status_kind(
         &mut self,
         name: &str,
-    ) -> Option<super::active_status::ActiveStatus> {
+    ) -> Option<ActiveStatus> {
         if name == "any" {
             return Some(self.random_status());
         }
-        super::active_status::ActiveStatus::from_equipment_name(name)
+        ActiveStatus::from_equipment_name(name)
     }
 
     /// 46CF63 的 any 与概率使用同一抽取序号。跳过加速与祝福两个下标。
-    pub fn random_status(&mut self) -> super::active_status::ActiveStatus {
+    pub fn random_status(&mut self) -> ActiveStatus {
         let index = 0x14a6c9au32.wrapping_add(self.random_index);
         self.random_index = self.random_index.wrapping_add(1);
-        let n = room_random(self.room_seed, index, 16) as usize;
-        super::active_status::ActiveStatus::ALL[if n > 11 { n + 2 } else { n }]
+        let n = room_random(self.room_seed, index, ActiveStatus::ANY.len() as u32);
+        ActiveStatus::ANY[n as usize]
     }
     /// 新副本从当前穿戴建立效果表，不继承上一次副本的作用对象。
     pub fn enter(&mut self, room_seed: u32, now: i32, sources: &[EffectSource]) {
@@ -896,11 +900,13 @@ impl EquipmentEffects {
                         Effect::Probability(n) => probability = *n,
                         // 464333..464374 将 any 和第 17 槽映射到第零项，修正当前概率。
                         Effect::ActiveStatus(name, ..) => {
-                            let index = super::active_status::ActiveStatus::from_equipment_name(name)
-                                .map(|kind| kind as usize).unwrap_or(18);
-                            if index < 18 || name == "any" {
-                                probability = probability.wrapping_add(ctx.status_probability[if index >= 17 { 0 } else { index }]);
-                            }
+                            let kind = match ActiveStatus::from_equipment_name(name) {
+                                Some(ActiveStatus::ArmorBreak) => ActiveStatus::Slow,
+                                Some(kind) => kind,
+                                None if name == "any" => ActiveStatus::Slow,
+                                None => continue,
+                            };
+                            probability = probability.wrapping_add(ctx.status_probability[kind as usize]);
                         }
                         Effect::ReduceProbability(tag, n) if ctx.mode == 4 => match tag.as_str() {
                             "[reduce probability to human armor at pvp module]" => {
@@ -1036,10 +1042,10 @@ impl EquipmentEffects {
     pub fn apply_change(&mut self, effect: &Effect, duration: i32, now: i32) {
         let end = now.wrapping_add(duration);
         match effect {
-            Effect::AuraActive(aura) if aura.change.kind != 50 => self
+            Effect::AuraActive(aura) if aura.change.kind != stat::INVALID => self
                 .auras
                 .push(CNRDAuraModule::new(aura.clone(), None, Some(end))),
-            Effect::Stat(change) if change.kind != 50 => self.changes.push((change.clone(), end)),
+            Effect::Stat(change) if change.kind != stat::INVALID => self.changes.push((change.clone(), end)),
             Effect::Buff(name) => self.buffs.apply(name, now, duration),
             _ => {}
         }

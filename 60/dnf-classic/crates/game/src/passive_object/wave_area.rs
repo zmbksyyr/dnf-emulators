@@ -1,4 +1,9 @@
 //! CNShockWaveArea 和 CNWaveSpinArea 的附加参数、状态与命中时钟。
+use crate::global::animation::{
+    CreateAnimation, GetAniFrameNumber, IsEnd, ProcAnimation, SetAnimationCurrentTimeByFrame,
+};
+use crate::global::attack::{SetCurrentAttackPower, SetCurrentAttackeDamageAct};
+use crate::global::object::GetZPos;
 use super::*;
 use crate::{physics::RelativePosition, random::interpolate_range};
 use factory::Class;
@@ -16,14 +21,14 @@ pub struct HoldTarget {
 impl HoldTarget {
     /// 7A6FB0 → 4F91C0 以当前帧检查受击资格，+F0 始终读主体保存的高度。
     pub fn character(r: &crate::character::runtime::CharacterRuntime) -> Option<Self> {
-        if r.hp.dead {
+        if !r.live_on_field() {
             return None;
         }
-        let hittable = r.can_receive_checked_hit();
-        let grabbable = crate::character::grab::Grab::eligible(r);
+        let hittable = r.scene_allows_hit() && r.can_receive_checked_hit();
+        let grabbable = r.scene_allows_hit() && crate::character::grab::Grab::eligible(r);
         Some(Self {
             key: Key::Character(r.network_identity?),
-            height: r.height,
+            height: crate::global::object::GetObjectHeight(r),
             hittable,
             grabbable,
             grabbable_without_flag: grabbable,
@@ -130,7 +135,82 @@ impl EffectClip {
     }
 }
 
+/// 4EA520 只恢复报文指向的对象。按原名单取用，禁止按当前距离或场景次序重新选人。
+pub(crate) struct AreaRecipients<'a> {
+    pub(crate) team: Option<i32>,
+    single: Option<&'a Candidate>,
+    multiple: BTreeMap<Identity, Option<&'a Candidate>>,
+}
+
+impl<'a> AreaRecipients<'a> {
+    /// 已离场的双标识找不到对象。是否跳过缺项由对应的技能决定。
+    pub(crate) fn get(&self, id: Identity) -> Option<&'a Candidate> {
+        self.single.filter(|c| c.network == Some(id)).or_else(|| self.multiple.get(&id).copied().flatten())
+    }
+}
+
 impl ObjectWorld {
+    /// 整表校验重复身份和物件，场景最多遍历一次。单目标无需分配索引，空名单不查场景。
+    pub(crate) fn area_recipients(
+        &self,
+        packet: &dnf_protocol::peer::SkillTargetPacket,
+    ) -> Option<AreaRecipients<'_>> {
+        let mut result = AreaRecipients { team: None, single: None, multiple: BTreeMap::new() };
+        let single = match packet.targets.as_slice() {
+            [] => return Some(result),
+            [target] => Some(*target),
+            targets => {
+                for &id in targets {
+                    if result.multiple.insert(id, None).is_some() {
+                        return None;
+                    }
+                }
+                None
+            }
+        };
+        for candidate in self.action_scene() {
+            let Some(id) = candidate.network else { continue };
+            if id == packet.identity {
+                result.team = candidate.team;
+            }
+            let slot = if Some(id) == single {
+                &mut result.single
+            } else if let Some(slot) = result.multiple.get_mut(&id) {
+                slot
+            } else {
+                continue;
+            };
+            if matches!(candidate.kind, Kind::Passive(_)) {
+                return None;
+            }
+            *slot = Some(candidate);
+        }
+        Some(result)
+    }
+
+    /// 6E2976、7866C4、7609E1 先检查技能允许的阵营和类型，失效受体跳过。自身是否应列入由技能检查。
+    pub(crate) fn live_area_targets(
+        &self,
+        packet: &dnf_protocol::peer::SkillTargetPacket,
+        accept: impl Fn(&Candidate, Option<i32>) -> bool,
+    ) -> Option<Vec<Identity>> {
+        let recipients = self.area_recipients(packet)?;
+        let mut live = Vec::with_capacity(packet.targets.len());
+        for &id in &packet.targets {
+            if id != packet.identity {
+                let Some(c) = recipients.get(id) else { continue };
+                if !accept(c, recipients.team) {
+                    return None;
+                }
+                if !c.alive {
+                    continue;
+                }
+            }
+            live.push(id);
+        }
+        Some(live)
+    }
+
     /// 4086E0 返回本帧的主体高度。即使受击框暂时消失，仍能取得瞄准点。
     pub(crate) fn target_body_height(&self, key: Key) -> Option<i32> {
         self.hold_targets
@@ -183,7 +263,7 @@ impl ObjectWorld {
             .active_targets(include_allies)
             .filter_map(|c| {
                 if c.network.is_none()
-                    || crate::character::equipment_effects::object_distance(center, c.position)
+                    || crate::global::motion::GetDistanceObject(center, c.position, false)
                         > radius
                 {
                     return None;
@@ -205,7 +285,7 @@ impl PassiveObject {
             .map(|clip| {
                 let mut layer = clip.start(now, 0.)?;
                 if !layer.clock.clip.looping {
-                    layer.clock.phase_end = layer.clock.clip.frames.len().checked_sub(1);
+                    layer.clock.phase_end = GetAniFrameNumber(&layer.clock).checked_sub(1);
                 }
                 Ok(layer)
             })
@@ -233,7 +313,7 @@ impl PassiveObject {
         self.attack_enabled = self.remote;
         self.wave_area = Some(Box::new(Instance::Shock {
             target,
-            offset: RelativePosition::bind(self.position(), origin),
+            offset: crate::global::motion::moveWithParent(self.position(), origin),
             bonus,
             duration,
             hits: attacks,
@@ -379,17 +459,19 @@ impl PassiveObject {
             return (self.attack_enabled && self.device_contact(at)).then(||self.gravity_point(at[0]));
         }
         if self.attack_enabled && self.extruder_direct(id) {
-            let z=self.position()[2].clamp(at[2],at[2]+height.max(0));
-            return Some(crate::collision::CollisionBox::from_bounds([at[0],at[1],z,0,0,0]));
+            let z = GetZPos(self).clamp(at[2], at[2] + height.max(0));
+            return Some(crate::collision::CollisionBox::from_bounds([
+                at[0], at[1], z, 0, 0, 0,
+            ]));
         }
         if self.attack_enabled && self.typhoon_direct(id) {
-            return Some(crate::collision::CollisionBox::from_bounds([at[0],at[1],at[2]+height/2,0,0,0]));
+            return Some(crate::global::attack::GetBoundRect(at[0],at[1],at[2]+height/2));
         }
         let Some(Instance::Shock { target, .. }) = self.wave_area.as_deref() else {
             return None;
         };
         (self.attack_enabled && *target == id).then(|| {
-            crate::collision::CollisionBox::from_bounds([at[0], at[1], at[2] + height / 2, 0, 0, 0])
+            crate::global::attack::GetBoundRect(at[0], at[1], at[2] + height / 2)
         })
     }
 
@@ -399,8 +481,8 @@ impl PassiveObject {
         // 使用单次 ATK 副本，保留 13h、声音、STUCK 及原始武器和绝对伤害字段。
         if self.additional.fighter_hits.as_ref().is_some_and(|g| g.at_damage_limit(id)) {
             let mut attack=self.attack.clone()?;
-            attack.damage=0.;
-            attack.damage_reaction=0;
+            SetCurrentAttackPower(&mut attack, 0.);
+            SetCurrentAttackeDamageAct(&mut attack, 0);
             return Some(attack)
         }
         if self.fluore_first(id) {
@@ -421,7 +503,7 @@ impl PassiveObject {
             return None;
         };
         let mut attack = src.final_attack.clone();
-        attack.damage = self.level as f32;
+        SetCurrentAttackPower(&mut attack, self.level as f32);
         Some(attack)
     }
 
@@ -444,7 +526,7 @@ impl PassiveObject {
         alive: bool,
     ) -> Result<()> {
         let age = now.wrapping_sub(self.motion.spawn.at);
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         match (self.wave_area.as_deref_mut(), &self.definition.class) {
             (
                 Some(Instance::Shock {
@@ -506,8 +588,8 @@ impl PassiveObject {
                     self.animation = Some(main.clock);
                     self.scale_motion(self.body_scale())?;
                 } else if !*tail && finished {
-                    self.animation.as_mut().unwrap().seek_to_frame(2, now)?;
-                    self.animation.as_mut().unwrap().advance(now)?;
+                    SetAnimationCurrentTimeByFrame(self.animation.as_mut().unwrap(), 2, now)?;
+                    ProcAnimation(self.animation.as_mut().unwrap(), now)?;
                 }
             }
             (
@@ -568,25 +650,24 @@ impl PassiveObject {
                 let radius =
                     interpolate_range(*from as f32, *to as f32, age - *start, *until - *start)
                         as i32;
-                let (sin, cos) = ((*angle as i32) as f32).to_radians().sin_cos();
+                let (sin, cos) = crate::global::math::ToRadian((*angle as i32) as f32).sin_cos();
                 let dx = (cos * radius as f32) as i32;
                 self.motion.position[0] = (parent[0] + if *facing { dx } else { -dx }) as f32;
                 self.motion.position[1] = (parent[1] + (sin * radius as f32 * 0.29) as i32) as f32;
                 if *hit && finished {
                     *hit = false;
                     self.motion_path = None;
-                    self.animation = Some(CNRDAnimation::new(
+                    self.animation = Some(CreateAnimation(
                         self.definition
                             .basic
                             .clip
                             .clone()
                             .context("missing spin clip")?,
-                        now,
-                    )?);
-                    self.animation.as_mut().unwrap().advance(now)?;
+                        now)?);
+                    ProcAnimation(self.animation.as_mut().unwrap(), now)?;
                     self.attached = Self::spin_layers(&src.clips[..3], now)?;
-                    self.attached[0].clock.seek_to_frame(2, now)?;
-                    self.attached[0].clock.advance(now)?;
+                    SetAnimationCurrentTimeByFrame(&mut self.attached[0].clock, 2, now)?;
+                    ProcAnimation(&mut self.attached[0].clock, now)?;
                 }
                 if play {
                     self.class_sound("BOODONG_BALL");

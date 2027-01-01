@@ -188,7 +188,7 @@ fn hostile_apc_index(assets: &Assets, maps: &MapCatalog) -> Result<i32> {
 fn consumable_summons_enemy_gauge() -> Result<()> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client");
     let mut assets = Assets::open(&root)?;
-    let (mut scene, mut active) = meteor_test::setup(&mut assets, 0)?;
+    let (mut scene, mut active) = room_fixture_test::setup(&mut assets, 0)?;
     let maps = MapCatalog::load(&assets.pvf)?;
     scene.entry.release_loading()?;
     let index = hostile_apc_index(&assets, &maps)?;
@@ -205,7 +205,7 @@ fn consumable_summons_enemy_gauge() -> Result<()> {
     let before = r.hp.value;
     assert!(r.hit_enabled && r.damage_box_enabled);
     assert!(!r.resources.motions.current_frame().unwrap().damage_boxes.is_empty());
-    meteor_test::place_attack(&assets, &mut active, [x + 60, y])?;
+    room_fixture_test::place_attack(&assets, &mut active, [x + 60, y])?;
     // 本例验证成功命中，固定消除随机 STUCK，保留真实 ANI 相交、13 和扣血。
     active.player.runtime.resources.motions.attack.stuck = -100.;
     scene.attack_apcs(&mut active, 0)?;
@@ -253,7 +253,7 @@ fn vane_edge(
     let direction = if facing == MovementDirection::Right { 1 } else { -1 };
     target.resources.facing = facing;
     target.resources.motions.advance(now)?;
-    target.queue.enabled = !immune;
+    target.queue.setEnableChangeState(!immune);
     let left = target.resources.motions.current_frame().unwrap().damage_boxes.iter()
         .map(|b| b[0]).min().unwrap();
     p.runtime.resources.facing = facing;
@@ -261,7 +261,7 @@ fn vane_edge(
     let motions = &mut p.runtime.resources.motions;
     motions.attack.stuck = if stuck { 200. } else { -100. };
     let mut reach = None;
-    for frame in 0..motions.current().unwrap().1.clip.frames.len() {
+    for frame in 0..motions.getCurrentAnimation().unwrap().1.clip.frames.len() {
         motions.seek_frame(frame.try_into()?, now)?;
         motions.advance(now)?;
         for [x, _, _, w, _, _] in motions.current_attack_boxes() {

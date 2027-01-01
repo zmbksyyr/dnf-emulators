@@ -1,4 +1,10 @@
 //! 地下城独立构造器的受击、分段与控制端时钟。共用 13h、SET_STATE 和 17h。
+use crate::global::animation::{
+    AnimationSetPause, GetAniFrameNumber, GetAnimationFrameIndex, IsEnd, ProcAnimation,
+    SetAnimationCurrentTimeByFrame,
+};
+use crate::global::object::{GetXPos, GetZPos};
+use crate::global::status::IsSetActiveStatus;
 use super::*;
 use Breakable::*;
 
@@ -93,25 +99,27 @@ impl PassiveObject {
         let mut clock = self.animation.as_mut().context("missing rolling stone animation")?;
         if v == 0. {
             // 62E6F7、62E70E 停在当前画面，恢复 OBJ 的禁止通行，停车不换回左滚动作。
-            clock.set_paused(true, now)?;
+            AnimationSetPause(clock, true, now)?;
             self.pass_type.clone_from(&self.definition.document.pass_type);
             self.stop_object_loop();
             return Ok(());
         }
-        clock.set_paused(false, now)?;
-        clock.advance(now)?;
+        AnimationSetPause(clock, false, now)?;
+        ProcAnimation(clock, now)?;
         if (v > 0.) != rolling_right {
-            let reverse = clock.clip.frames.len() - 1 - clock.frame.context("missing stone frame")?;
+            let reverse = GetAniFrameNumber(clock)
+                - 1
+                - GetAnimationFrameIndex(clock).context("missing stone frame")?;
             // 62E7EC…62E808 两份 ANI 的 IMG 帧序相反，按旧帧的逆序下标定位。
             self.switch_map_motion((v > 0.).then_some(0), now)?;
             self.scale_motion(self.definition.document.int_data[7] as f32 * 0.01)?;
             clock = self.animation.as_mut().context("missing reversed stone animation")?;
-            clock.seek_to_frame(reverse.try_into()?, now)?;
-            self.pending_frames = clock.advance(now)?;
+            SetAnimationCurrentTimeByFrame(clock, reverse.try_into()?, now)?;
+            self.pending_frames = ProcAnimation(clock, now)?;
         }
         // 62E83F → 4A9DE0 改为 PASS ALL，62E864 → ADE170 直接以水平速率作为播放百分比。
         self.pass_type = None;
-        clock.change_speed(v.abs(), now)?;
+        clock.setSpeedRate(v.abs(), now)?;
         if !self.stage.looping {
             self.start_object_loop("TRAP_STONE_ROLLING_LOOP");
         }
@@ -253,11 +261,7 @@ impl PassiveObject {
                 Ok(false)
             }
             RollingStone => {
-                self.stage.mechanism.impact = if source_x <= self.position()[0] {
-                    1
-                } else {
-                    -1
-                };
+                self.stage.mechanism.impact = if source_x <= GetXPos(self) { 1 } else { -1 };
                 Ok(false)
             }
             _ => Ok(false),
@@ -474,7 +478,7 @@ impl PassiveObject {
                     self.switch_map_motion(Some(0), now)?;
                 } else if state == 3 {
                     let d = &self.definition.document.int_data;
-                    let x = self.position()[0];
+                    let x = GetXPos(self);
                     self.stage.device.targets = self
                         .device_targets(d[1], d[2])
                         .filter(|c| {
@@ -559,7 +563,7 @@ impl PassiveObject {
                             self.turn_spiner(self.position(), now)?;
                         }
                     }
-                    3 if !self.remote && self.animation.as_ref().is_some_and(|a| a.finished) => {
+                    3 if !self.remote && self.animation.as_ref().is_some_and(|a| IsEnd(a)) => {
                         self.turn_spiner(self.position(), now)?;
                     }
                     4 if !self.remote && elapsed > 5000 => self.stop_spiner(now)?,
@@ -568,9 +572,13 @@ impl PassiveObject {
                 // 630DF4 仅在旋转动作的当前帧为零时重启发射器，原点跟随移动中的机关。
                 let [x, y, _] = self.position();
                 if let Some(stream) = self.motion_emitters.first_mut() {
-                    stream.enabled = self.animation.as_ref().is_some_and(|a| a.frame == Some(0));
+                    stream.enabled = self
+                        .animation
+                        .as_ref()
+                        .is_some_and(|a| GetAnimationFrameIndex(a) == Some(0));
                     if stream.enabled {
-                        stream.restart_at([x, y, 0], now);
+                        crate::global::particle::RestartParticle(stream, now);
+                        crate::global::particle::SetCNRDObjectParticlePos(stream, [x, y, 0]);
                     }
                 }
             }
@@ -608,14 +616,14 @@ impl PassiveObject {
                     let facing = self
                         .device_targets(d[1], d[2])
                         .next()
-                        .map(|c| c.position[0] > self.position()[0]);
+                        .map(|c| c.position[0] > GetXPos(self));
                     if let Some(right) = facing {
                         self.motion.right = right;
                     }
                     self.stage.mechanism.started = true;
                 }
 
-                if self.position()[2] > 50 {
+                if GetZPos(self) > 50 {
                     self.motion.position[2] -= 10.;
                 }
                 if !self.remote && !self.stage.device.active && elapsed > d[3] {
@@ -628,7 +636,8 @@ impl PassiveObject {
                 if self.stage.device.active
                     && self.attached.is_empty()
                     && self.animation.as_ref().is_some_and(|a| {
-                        a.frame.is_some() && a.frame == a.clip.frames.len().checked_sub(2)
+                        GetAnimationFrameIndex(a).is_some()
+                            && GetAnimationFrameIndex(a) == GetAniFrameNumber(a).checked_sub(2)
                     })
                 {
                     self.attach_slots(now, &[(2, 0)])?;
@@ -638,7 +647,7 @@ impl PassiveObject {
                 }
                 if !self.remote
                     && self.stage.device.active
-                    && self.animation.as_ref().is_some_and(|a| a.finished)
+                    && self.animation.as_ref().is_some_and(|a| IsEnd(a))
                 {
                     self.device_state(3, vec![], now)?;
                     self.device_state(0, vec![], now)?;
@@ -691,13 +700,14 @@ impl ObjectWorld {
             {
                 continue;
             }
-            let mut slot = ActiveStatus::from_id(5)?.parameters(
+            let mut slot = ActiveStatus::Blind.parameters(
                 &actor.resources.statuses.table,
                 o.definition.document.int_data[4],
                 actor.queue.object_flags,
             );
             slot.probability = 100.;
-            actor.try_active_status(
+            IsSetActiveStatus(
+                actor,
                 &slot,
                 ActiveStatusSource {
                     identity: Some(o.local_identity()),
@@ -709,242 +719,5 @@ impl ObjectWorld {
     }
 }
 
-/// 从实际 OBJ 建立单个 MAP 实例，不绕过构造器或预填 HP。
 #[cfg(test)]
-fn device_fixture(pvf: &Archive, id: u32) -> Result<ObjectWorld> {
-    let mut world = ObjectWorld::default();
-    world.create_stationary(
-        ObjectDefinition::load(pvf, id)?.into(),
-        [300, 180, 0],
-        true,
-        1,
-        0,
-        (dnf_protocol::peer::MAP_OBJECT_NETWORK, Some(7)),
-    )?;
-    Ok(world)
-}
-
-/// 比较普通破坏、底座保留、破损保留、零段移除和特殊行回退。只对实际移除的行计数。
-#[test]
-fn breakable_independent_devices() -> Result<()> {
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    for (id, hp) in [
-        (262, 10),
-        (263, 10),
-        (264, 10),
-        (1017, 10),
-        (1018, 10),
-        (270, 400),
-        (804, 1),
-        (805, 1),
-        (840, 1),
-        (843, 1),
-        (1051, 1000),
-        (1064, 20000),
-        (832, 1000000),
-        (833, 1000000),
-        (837, 2000000),
-        (838, 200000),
-        (829, 900),
-        (817, 500),
-        (879, 100),
-        (880, 100),
-        (1016, 200000),
-        (1061, 10000),
-    ] {
-        let mut world = device_fixture(&pvf, id)?;
-        let o = &mut world.instances[0];
-        assert!(!o.damage_boxes().is_empty(), "OBJ {id}");
-        assert_eq!(o.hp, Some(hp), "OBJ {id}");
-        if matches!(id, 1017 | 1018) {
-            assert_eq!(o.attack.as_ref().unwrap().damage, 12.);
-            let original = o.damage_boxes().to_vec();
-            for speed in [200., -200., 200., -200.] {
-                o.roll(speed, 0)?;
-                assert_eq!(o.body_scale(), 0.65);
-            }
-            assert_eq!(o.damage_boxes(), original);
-        }
-        o.map_contact(false, true, 200, 1)?;
-        o.damage(if matches!(id, 879 | 880) { 1 } else { hp }, true, 1)?;
-        let retained = matches!(id, 804 | 805 | 840 | 1016 | 1061);
-        assert_eq!(o.dead, !retained, "OBJ {id}");
-        if retained && id != 1061 {
-            assert!(!o.damage_box_enabled, "OBJ {id}");
-        }
-        world.advance_on_map(2, [0; 3], true, None)?;
-        assert_eq!(
-            world.destroyed_map_objects.len(),
-            usize::from(!retained),
-            "OBJ {id}"
-        );
-    }
-    for (id, count) in [(258, 3), (799, 1)] {
-        let mut world = device_fixture(&pvf, id)?;
-        let o = &mut world.instances[0];
-        for hit in 1..=count {
-            assert!(o.map_contact(false, true, 200, hit)?);
-            assert_eq!(o.damage_box_enabled, hit < count);
-        }
-        assert!(!o.dead);
-    }
-    Ok(())
-}
-
-/// 62899B…628A42 只选矩形内面向眼睛的角色。两端共用同一个状态消费者。
-#[test]
-fn breakable_observer() -> Result<()> {
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let mut world = device_fixture(&pvf, 1051)?;
-    let mut scene = Vec::new();
-    for (id, x, y, right) in [
-        (1, 620, 300, false),
-        (2, 621, 180, false),
-        (3, 310, 180, true),
-        (4, 290, 180, true),
-        (5, 290, 301, true),
-        (6, 300, 180, true),
-    ] {
-        let mut c = world.instances[0].candidate();
-        c.key = Key::Character([0x111, id]);
-        c.network = Some([0x111, id]);
-        c.kind = Kind::Character(0);
-        c.position = [x, y, 0];
-        c.right = right;
-        c.team = Some(0);
-        scene.push(c);
-    }
-    world.install_map_control(scene.into(), false);
-    let o = &mut world.instances[0];
-    for state in [2, 3, 0] {
-        assert!(o.receive_device_state(state, &[], 1)?);
-    }
-    assert_eq!(o.stage.device.targets, [[0x111, 1], [0x111, 4]]);
-    assert!(o.receive_device_state(3, &[], 2).is_err());
-    Ok(())
-}
-
-/// 压力雷受击解除与成功踩中是两条路径。报警附层未播完不能提前创建子物件。
-#[test]
-fn breakable_pressure() -> Result<()> {
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let mut world = device_fixture(&pvf, 340)?;
-    let o = &mut world.instances[0];
-    assert!(o.device_attack() && !o.attack_boxes().is_empty());
-    o.complete_hit(false, true)?;
-    assert!(!o.dead && !o.device_attack() && o.attached.len() == 1);
-    o.advance_contact_device(0)?;
-    assert!(!o.stage.mechanism.started);
-    o.attached[0].clock.advance(1000)?;
-    o.advance_contact_device(1000)?;
-    assert!(o.dead && o.stage.mechanism.started);
-    let mut other = device_fixture(&pvf, 340)?;
-    let o = &mut other.instances[0];
-    assert!(o.trigger_contact(true, false, false, 1)?);
-    assert!(o.dead && !o.stage.mechanism.started);
-    Ok(())
-}
-
-/// 海草的受击许可和分段附层必须使用同一物件。三次生效后只保留底座。
-#[test]
-fn palace_object_grass() -> Result<()> {
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let mut world = device_fixture(&pvf, 258)?;
-    let o = &mut world.instances[0];
-    let mut attack =
-        crate::attack::AttackInfo::from_script(b"[hit info] `[blow]` `[no blood]` 0 1")?;
-    assert_eq!(o.native_defense_response(&attack).kind, 3);
-    attack.blood = true;
-    assert_eq!(o.native_defense_response(&attack).kind, 0);
-    for hit in 1..=3 {
-        assert_eq!(o.object_flags(), 0x221);
-        assert_eq!(o.attached.len(), 1);
-        assert_eq!(o.attached[0].layer, 100);
-        assert!(
-            o.attached[0]
-                .path
-                .ends_with(&format!("seagrassmagic{hit}.ani"))
-        );
-        o.outputs.clear();
-        assert!(o.map_contact(false, true, 200, hit)?);
-        assert!(o.outputs.iter().any(|(_, _, _, cmd)| matches!(cmd,
-            Command::Particle(path, [0, 0, 60]) if path.ends_with("seagrassdestroy.ptl"))));
-        assert!(
-            o.outputs
-                .iter()
-                .any(|(_, pos, _, cmd)| *pos == [300, 180, 0]
-                    && matches!(cmd,
-            Command::Particle(path, [0, 0, 0]) if path.ends_with("seagrassbubble.ptl")))
-        );
-    }
-    assert_eq!(o.object_flags(), 0x21);
-    assert!(o.animation_path().ends_with("seagrassbasestone.ani"));
-    assert!(o.attached.is_empty() && o.damage_boxes().is_empty() && !o.dead);
-    Ok(())
-}
-
-/// 对三种喷火方向验证发射原点、受击中断、已经产生的粒子及两次破损回调。
-#[test]
-fn palace_object_flame() -> Result<()> {
-    use crate::particle_scene::ParticleScene;
-    use dnf_protocol::peer::SET_STATE;
-    let pvf = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    for id in [1037, 1041, 1045] {
-        let mut world = device_fixture(&pvf, id)?;
-        let o = &mut world.instances[0];
-        o.bind_map_geometry(150, None);
-        assert!(o.target_controlled_field());
-        assert!(o.receive_device_state(3, &[], 0)?);
-        let sign = if o.motion.right { 1 } else { -1 };
-        let point = if id == 1045 {
-            [300 + 42 * sign, 181, 55]
-        } else {
-            [300 + 80 * sign, 181, 50]
-        };
-        assert_eq!(o.motion_emitters[0].point, point);
-        let mut particles = ParticleScene::default();
-        particles.advance(&pvf, &mut world, 0)?;
-        particles.advance(&pvf, &mut world, 100)?;
-        let emitted = particles.particles.len();
-        assert_ne!(emitted, 0);
-        let o = &mut world.instances[0];
-        o.damage(1, true, 101)?;
-        assert!(!o.stage.damaged && !o.device_attack() && o.motion_emitters.is_empty());
-        assert!(world.take_messages().iter().any(|m| m.opcode == SET_STATE
-            && SetStatePacket::decode_body(&m.body).is_ok_and(|p| p.state == 0)));
-        particles.advance(&pvf, &mut world, 200)?;
-        assert_eq!(particles.particles.len(), emitted);
-        let o = &mut world.instances[0];
-        let threshold = o.definition.document.int_data[8];
-        for amount in [o.hp.unwrap() - threshold, threshold] {
-            o.outputs.clear();
-            o.damage(amount, true, 201)?;
-            assert_eq!(
-                o.outputs
-                    .iter()
-                    .filter(|(_, _, _, cmd)| matches!(cmd,
-                Command::Particle(path, [0,0,120]) if path.ends_with("flamedragonheaddestroy.ptl")))
-                    .count(),
-                1
-            );
-            assert!(o.stage.damaged && !o.device_attack());
-        }
-        assert!(o.dead);
-    }
-    Ok(())
-}
+include!("dungeon_devices_test.rs");

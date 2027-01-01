@@ -1,4 +1,5 @@
 //! 4DEBA0、46BC10、46B7D0 的职业默认装备、实例属性和穿戴追加。
+use crate::global::object::getJob;
 mod gravity;
 mod repair;
 pub use repair::RepairQuote;
@@ -19,7 +20,12 @@ use dnf_pvf::{
 use super::item_cool_time::ItemCoolTime;
 use super::weapon::WeaponSubType;
 pub(crate) mod wear;
+
+/// 4DEB40 的第九槽保存实际武器，损坏时属性投影可以改用职业默认件。
+pub(super) const WEAPON_SLOT: usize = 9;
+
 #[cfg(test)]
+#[path = "equipment/weapon_test.rs"]
 mod weapon_tests;
 
 /// 4F7AB0、4D2CA9 按部位保存持续时间和截止时刻。背包换位和同部位的另一件装备共用记录。
@@ -119,7 +125,7 @@ impl EquipmentRules {
         let (id, upgrade, amplification, kind) = if let Some(item) = worn.iter().find(|item| item.slot == 9) {
             (item.id, item.attribute & 31, item.enhance_type, weapon.and_then(|p| p.sub_type))
         } else {
-            let id = default_weapon(player.skill_environment.job.try_into()?)?;
+            let id = default_weapon(getJob(&player.skill_environment).try_into()?)?;
             (id, 0, 0, catalog.get(id)?.parameters.as_deref().and_then(|p| p.sub_type))
         };
         player.runtime.resources.worn_weapon = kind.and_then(|value| {
@@ -275,17 +281,19 @@ impl EquipmentRules {
                 .apply(&mut fields, id, slot, instance.map_or(0, |i| i.additional))?;
             let ability = Ability::from_fields(&fields)?;
             if slot == 9 && let Some(actual) = item {
-                if instance.is_some() {
-                    result.weapon_strength=ability.values.get("[physical attack]").copied().unwrap_or_default();
-                    result.weapon_physical = ability.equipment_physical_attack.map_or(0, |row| row[0]);
-                } else if super::equipment_effects::attack::AttackInstances::uses_quick_slots(actual.id)
-                    || worn.iter().any(|v| v.slot==18 && v.id==24081) {
-                    // 4DEB40 只过滤默认实例。46B821 的破损替身不改写 +1DB0 所指的原件。
-                    let mut original = catalog.item_info(archive, actual.id)?;
-                    self.variation.apply(&mut original, actual.id, slot, actual.additional)?;
-                    result.weapon_strength=original.number("[physical attack]").unwrap_or_default();
-                    result.weapon_physical = original.number("[equipment physical attack]").unwrap_or_default();
-                }
+                // 4DEB40 只过滤默认实例。46B821 的破损替身不改写 +1DB0 所指的原件。
+                // 59F452、59F614 和 59F942 经 +44C(9) 查询同一个装备实例。
+                let original;
+                let weapon = if instance.is_some() {
+                    &ability
+                } else {
+                    let mut fields = catalog.item_info(archive, actual.id)?;
+                    self.variation.apply(&mut fields, actual.id, slot, actual.additional)?;
+                    original = Ability::from_fields(&fields)?;
+                    &original
+                };
+                result.weapon_strength = weapon.values.get("[physical attack]").copied().unwrap_or_default();
+                result.weapon_physical = weapon.equipment_physical_attack.map_or(0, |row| row[0]);
             }
             let mut attack = EquipmentAttackAbility::from_ability(slot, &ability);
             if let Some(p) = &equ.parameters {
@@ -596,11 +604,9 @@ impl EquipmentBonuses {
             super::equipment_effects::damage::HitConditions::collect(&self.effects, self.job);
         damage.skill_damage = self.skill_damage;
         damage.specific = super::equipment_effects::specific::Specific::new(
-            &self.worn_ids, &self.sets, self.weapon_physical, self.weapon_strength, self.job,
+            &self.worn_ids, &self.sets, self.modifiers[WEAPON_SLOT].item_index,
+            self.weapon_physical, self.weapon_strength, self.job,
         );
-        if self.worn_ids[18]==24081 {
-            damage.counter_weapon=Some([self.weapon_physical,self.weapon_strength]);
-        }
         damage.specific.bullet_guard=self.worn_ids[16]==20115 && resources.equipment_damage.specific.bullet_guard;
         resources.equipment_damage = damage;
     }
@@ -660,52 +666,5 @@ fn hp_change_rate(hp: i32, maximum: i32, [[x0, y0], [x1, y1]]: [[f32; 2]; 2]) ->
     value * 0.01
 }
 
-/// 原 45BFE5 的武器旁路经实际装备来源收集器验收，护甲与装扮沿用同一字段消费者。
 #[cfg(test)]
-#[test]
-fn noirpera_fighter_equipment_attack_pause_attribute()->Result<()> {
-    let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let pvf=Archive::open(root.join("dnf-client/Script.pvf"),&dnf_pvf::KeyMaterial::default())?;
-    let evidence:serde_json::Value=serde_json::from_slice(&std::fs::read(root.join("docs/pvf-script/evidence/fighter-melee.json"))?)?;
-    let actor=crate::jobs::player::PlayerCharacter::load_job(&pvf,1,[0.;3],0,0,60,2)?;
-    for row in evidence["equipment_hit_pause"].as_array().context("missing native equipment rows")? {
-        let mut ability=Ability::default();
-        ability.values.insert("[attack speed]".into(),row["amount"].as_i64().unwrap() as i32);
-        let mut bonuses=Bonuses::default();
-        bonuses.add_equipment(&ability,row["slot"].as_u64().unwrap() as u8)?;
-        let mut attributes=actor.runtime.attributes.clone();attributes.reset_values();
-        bonuses.apply(&mut attributes)?;
-        assert_eq!(attributes.attack_hit_pause_attribute,(row["result"].as_f64().unwrap() as f32),"{row}");
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-impl EquipmentRules {
-    /// 测试共用实际部位、耐久和套装检查。只提供编号，所有属性从当前 EQU 读取。
-    pub(crate) fn test_gear(
-        &self,
-        a: &Archive,
-        catalog: &Catalog,
-        job: u8,
-        ids: &[u32],
-    ) -> Result<EquipmentBonuses> {
-        let mut items = Vec::new();
-        for &id in ids {
-            let e = catalog.get(id)?;
-            items.push(EquippedItem {
-                id,
-                slot: e.slot,
-                additional: 0,
-                attribute: 0,
-                durability: e.max_durability.unwrap_or(1).try_into()?,
-                look: 0,
-                enchant: 0,
-                enhance_type: 0,
-                enhance_value: 0,
-                avatar_sockets: vec![],
-            });
-        }
-        self.collect(a, catalog, job, &items)
-    }
-}
+include!("equipment_test.rs");

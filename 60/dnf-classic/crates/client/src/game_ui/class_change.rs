@@ -1,4 +1,6 @@
 //! 9ED600 按城镇角色的职业变化类型创建 58 号窗口。展示数据不参与技能结算。
+use dnf_game::jobs::constants::job;
+use crate::global::window::OpenPopupWindow;
 use super::{GameUi, IRDWindow, WindowKind, skill_level, window};
 use crate::{
     assets::Assets,
@@ -65,15 +67,16 @@ impl CNRDClassChangeWindow {
     fn title(job: u8, grow: u8, awake: u8) -> (&'static str, i32) {
         let g = i32::from(grow);
         if awake == 0 {
-            return (CLASS, 4 + 4 * i32::from(if job == 5 { 2 } else { job }) + g);
+            let family = if i32::from(job) == job::AT_GUNNER { job::GUNNER } else { i32::from(job) };
+            return (CLASS, 4 + 4 * family + g);
         }
-        let frame = match (job, grow) {
-            (1, 2) => 17,
-            (1, 3) => 18,
-            (3, 4) => 26,
-            (4, _) => g + 18,
-            (5, 1) => 25,
-            (5, _) => g + 20,
+        let frame = match (i32::from(job), grow) {
+            (job::FIGHTER, job::fighter::STRIKER) => 17,
+            (job::FIGHTER, job::fighter::BRAWLER) => 18,
+            (job::MAGE, job::mage::WITCH) => 26,
+            (job::PRIEST, _) => g + 18,
+            (job::AT_GUNNER, job::gunner::RANGER) => 25,
+            (job::AT_GUNNER, _) => g + 20,
             _ => i32::from(job) * 4 + g,
         };
         (AWAKENING, frame)
@@ -262,8 +265,9 @@ impl GameUi {
         assets.mount("class-change-resources.json")?;
         let result = CNRDClassChangeWindow::read(assets, job, growth)?;
         let [cols, rows] = result.cells();
-        self.manager.open(
-            WindowKind::Popup(58),
+        OpenPopupWindow(
+            &mut self.manager,
+            58,
             [(640 - cols * 12) / 2, (480 - rows * 13) / 2],
         )?;
         self.class_change = Some(result);
@@ -393,68 +397,6 @@ impl GameUi {
         )
     }
 }
-/// 用当前客户端的 CHR、SKL 和图集实际渲染所有开放路线的首尾两屏。
-#[test]
-fn class_change_windows() -> Result<()> {
-    let mut assets =
-        Assets::open(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dnf-client"))?;
-    assets.load_chinese_numbered_strings()?;
-    GameUi::mount(&mut assets)?;
-    let mut font = Font::new(assets.font()?)?;
-    let mut ui = GameUi::default();
-    let mut count = 0;
-    for job in 0..6 {
-        for grow in 1..=4 {
-            if job == 4 && grow == 4 {
-                continue;
-            }
-            for growth in [grow, grow | 0x10] {
-                ui.open_class_change(&mut assets, job, growth)
-                    .with_context(|| format!("job {job}, growth {growth}"))?;
-                let view = ui.class_change.as_ref().unwrap();
-                let end = (3 * view.rows() - 18).max(0);
-                assert!(!view.groups[0].is_empty(), "{job} {growth}");
-                for skill in view.groups.iter().flatten() {
-                    assets
-                        .sprite(&skill.icon.0, skill.icon.1)
-                        .with_context(|| skill.name.clone())?;
-                }
-                for row in (0..=end).filter(|&i| i == 0 || i == end) {
-                    ui.reward_events(&[UiEvent {
-                        control: ControlId(0),
-                        name: "class-change:scroll".into(),
-                        kind: EventKind::ValueChanged(row as _),
-                        window_generation: None,
-                    }])?;
-                    let mut scene = Scene::from_document(
-                        "town",
-                        dnf_pvf::ui::Document {
-                            encoding: "utf-8-bom",
-                            controls: vec![],
-                        },
-                        &mut assets,
-                    )?;
-                    let w = ui
-                        .manager
-                        .visible()
-                        .find(|w| w.kind == WindowKind::Popup(58))
-                        .unwrap();
-                    ui.draw_class_change(&mut scene, &mut assets, &mut font, w)?;
-                    scene.find("class-change:accept")?;
-                    assert_eq!(scene.find("class-change:scroll").is_ok(), end > 0);
-                    window::snapshot(
-                        &mut scene,
-                        &mut assets,
-                        &mut font,
-                        &format!("class-{job}-{growth}-{row}"),
-                    )?;
-                }
-                assert!(ui.key("Escape")?);
-                assert!(ui.manager.find(WindowKind::Popup(58)).is_none());
-                count += 1;
-            }
-        }
-    }
-    assert_eq!(count, 46);
-    Ok(())
-}
+
+#[cfg(test)]
+include!("class_change_test.rs");

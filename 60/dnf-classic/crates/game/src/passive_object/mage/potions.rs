@@ -1,4 +1,15 @@
 //! CNAcidCloud、CNAcidCloudThunder、CNLavaPotionPassive 和 CNLavaPotionThrowPassive。
+
+const LAVA_START: u8 = 0;
+const LAVA_APPEAR: u8 = 1;
+const LAVA_ACTIVE: u8 = 2;
+const LAVA_DISAPPEAR: u8 = 3;
+
+use crate::jobs::constants::mage as skill_id;
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::animation::{GetAnimationFrameIndex, IsEnd};
+use crate::global::attack::SetCurrentAttackPower;
+use crate::global::skill::{GetIntData, GetSkill, GetSkillLevel};
 use super::*;
 use crate::{
     character::equipment_effects::{AuraActor, AuraChanges, AuraSource, CNRDAuraModule},
@@ -25,10 +36,10 @@ impl PotionDefinition {
         names: &[String],
     ) -> Result<Arc<Self>> {
         let (count, indices): (_, &[u32]) = match id {
-            23041 => (5, &[23042]),
-            23042 => (2, &[]),
-            23044 => (9, &[]),
-            23046 => (1, &[23044, 23045]),
+            23041 => (5, &[ObjectWorld::ACID_CLOUD_THUNDER]),
+            ObjectWorld::ACID_CLOUD_THUNDER => (2, &[]),
+            ObjectWorld::LAVA_POTION => (9, &[]),
+            23046 => (1, &[ObjectWorld::LAVA_POTION, ObjectWorld::LAVA_POTION_EXPLOSION]),
             _ => unreachable!(),
         };
         ensure!(names.len() == count, "invalid potion motion list");
@@ -51,7 +62,7 @@ impl PotionDefinition {
                 "acidraindrop",
                 "smoke",
             ] {
-                d.emitters.push(GraphicSource::load(
+                d.emitters.push(crate::global::particle::CreateParticleCreater(
                     a,
                     &format!("passiveobject/character/mage/particle/{name}.ptl"),
                 )?);
@@ -119,45 +130,41 @@ pub(in crate::passive_object) enum Potion {
 
 /// 原 4770B0 / 477160 用负的点数改变攻击、移动或抗性。
 fn loss(kind: i32, value: i32) -> ChangeStatus {
-    ChangeStatus {
-        kind,
-        percent: false,
-        value: -value as f32,
-    }
+    crate::global::status::CreateChangeStatus(kind, false, -value as f32)
 }
 
 /// 69C108…69C3E4 落地回查技能和亲和。原生命中频率、伤害和三列范围附加不随投掷器档位重新抽签。
 fn lava_data(src: &mut SkillSource<'_>, grade: u8) -> Result<Vec<u8>> {
-    let s = src.skills.skills.get(&101).context("missing lava source")?;
-    let extra = if src.skills.skills.get(&88).is_some_and(|s| s.level > 0) {
-        src.level(88, 6)
+    let s = GetSkill(src.skills, crate::jobs::constants::mage::LAVA_POTION).context("missing lava source")?;
+    let extra = if GetSkillLevel(src.skills, crate::jobs::constants::mage::FRIENDLY_JOL) > 0 {
+        src.level(skill_id::FRIENDLY_JOL, 6)
     } else {
         0
     };
     let mut bytes = Vec::new();
     for v in [
-        src.level(101, 0).wrapping_add(extra),
-        s.static_data(7, Some(src.modifier)),
-        src.level(101, 1),
+        src.level(skill_id::LAVA_POTION, 0).wrapping_add(extra),
+        GetIntData(s, 7, Some(src.modifier)),
+        src.level(skill_id::LAVA_POTION, 1),
     ] {
         bytes.extend((v as u16).to_le_bytes());
     }
     bytes.push(grade);
     let size = if grade == 1 {
-        s.static_data(8, Some(src.modifier))
+        GetIntData(s, 8, Some(src.modifier))
     } else {
-        src.level(101, 3)
+        src.level(skill_id::LAVA_POTION, 3)
     };
     bytes.extend((size as u16).to_le_bytes());
     if grade == 2 {
-        bytes.extend((src.level(101, 4) as f32 * 0.1_f32).to_le_bytes());
-        bytes.extend((src.level(101, 5) as f32).to_le_bytes());
+        bytes.extend((src.level(skill_id::LAVA_POTION, 4) as f32 * 0.1_f32).to_le_bytes());
+        bytes.extend((src.level(skill_id::LAVA_POTION, 5) as f32).to_le_bytes());
         for n in 6..=10 {
-            bytes.extend((src.level(101, n) as u16).to_le_bytes());
+            bytes.extend((src.level(skill_id::LAVA_POTION, n) as u16).to_le_bytes());
         }
     }
     for n in 11..=13 {
-        bytes.extend((src.level(101, n) as u16).to_le_bytes());
+        bytes.extend((src.level(skill_id::LAVA_POTION, n) as u16).to_le_bytes());
     }
     Ok(bytes)
 }
@@ -175,8 +182,8 @@ impl PassiveObject {
                 d.phase(self, None, &[(3, 1)], 1., now)?;
                 self.class_sound("ACIDCLOUD_CREATE");
             }
-            23042 => d.phase(self, None, &[(0, 1), (1, -1)], 1., now)?,
-            23044 => d.phase(self, None, &[(0, 1)], 1., now)?,
+            ObjectWorld::ACID_CLOUD_THUNDER => d.phase(self, None, &[(0, 1), (1, -1)], 1., now)?,
+            ObjectWorld::LAVA_POTION => d.phase(self, None, &[(0, 1)], 1., now)?,
             _ => {}
         }
         Ok(())
@@ -196,7 +203,7 @@ impl PassiveObject {
                     received: 0,
                 }
             }
-            23042 => {
+            ObjectWorld::ACID_CLOUD_THUNDER => {
                 self.attack.as_mut().context("missing thunder ATK")?.damage = f32::from(r.u16()?);
                 Potion::Thunder
             }
@@ -206,7 +213,7 @@ impl PassiveObject {
                 let bounds = [i32::from(r.u16()?), i32::from(r.u16()?)];
                 let search = IntervalTimer::new(r.u16()?.into(), -1, true, false);
                 let attack = self.attack.as_mut().context("missing cloud ATK")?;
-                attack.damage = f32::from(r.u16()?);
+                SetCurrentAttackPower(attack, f32::from(r.u16()?));
                 let hit = IntervalTimer::new(r.u16()?.into(), -1, true, false);
                 let grade = r.u8()?;
                 ensure!(grade <= 2, "invalid cloud grade");
@@ -232,11 +239,11 @@ impl PassiveObject {
                     flash: None,
                 }
             }
-            23044 => {
+            ObjectWorld::LAVA_POTION => {
                 let duration = i32::from(r.u16()?);
                 let timer = IntervalTimer::new(r.u16()?.into(), -1, true, false);
                 let attack = self.attack.as_mut().context("missing lava ATK")?;
-                attack.damage = f32::from(r.u16()?);
+                SetCurrentAttackPower(attack, f32::from(r.u16()?));
                 let grade = r.u8()?;
                 ensure!(matches!(grade, 1 | 2), "invalid lava grade");
                 let size = i32::from(r.u16()?);
@@ -253,9 +260,9 @@ impl PassiveObject {
                     }
                 }
                 let changes = [
-                    loss(11, r.u16()?.into()),
-                    loss(8, r.u16()?.into()),
-                    loss(20, r.u16()?.into()),
+                    loss(stat::MOVE_SPEED, r.u16()?.into()),
+                    loss(stat::JUMP_POWER, r.u16()?.into()),
+                    loss(stat::FIRE_RESISTANCE, r.u16()?.into()),
                 ];
                 let aura = CNRDAuraModule::new(
                     ItemAura {
@@ -271,7 +278,7 @@ impl PassiveObject {
                     layer.scale = scale;
                 }
                 Potion::Lava {
-                    phase: 0,
+                    phase: LAVA_START,
                     duration,
                     timer,
                     scale,
@@ -299,7 +306,11 @@ impl PassiveObject {
         // 68748C → 578FA4 查 FD63D8[A6]，同类别上限为三。
         Some((
             *duration,
-            vec![loss(4, *a), loss(5, *b), loss(21, *c)],
+            vec![
+                loss(stat::PHYSICAL_ATTACK, *a),
+                loss(stat::PHYSICAL_DEFENSE, *b),
+                loss(stat::WATER_RESISTANCE, *c),
+            ],
             (0xa6, 3),
         ))
     }
@@ -330,7 +341,7 @@ impl PassiveObject {
             excluded: false,
         };
         let Some(Potion::Lava {
-            phase: 2,
+            phase: LAVA_ACTIVE,
             aura,
             changes,
             ..
@@ -403,7 +414,7 @@ impl PassiveObject {
             [
                 x.wrapping_add(if self.motion.right { 160 } else { -160 }),
                 y.wrapping_add(15),
-                z.wrapping_add(if definition.index == 23045 { 30 } else { 0 }),
+                z.wrapping_add(if definition.index == ObjectWorld::LAVA_POTION_EXPLOSION { 30 } else { 0 }),
             ]
         });
         Creation {
@@ -467,7 +478,7 @@ impl PassiveObject {
         let d = d.clone();
         let controls = self.native_controls();
         let age = now.wrapping_sub(self.motion.spawn.at);
-        let finished = self.animation.as_ref().is_some_and(|a| a.finished);
+        let finished = self.animation.as_ref().is_some_and(|a| IsEnd(a));
         let pos = self.position();
         let mut state = self.mage_potion.take().unwrap();
         match state.as_mut() {
@@ -502,12 +513,12 @@ impl PassiveObject {
                         .enumerate()
                     {
                         let z = if i == 0 { pos[2] - height } else { 0 };
-                        self.motion_emitters.push(MotionEmitter::new(
+                        crate::global::particle::AddParticleObject(MotionEmitter::new(
                             emitter,
                             [pos[0], pos[1], z],
                             1.,
                             now,
-                        ));
+                        ), &mut self.motion_emitters);
                     }
                 } else if *running {
                     if let Some((point, slot)) = *spark {
@@ -515,7 +526,7 @@ impl PassiveObject {
                             if !self
                                 .attached
                                 .iter()
-                                .any(|l| d.etc[i].owns(&l.clock) && !l.clock.finished)
+                                .any(|l| d.etc[i].owns(&l.clock) && !IsEnd(&l.clock))
                             {
                                 *flash = Some(now);
                                 self.class_sound("THUNDERC_LIGHTNING");
@@ -533,7 +544,7 @@ impl PassiveObject {
                             *spark = None;
                         }
                     } else {
-                        if search.check(age)
+                        if search.isOnEvent(age)
                             && *grade == 2
                             && let Some(target) = self.cloud_target(*bounds)
                         {
@@ -547,7 +558,7 @@ impl PassiveObject {
                             self.class_sound("THUNDERC_ELEC_HIT");
                             *spark = Some((target, slot));
                         }
-                        if hit.check(age) {
+                        if hit.isOnEvent(age) {
                             self.history.reset_for_attack();
                         }
                     }
@@ -569,33 +580,33 @@ impl PassiveObject {
                 timer,
                 ..
             } => match *phase {
-                0 | 1 => {
-                    if *phase == 0
+                LAVA_START | LAVA_APPEAR => {
+                    if *phase == LAVA_START
                         && self
                             .animation
                             .as_ref()
-                            .and_then(|a| a.frame)
+                            .and_then(|a| GetAnimationFrameIndex(a))
                             .is_some_and(|i| i > 2)
                     {
-                        *phase = 1;
+                        *phase = LAVA_APPEAR;
                         self.class_sound("LAVA_MEDICINE_CREATE");
                         d.phase(self, None, &[(3, -2), (4, -1)], *scale, now)?;
                     }
                     if finished {
-                        *phase = 2;
+                        *phase = LAVA_ACTIVE;
                         let ground = std::mem::take(&mut self.attached);
                         d.phase(self, Some(1), &[(2, 1)], *scale, now)?;
                         self.attached
                             .extend(ground.into_iter().filter(|a| a.layer < 0));
                     }
                 }
-                2 if age >= *duration => {
-                    *phase = 3;
+                LAVA_ACTIVE if age >= *duration => {
+                    *phase = LAVA_DISAPPEAR;
                     self.class_sound("LAVA_MEDICINE_DISAPPEARANCE");
                     d.phase(self, Some(5), &[(6, 1), (7, -2), (8, -1)], *scale, now)?;
                 }
-                2 if timer.check(age) => self.history.reset_for_attack(),
-                3 if controls && finished => self.destroy()?,
+                LAVA_ACTIVE if timer.isOnEvent(age) => self.history.reset_for_attack(),
+                LAVA_DISAPPEAR if controls && finished => self.destroy()?,
                 _ => {}
             },
             _ => {}
@@ -606,6 +617,10 @@ impl PassiveObject {
 }
 
 impl ObjectWorld {
+    pub(crate) const ACID_CLOUD_THUNDER: u32 = 23042;
+    pub(crate) const LAVA_POTION: u32 = 23044;
+    pub(crate) const LAVA_POTION_EXPLOSION: u32 = 23045;
+
     /// 先核对控制席和存活父实例，再以该实例已收的档位及当前技能值校验子 15。失败档的两份爆炸分别核销。
     pub(crate) fn receive_potion_child<const N: usize>(
         &mut self,

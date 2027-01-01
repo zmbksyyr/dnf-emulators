@@ -56,7 +56,7 @@ impl InheritedAttack {
             level,
             strength,
             intelligence,
-            weapon_attack: attributes.weapon_attack.map(|v| v.integer().max(-1500) as f32),
+            weapon_attack: attributes.weapon_attack.map(|v| v.integer().max(crate::character::attributes::MIN_COMBAT_STAT) as f32),
             attack_bonus_percent: attributes.attack_bonus_percent,
             armor_ignore_attack: attributes.armor_ignore_attack,
         })
@@ -191,11 +191,11 @@ impl DefenderDamageProperties {
             flags,
             level,
             [vitality, spirit],
-            attributes.equipment_defense.map(|v| v.integer().max(-1500)),
+            attributes.equipment_defense.map(|v| v.integer().max(crate::character::attributes::MIN_COMBAT_STAT)),
         );
         let mut elemental_resistance = [0; 4];
         for (index, value) in elemental_resistance.iter_mut().enumerate() {
-            if attack.is_none_or(|a| a.elemental_properties.contains(&(index as i32))) {
+            if attack.is_none_or(|a| a.isValidElement(index as i32)) {
                 *value = attributes.integer(dnf_pvf::character::ATTRIBUTE_TAGS[6 + index])?;
             }
         }

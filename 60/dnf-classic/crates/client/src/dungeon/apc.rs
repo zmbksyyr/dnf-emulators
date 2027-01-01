@@ -1,4 +1,5 @@
 //! 地图 APC 和队伍角色共用攻击帧、命中历史及目标控制端的 HP 结算。
+use dnf_game::global::object::IsMyControlObject;
 use super::*;
 #[cfg(test)]
 mod views_test;
@@ -11,6 +12,7 @@ mod firewitch_test;
 #[cfg(test)]
 mod enhanced_test;
 #[cfg(test)]
+#[path = "apc/network_audit_test.rs"]
 mod network_audit;
 #[cfg(test)]
 mod gunner_test;
@@ -60,28 +62,16 @@ impl ActorView {
 
 /// 51D914 的一般接触看攻击者，指定由目标提交的场地则由受体控制者扫描。
 fn checks_contacts(source: &PlayerCharacter, target: &PlayerCharacter) -> bool {
-    source.runtime.controlling || target.runtime.controlling
-        && target.runtime.network_identity.is_some_and(|id| {
-            source.smasher_target()==Some(id) || source.objects.instances.iter().any(|o| !o.dead && !o.triggered_contact()
-                && o.target_controls_contact(id))
-        })
-}
-
-#[cfg(test)]
-/// 接收包只匹配已有对象。发起时不能因受体有场地判定权而扫描远端主体和普通子弹。
-pub(super) fn contacts(
-    score: Option<&mut dnf_game::dungeon::score::Score>,
-    source: &mut PlayerCharacter,
-    target: &mut PlayerCharacter,
-    rules: &DamageRules,
-    last: &mut Option<i32>,
-    stuck: &mut i32,
-    direct: Option<CollisionBox>,
-    received: Option<&HitPacket>,
-    now: i32,
-    effects: &mut Vec<dnf_game::combat::hit_effect::HitEffect>,
-) -> Result<Vec<HitPacket>> {
-    team_contacts([0,1],score,source,target,rules,last,stuck,direct,received,now,effects)
+    IsMyControlObject(&source.runtime)
+        || IsMyControlObject(&target.runtime)
+            && target.runtime.network_identity.is_some_and(|id| {
+                source.smasher_target() == Some(id)
+                    || source
+                        .objects
+                        .instances
+                        .iter()
+                        .any(|o| !o.dead && !o.triggered_contact() && o.target_controls_contact(id))
+            })
 }
 
 /// 4FB700 在请求 13 及回放前按真实来源分别应用关系附加，保留同队 APC 的实际组号。
@@ -150,11 +140,21 @@ fn team_contacts(
                 packet.clone()
             } else {
                 // 75DB6E 的虎袭只放行已确认受体的直击，旁边的角色与其他物件仍走原控制端。
-                let thrown=object.is_none() && direct.is_some() && target.runtime.controlling
-                    && source.smasher_target().is_some_and(|id|Some(id)==target.runtime.network_identity);
-                if !source.runtime.controlling && !thrown && !object.as_deref().is_some_and(|o| {
-                    target.runtime.network_identity.is_some_and(|id| o.target_controls_contact(id))
-                }) {
+                let thrown = object.is_none()
+                    && direct.is_some()
+                    && IsMyControlObject(&target.runtime)
+                    && source
+                        .smasher_target()
+                        .is_some_and(|id| Some(id) == target.runtime.network_identity);
+                if !IsMyControlObject(&source.runtime)
+                    && !thrown
+                    && !object.as_deref().is_some_and(|o| {
+                        target
+                            .runtime
+                            .network_identity
+                            .is_some_and(|id| o.target_controls_contact(id))
+                    })
+                {
                     continue;
                 }
                 native=object.as_deref().is_some_and(|o|o.native_contact_only());
@@ -219,7 +219,7 @@ pub(super) enum Exchange<'a> {
 /// 与抓取、直接通知共用 APC 敌我规则。
 pub(super) fn enemies(a: &Apc, actor: &PlayerCharacter) -> bool {
     if actor.runtime.regeneration_scene.pvp_elapsed_ms.is_some() {
-        actor.runtime.pvp_group.is_some_and(|group| a.team != group)
+        actor.runtime.pvp_hit_group().is_some_and(|group| a.team != group)
     } else { a.hostile() }
 }
 
@@ -270,7 +270,13 @@ pub(super) fn exchange(
             effects,
         )?;
         if hits.iter().any(|p| !p.stuck) {
-            party_hit::projectile_contacts(actor, &hits, a.master, a.player.runtime.controlling, now)?;
+            party_hit::projectile_contacts(
+                actor,
+                &hits,
+                a.master,
+                IsMyControlObject(&a.player.runtime),
+                now,
+            )?;
             a.killer = actor.runtime.network_identity.map(|id| id[1]);
             a.event(actor, previous, true, false, now)?;
         }
@@ -295,8 +301,11 @@ pub(super) fn exchange(
         )?;
         if outgoing.iter().any(|p| !p.stuck) {
             party_hit::projectile_contacts(
-                &mut a.player, &outgoing, actor.runtime.network_identity.map(|id| id[1]),
-                actor.runtime.controlling, now,
+                &mut a.player,
+                &outgoing,
+                actor.runtime.network_identity.map(|id| id[1]),
+                IsMyControlObject(&actor.runtime),
+                now,
             )?;
             a.event(actor, previous, false, true, now)?;
         }
@@ -326,7 +335,7 @@ pub(super) fn apc_contacts(
             if !checks_contacts(&source.player, &target.player) { return Ok(Vec::new()); }
             (direct, None)
         }
-        Exchange::Received(_) if source.player.runtime.controlling => return Ok(Vec::new()),
+        Exchange::Received(_) if IsMyControlObject(&source.player.runtime) => return Ok(Vec::new()),
         Exchange::Target(packet) | Exchange::Received(packet) => (None, Some(packet)),
     };
     if source.player.runtime.hp.dead || target.player.runtime.hp.dead
@@ -339,7 +348,11 @@ pub(super) fn apc_contacts(
         &mut target.last_hit, &mut target.last_stuck, direct, received, now, effects)?;
     if hits.iter().any(|p| !p.stuck) {
         party_hit::projectile_contacts(
-            &mut source.player, &hits, target.master, target.player.runtime.controlling, now,
+            &mut source.player,
+            &hits,
+            target.master,
+            IsMyControlObject(&target.player.runtime),
+            now,
         )?;
         target.killer = Some(source.identity()[1]);
         target.event(&source.player, previous, true, false, now)?;
@@ -543,3 +556,6 @@ impl DungeonScene {
         Ok(Some(accepted))
     }
 }
+
+#[cfg(test)]
+include!("apc_test.rs");

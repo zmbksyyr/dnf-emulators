@@ -1,4 +1,5 @@
 //! 组队、决斗共用角色命中回调。决斗普通碰撞由受击端发出，指定直击由各自的动作入口发出。
+use dnf_game::global::object::{GetDirection, IsMyControlObject, getJob};
 use super::*;
 use crate::actor_hit::{attempt_player_hit, checked_object_hit};
 use dnf_game::{
@@ -87,28 +88,71 @@ impl crate::actor_hit::Impacts {
 
 impl DungeonScene {
     /// 骑士的指定命中由原控制席创建，所有角色共用即时攻击与 13/14 消费者。
-    pub(super) fn native_contacts(&mut self, local:&mut ActiveCharacter, pvf:&dnf_pvf::Archive)->Result<()> {
-        let pending=local.player.runtime.appendages.take_revenge().into_iter()
-            .chain(self.combat.battle.apcs.iter_mut().filter(|a|a.player.runtime.controlling)
-                .filter_map(|a|a.player.runtime.appendages.take_revenge())).collect::<Vec<_>>();
-        for p in pending {self.immediate_attack(local,pvf,p)?;}
-        let net=dnf_protocol::peer::passive_network(self.local_seat.unwrap_or_default());
-        for (mut p,stats) in self.combat.battle.take_native_contacts() {
-            p.identity=[net,local.player.objects.allocate_id()?];
-            let directed=self.combat.battle.timed_fire_contact(&p);
-            if let Some(target)=self.combat.battle.monsters.iter().find(|m|m.identity()==p.target) {
-                let right=!directed || target.right;
-                if let Some(hit)=self.combat.battle.native_immediate_monster(pvf,&mut local.player,local.actor_id,p.clone(),None,right)? {
-                    self.outgoing.push(p.directed_message(right.into()));self.outgoing.push(dnf_protocol::peer::ObjectMessage::Hit(hit).message()?);
+    pub(super) fn native_contacts(
+        &mut self,
+        local: &mut ActiveCharacter,
+        pvf: &dnf_pvf::Archive,
+    ) -> Result<()> {
+        let pending = local
+            .player
+            .runtime
+            .appendages
+            .take_revenge()
+            .into_iter()
+            .chain(
+                self.combat
+                    .battle
+                    .apcs
+                    .iter_mut()
+                    .filter(|a| IsMyControlObject(&a.player.runtime))
+                    .filter_map(|a| a.player.runtime.appendages.take_revenge()),
+            )
+            .collect::<Vec<_>>();
+        for p in pending {
+            self.immediate_attack(local, pvf, p)?;
+        }
+        let net = dnf_protocol::peer::passive_network(self.local_seat.unwrap_or_default());
+        for (mut p, stats) in self.combat.battle.take_native_contacts() {
+            p.identity = [net, local.player.objects.allocate_id()?];
+            let directed = self.combat.battle.timed_fire_contact(&p);
+            if let Some(target) = self
+                .combat
+                .battle
+                .monsters
+                .iter()
+                .find(|m| m.identity() == p.target)
+            {
+                let right = !directed || target.right;
+                if let Some(hit) = self.combat.battle.native_immediate_monster(
+                    pvf,
+                    &mut local.player,
+                    local.actor_id,
+                    p.clone(),
+                    None,
+                    right,
+                )? {
+                    self.outgoing.push(p.directed_message(right.into()));
+                    self.outgoing
+                        .push(dnf_protocol::peer::ObjectMessage::Hit(hit).message()?);
                 }
                 continue;
             }
-            let target=std::iter::once(&mut local.player).chain(self.others.iter_mut().map(|m|&mut m.active.player))
-                .chain(self.combat.battle.apcs.iter_mut().map(|a|&mut a.player))
-                .find(|t|t.runtime.network_identity==Some(p.target));
-            if let Some(target)=target {
-                let right=!directed || target.runtime.resources.facing==dnf_game::character::movement::MovementDirection::Right;
-                self.impacts.status_hit(pvf,&local.rules,None,target,crate::actor_hit::StatusHit::Native(p,stats,None,right),&mut self.outgoing)?;
+            let target = std::iter::once(&mut local.player)
+                .chain(self.others.iter_mut().map(|m| &mut m.active.player))
+                .chain(self.combat.battle.apcs.iter_mut().map(|a| &mut a.player))
+                .find(|t| t.runtime.network_identity == Some(p.target));
+            if let Some(target) = target {
+                let right = !directed
+                    || GetDirection(&target.runtime.resources)
+                        == dnf_game::character::movement::MovementDirection::Right;
+                self.impacts.status_hit(
+                    pvf,
+                    &local.rules,
+                    None,
+                    target,
+                    crate::actor_hit::StatusHit::Native(p, stats, None, right),
+                    &mut self.outgoing,
+                )?;
             }
         }
         Ok(())
@@ -197,7 +241,7 @@ impl DungeonScene {
         // 527C00、526D10 的即时对象由目标控制端创建。灼伤复用怪物和角色的范围筛选。
         for a in &mut self.combat.battle.apcs {
             for attack in std::mem::take(&mut a.player.runtime.resources.statuses.attacks) {
-                if !a.player.runtime.controlling || a.acknowledged {
+                if !IsMyControlObject(&a.player.runtime) || a.acknowledged {
                     continue;
                 }
                 if let StatusAttack::Burn {
@@ -301,72 +345,6 @@ impl DungeonScene {
         Ok(())
     }
 
-    /// 单元测试以显式接触框模拟允许命中友方的攻击。收发双方使用相同输入，不能由网络提供伤害或 ATK。
-    #[cfg(test)]
-    pub(crate) fn fixture_hit(&mut self, local: &mut ActiveCharacter, send: bool) -> Result<()> {
-        use dnf_game::{
-            attack::AttackInfo, character::active_status::ActiveStatus, collision::CollisionBox,
-        };
-        let member = self.others.first_mut().context("missing fixture target")?;
-        let (source, target) = if send {
-            (local, &mut member.active)
-        } else {
-            (&mut member.active, local)
-        };
-        let r = &mut source.player.runtime;
-        let mut info = AttackInfo {
-            attack_friend: true,
-            absolute_damage: 9,
-            damage_reaction: 0,
-            ..Default::default()
-        };
-        let slot = ActiveStatus::Slow.parameters(
-            &r.resources.statuses.table,
-            5,
-            target.player.runtime.queue.object_flags,
-        );
-        info.active_status[0] = slot;
-        info.active_status[0].probability = 100.;
-        r.resources.motions.attack = info;
-        if send {
-            let contact = CollisionBox {
-                origin: target.player.runtime.position().map(|v| v as f32),
-                size: [1.; 3],
-            };
-            let mut clock = r.damage.clock;
-            let p = attempt_player_hit(
-                &mut source.player,
-                &mut target.player,
-                None,
-                Some(contact),
-                [0, 0],
-                crate::actor_hit::HitTiming {
-                    last_hit: None,
-                    last_stuck: &mut member.last_stuck,
-                    clock: &mut clock,
-                },
-            )?
-            .context("test dispatch failed")?;
-            let result = receive_party_hit(
-                &p,
-                &mut source.player,
-                &mut target.player,
-                &source.rules,
-                None,
-            )?;
-            ensure!(
-                result.received && result.report.is_none(),
-                "remote calculated HP"
-            );
-            self.impacts.pending.extend(result.effect);
-            self.outgoing.push(PeerMessage {
-                kind: 2,
-                opcode: HIT,
-                body: p.encode_body(),
-            });
-        }
-        Ok(())
-    }
     /// 来源和伤害归属分别解析，允许已经回收的投射物保留合法的发射者。
     pub(super) fn status_source(
         &self,
@@ -708,7 +686,7 @@ impl DungeonScene {
             };
             let mut ctx = super::equipment::attack_context(&member.active, &attack);
             ctx.record_character(
-                local.player.skill_environment.job,
+                getJob(&local.player.skill_environment),
                 local.player.runtime.action.current_attack_skill,
             );
             ctx.counter = counter;
@@ -959,12 +937,12 @@ impl DungeonScene {
         let mut ctx = super::equipment::attack_context(actor, attack);
         if actor.player.runtime.network_identity == Some(packet.attacker) {
             ctx.record_character(
-                actor.player.skill_environment.job,
+                getJob(&actor.player.skill_environment),
                 actor.player.runtime.action.current_attack_skill,
             );
         }
         let before_hit = target.player.runtime.hp.value;
-        let controlled = target.player.runtime.controlling;
+        let controlled = IsMyControlObject(&target.player.runtime);
         if self.pvp.as_ref().is_some_and(|p| target.player.runtime.hp.dead || !p.live(sender)
             || !p.hittable(target.actor_id, target.player.runtime.resources.now_ms))
         {
@@ -1058,3 +1036,6 @@ fn deliver(
     player.objects.instances = objects;
     result
 }
+
+#[cfg(test)]
+include!("party_hit_test.rs");

@@ -1,4 +1,5 @@
 //! IRDWindow / IRDPopupWindow 的共享实例所有权、活动顺序和延迟关闭池。
+use crate::global::window::IsIgnoreWindowFocusOnOpen;
 use super::{POPUP_TYPES, catalog::RESIDENT_SIDES};
 use crate::{
     assets::Assets,
@@ -366,23 +367,6 @@ pub(super) fn question(
     scene.register_window(scene.id(scene.modal_start)?, 0, rect, [0; 4], true)
 }
 
-/// 自动化回放可选导出完整逻辑画布，正常单测也经过实际的字体和 IMG 消费者。
-#[cfg(test)]
-pub(super) fn snapshot(
-    scene: &mut Scene,
-    assets: &mut Assets,
-    font: &mut Font,
-    name: &str,
-) -> Result<Vec<u32>> {
-    scene.enable_wide_preview();
-    let mut canvas = crate::canvas::Canvas::mobile()?;
-    scene.render(assets, font, &mut canvas)?;
-    if let Some(directory) = std::env::var_os("DNF_WINDOW_FRAMES") {
-        canvas.save(&std::path::Path::new(&directory).join(format!("{name}.png")))?;
-    }
-    Ok(canvas.pixels)
-}
-
 /// 只替换来源标题模板中的一个字符串参数；未知格式明确失败，不改写官方词条。
 pub fn title(assets: &Assets, id: i32, key: &str) -> Result<String> {
     let source = assets
@@ -514,7 +498,7 @@ impl CNRDInterfaceManager {
         if matches!(kind, WindowKind::Resident(_)) {
             self.resident_sides[side] = Some(handle);
         }
-        if kind.takes_focus_on_open() {
+        if !IsIgnoreWindowFocusOnOpen(kind) {
             self.focus(handle)?;
         }
         Ok(handle)
@@ -628,9 +612,8 @@ impl CNRDInterfaceManager {
     }
     /// 按 A6A21F 的 2、1、0 容器顺序反向分发弹窗虚表 +18；处理后停止传播。
     pub fn dispatch_escape(&self, mut handler: impl FnMut(&IRDWindow) -> bool) -> bool {
-        self.visible()
+        crate::global::window::GetPopupWindows(self)
             .rev()
-            .filter(|window| matches!(window.kind, WindowKind::Popup(_) | WindowKind::ItemClaim))
             .any(&mut handler)
     }
     /// 当前绘制顺序的末端仅用于查询，不作为 Esc 的统一关闭策略。
@@ -664,3 +647,6 @@ impl CNRDInterfaceManager {
         !self.waiting && !self.gameplay_focus_kept
     }
 }
+
+#[cfg(test)]
+include!("window_test.rs");

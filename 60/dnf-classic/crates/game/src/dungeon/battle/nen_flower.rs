@@ -1,13 +1,25 @@
 //! CNNenFlower DF6634 使用 16h 召唤物槽；17 飞行、18 吸收、19 引爆是同一个实例的 05 状态。
+use crate::global::animation::{
+    GetAnimationFrameIndex, IsEnd, ProcAnimation, Rewind,
+    SetAnimationCurrentTimeByFrame, SetfRotateAngle,
+};
+use crate::global::motion::GetUniformVelocity;
+use crate::global::object::IsMyControlObject;
+use crate::global::status::IsValidActiveStatus;
 use super::*;
 use crate::character::state::CharacterState;
 use crate::{
-    jobs::fighter::nen_flower::{Cast, MONSTER},
+    jobs::fighter::nen_flower::{Cast, MONSTER, SEED, FIRST_BLOOM, FULL_BLOOM},
     numeric::truncate_i32,
     passive_object::EffectClip,
     random::{interpolate_curve, interpolate_range},
 };
 use dnf_protocol::peer::{MotionPacket, SetStatePacket};
+
+/// CNNenFlower 的 05 状态。花的成长阶段是吸收状态的参数。
+pub(super) const FLYING: u8 = 17;
+const ABSORBING: u8 = 18;
+pub(super) const DETONATING: u8 = 19;
 
 pub(super) struct Parameters {
     disappear: [EffectClip; 2],
@@ -45,7 +57,7 @@ impl Parameters {
                 load("[etc motion]", i, None)?.context("missing NenFlower motion")?,
             );
         }
-        for stage in 1..=3 {
+        for stage in FIRST_BLOOM as usize..=FULL_BLOOM as usize {
             for layer in 1..=3 {
                 let slot = 11 + (stage - 1) * 3 + layer;
                 let path = format!("monster/fighter/animation/nenflower/{stage}-blast{layer}.ani");
@@ -61,7 +73,7 @@ impl Parameters {
             load("[etc motion]", 11, Some(rapid))?.context("missing NenFlower HitRapid")?,
         );
         Ok(Some(Box::new(Self {
-            petals: crate::particle_scene::GraphicSource::load(
+            petals: crate::global::particle::CreateParticleCreater(
                 pvf,
                 "passiveobject/character/fighter/particle/nenflowerdisappear.ptl",
             )?,
@@ -84,8 +96,8 @@ impl Instance {
             interpolate_curve((z + 20) as f32, 0., t - 166, 334, false)
         };
         [
-            truncate_i32(interpolate_range(x as f32, tx as f32, t, 500)),
-            truncate_i32(interpolate_range(y as f32, ty as f32, t, 500)),
+            GetUniformVelocity(x as f32, tx as f32, t, 500),
+            GetUniformVelocity(y as f32, ty as f32, t, 500),
             truncate_i32(height),
         ]
     }
@@ -111,8 +123,8 @@ impl Battle {
         m.nen_flower = Some(Box::new(Instance {
             cast,
             index,
-            phase: 17,
-            stage: 0,
+            phase: FLYING,
+            stage: SEED,
             start: now,
             charge: 0,
             hit: None,
@@ -136,7 +148,7 @@ impl Battle {
         player: &mut PlayerCharacter,
         now: i32,
     ) -> Result<()> {
-        if !player.runtime.controlling {
+        if !IsMyControlObject(&player.runtime) {
             return Ok(());
         }
         let Some(mut cast) = player.nen_cast().and_then(|slot| slot.get()) else {
@@ -162,13 +174,13 @@ impl Battle {
                 continue;
             }
             let Some(f) = &m.nen_flower else { continue };
-            if f.phase == 19 {
+            if f.phase == DETONATING {
                 continue;
             }
             live = true;
-            if f.phase == 18 {
+            if f.phase == ABSORBING {
                 expired |= now.wrapping_sub(f.start) >= f.cast.duration;
-                if f.stage >= 1 {
+                if f.stage >= FIRST_BLOOM {
                     groups[f.order()] = true;
                 }
             }
@@ -186,16 +198,16 @@ impl Battle {
                 continue;
             }
             let Some(f) = &mut m.nen_flower else { continue };
-            if f.phase == 19 {
+            if f.phase == DETONATING {
                 continue;
             }
             // 6DECEF、6DED4E、6DEE49 的 +2A0 均传强制位 1。控制席相同时沿用普通 05 发布。
-            let (state, argument) = if f.stage == 0 {
+            let (state, argument) = if f.stage == SEED {
                 (CharacterState::Dead.native_code() as u8, 0)
             } else {
                 f.last = count - 1;
                 (
-                    19,
+                    DETONATING,
                     groups[..f.order()].iter().filter(|&&g| g).count() as i32,
                 )
             };
@@ -213,11 +225,6 @@ impl Battle {
 }
 
 impl Monster {
-    /// 测试只读 +3050，不在测试里给投射物填充伤害或强制指定受体。
-    #[cfg(test)]
-    pub(super) fn nen_test_charge(&self) -> i32 {
-        self.nen_flower.as_ref().map_or(0, |f| f.charge)
-    }
     /// 05 只提交原状态对应的一列。进入死亡以后交还公共 05 和 17 回收。
     pub(super) fn nen_flower_packet(&self) -> Option<SetStatePacket> {
         let f = self.nen_flower.as_ref()?;
@@ -230,8 +237,8 @@ impl Monster {
             object_id,
             state: f.phase,
             arguments: match f.phase {
-                17 => vec![],
-                18 => vec![f.stage],
+                FLYING => vec![],
+                ABSORBING => vec![f.stage],
                 _ => vec![f.group],
             },
         })
@@ -245,7 +252,7 @@ impl Monster {
         if p.direction > 1 || (p.direction != 0) != self.right {
             return false;
         }
-        let valid = if f.phase == 17 {
+        let valid = if f.phase == FLYING {
             (0..=500).any(|t| f.position(t).map(|v| v as f32) == p.position)
         } else {
             f.cast.point(f.index, true).map(|v| v as f32) == p.position
@@ -265,16 +272,16 @@ impl Monster {
             return Ok(false);
         }
         match (state, args) {
-            (17, []) if f.phase == 17 => {}
-            (18, &[stage]) if f.phase != 19 && (0..=3).contains(&stage) && stage >= f.stage => {
-                if f.phase == 17 || stage > f.stage {
+            (FLYING, []) if f.phase == FLYING => {}
+            (ABSORBING, &[stage]) if f.phase != DETONATING && (SEED..=FULL_BLOOM).contains(&stage) && stage >= f.stage => {
+                if f.phase == FLYING || stage > f.stage {
                     self.open_nen_flower(stage, now)?;
                 }
             }
-            (19, &[group]) if f.phase == 18 && f.stage > 0 && (0..=2).contains(&group) => {
+            (DETONATING, &[group]) if f.phase == ABSORBING && f.stage > SEED && (0..=2).contains(&group) => {
                 self.order_nen_blast(group, now)?
             }
-            (19, &[group]) if f.phase == 19 && group == f.group => {}
+            (DETONATING, &[group]) if f.phase == DETONATING && group == f.group => {}
             _ => return Ok(false),
         }
         Ok(true)
@@ -284,7 +291,7 @@ impl Monster {
     pub(super) fn absorbs_light(&self, a: &AttackInfo) -> bool {
         self.nen_flower
             .as_ref()
-            .is_some_and(|f| f.phase == 18 && f.stage < 3)
+            .is_some_and(|f| f.phase == ABSORBING && f.stage < FULL_BLOOM)
             && a.elemental_properties
                 .contains(&dnf_pvf::attack::elemental_property("[light element]"))
     }
@@ -297,7 +304,7 @@ impl Monster {
         if a.elemental_properties
             .contains(&dnf_pvf::attack::elemental_property("[light element]"))
         {
-            f.phase == 18 && f.stage < 3
+            f.phase == ABSORBING && f.stage < FULL_BLOOM
         } else {
             !allied_flower
         }
@@ -323,7 +330,7 @@ impl Monster {
                 r.combat_team(),
                 self.team(),
                 &r.damage,
-                r.has_active_status(crate::character::active_status::ActiveStatus::Confuse),
+                IsValidActiveStatus(r, crate::character::active_status::ActiveStatus::Confuse),
             )
     }
 
@@ -366,7 +373,7 @@ impl Monster {
         let Some(f) = &mut self.nen_flower else {
             return Ok(());
         };
-        if f.phase != 18 || f.stage == 3 {
+        if f.phase != ABSORBING || f.stage == FULL_BLOOM {
             return Ok(());
         }
         f.charge = f.charge.saturating_add(damage);
@@ -386,16 +393,16 @@ impl Monster {
         if let Some((a, _)) = self.attached.last_mut() {
             // 7D614B、7D61C6 把第零帧空图延迟写成 70 或 0。默认 ANI 已是零，不能污染下一次连击。
             if first {
-                std::sync::Arc::make_mut(&mut a.clock.clip).frames[0].delay_ms = 70;
-                a.clock.restart(now)?;
-                a.clock.advance(now)?;
+                crate::global::animation::SetFrameDelayTime(&mut std::sync::Arc::make_mut(&mut a.clock.clip).frames[0], 70);
+                Rewind(&mut a.clock, now)?;
+                ProcAnimation(&mut a.clock, now)?;
             }
             // 7D61D1…7D6281 连取四次随机数。AD8080 保留每帧 alpha，AD8EB0 给旋转叠加弧度。
             let mut sample = |lo, hi| interpolate_range(lo, hi, (random() % 100) as i32, 99);
             let green = truncate_i32(sample(0., 255.)) as u8;
             let blue = truncate_i32(sample(0., f32::from(green))) as u8;
             a.clock.rgb_override = Some([255, green, blue]);
-            a.clock.rotation = sample(0., f32::from_bits(0x40c8f5c3)) as f32;
+            SetfRotateAngle(&mut a.clock, sample(0., f32::from_bits(0x40c8f5c3)) as f32);
             a.scale = sample(0.8, 1.2) as f32;
         }
         Ok(())
@@ -405,7 +412,7 @@ impl Monster {
     fn open_nen_flower(&mut self, stage: i32, now: i32) -> Result<()> {
         let f = self.nen_flower.as_mut().context("missing NenFlower")?;
         f.stage = stage;
-        f.phase = 18;
+        f.phase = ABSORBING;
         f.start = now;
         f.spark = false;
         let quality = f.cast.quality;
@@ -413,7 +420,7 @@ impl Monster {
         self.set_attack_position(point);
         self.set_extra(stage as usize, now, &mut Vec::new())?;
         self.animation.set_flip_type(1);
-        if stage == 0 {
+        if stage == SEED {
             self.native.sounds.push("NEN_FLOWER_BLOW");
             self.native.sounds.push("NENWHA_FLOWER");
             if quality > 0 {
@@ -443,17 +450,17 @@ impl Monster {
         self.nen_layer(9, 1, [0; 2], 0, false, now)?;
         let path = &self.data.extra_motion(9).unwrap().body;
         if let Some((a, _)) = self.attached.iter_mut().find(|(a, _)| &a.path == path) {
-            a.clock.image_rate = Some([scale; 2]);
-            a.clock
-                .seek_to_frame(index % a.clock.clip.frames.len() as i32, now)?;
-            a.clock.advance(now)?;
+            a.clock.setImageRate([scale; 2]);
+            let frame = index % GetAniFrameNumber(&a.clock) as i32;
+            SetAnimationCurrentTimeByFrame(&mut a.clock, frame, now)?;
+            ProcAnimation(&mut a.clock, now)?;
         }
         Ok(())
     }
 
     /// 6DEB00 的施放者和接收者共用退场与引爆入口。HP 和 17h 仍由花的控制席发布。
     fn apply_nen_order(&mut self, state: u8, argument: i32, now: i32) -> Result<()> {
-        if state == 19 {
+        if state == DETONATING {
             return self.order_nen_blast(argument, now);
         }
         self.switch(State::Down, now)?;
@@ -469,13 +476,13 @@ impl Monster {
         let [arg] = p.arguments[..] else {
             return Ok(false);
         };
-        if self.hp <= 0 || self.acknowledged || f.phase != 18 {
+        if self.hp <= 0 || self.acknowledged || f.phase != ABSORBING {
             return Ok(false);
         }
-        let valid = if f.stage == 0 {
+        let valid = if f.stage == SEED {
             p.state == CharacterState::Dead.native_code() as u8 && arg == 0
         } else {
-            p.state == 19 && (0..=f.order() as i32).contains(&arg)
+            p.state == DETONATING && (0..=f.order() as i32).contains(&arg)
         };
         if !valid {
             return Ok(false);
@@ -487,7 +494,7 @@ impl Monster {
     /// 7D6986 登记组号；到达起爆间隔前仍保留当前花，不提前创建攻击对象。
     fn order_nen_blast(&mut self, group: i32, now: i32) -> Result<()> {
         let f = self.nen_flower.as_mut().context("missing NenFlower")?;
-        f.phase = 19;
+        f.phase = DETONATING;
         f.group = group;
         f.start = now;
         // 7D67B7 撤销该档的 Floor，火花保留至 Blast1 的第二帧。
@@ -508,18 +515,18 @@ impl Monster {
         };
         let t = now.wrapping_sub(f.start);
         match f.phase {
-            17 => {
+            FLYING => {
                 if t >= 500 && controller {
-                    self.open_nen_flower(0, now)?;
+                    self.open_nen_flower(SEED, now)?;
                 } else {
                     self.set_attack_position(f.position(t));
                 }
             }
-            18 => {
+            ABSORBING => {
                 // 7D64A9 在读下一道门槛前先检查当前 Flower.ani 的结束位。
                 if controller
-                    && self.animation.finished
-                    && f.stage < 3
+                    && IsEnd(&self.animation)
+                    && f.stage < FULL_BLOOM
                     && f.charge >= f.cast.thresholds[f.stage as usize]
                 {
                     self.open_nen_flower(f.stage + 1, now)?;
@@ -528,7 +535,7 @@ impl Monster {
                     self.spark_nen_flower(now)?;
                 }
             }
-            19 if !f.blasting && t >= f.cast.term() * f.group => {
+            DETONATING if !f.blasting && t >= f.cast.term() * f.group => {
                 let age = t - f.cast.term() * f.group;
                 let quality = f.cast.quality;
                 let slot = 12 + (f.stage - 1) as usize * 3;
@@ -541,8 +548,8 @@ impl Monster {
                 self.set_extra(slot, now, &mut Vec::new())?;
                 self.animation.set_flip_type(1);
                 self.animation.seek_elapsed(age, now)?;
-                self.animation.advance(now)?;
-                if self.animation.frame == Some(0)
+                ProcAnimation(&mut self.animation, now)?;
+                if GetAnimationFrameIndex(&self.animation) == Some(0)
                     && let Some(spark) = spark
                 {
                     self.attached.push(spark);
@@ -551,11 +558,11 @@ impl Monster {
                     self.nen_layer(slot + i, 1, [0; 2], if i == 1 { 1 } else { 3 }, i == 2, now)?;
                     let clock = &mut self.attached.last_mut().unwrap().0.clock;
                     clock.seek_elapsed(if i == 1 { age } else { 0 }, now)?;
-                    clock.advance(now)?;
+                    ProcAnimation(clock, now)?;
                 }
                 self.native.sounds.push("NENWHA_EXPLOSION_READY");
             }
-            19 if f.blasting && self.animation.finished && !f.emitted => {
+            DETONATING if f.blasting && IsEnd(&self.animation) && !f.emitted => {
                 let event = (f.stage, f.group, f.last);
                 self.nen_flower.as_mut().unwrap().emitted = true;
                 if player.runtime.network_identity == self.source() {
@@ -566,7 +573,10 @@ impl Monster {
                     self.hp = 0;
                 }
             }
-            19 if f.blasting && f.spark && self.animation.frame.is_some_and(|frame| frame >= 1) => {
+            DETONATING if f.blasting
+                && f.spark
+                && GetAnimationFrameIndex(&self.animation).is_some_and(|frame| frame >= 1) =>
+            {
                 self.nen_flower.as_mut().unwrap().spark = false;
                 if let Some(m) = self.data.extra_motion(9) {
                     self.attached.retain(|(a, _)| a.path != m.body);
@@ -587,12 +597,12 @@ impl Monster {
         let f = self.nen_flower.as_ref().context("missing CNNenFlower")?;
         // 7D6B94…7D6C4C 两层共用一份图形对象，按当前花的档位分别定位首帧。
         let first = [14, 10, 5, 0][f.stage as usize];
-        let mut effect = data.disappear[1].independent(now, point, self.right)?;
+        let mut effect = data.disappear[1].CreateDrawOnlyObject(now, point, self.right)?;
         let mut back = data.disappear[0].start(now)?;
         for clock in [&mut back, &mut effect.animation] {
             clock.set_flip_type(1);
-            clock.seek_to_frame(first, now)?;
-            clock.advance(now)?;
+            SetAnimationCurrentTimeByFrame(clock, first, now)?;
+            ProcAnimation(clock, now)?;
         }
         effect
             .attached
@@ -606,7 +616,7 @@ impl Monster {
             });
         self.objects.effects.push(effect);
         // 7D6CA9…7D6DA2 只发一次，先逐粒改倍率再把已发射实例交给公共场景。
-        if f.stage > 0 {
+        if f.stage > SEED {
             let scene = self.object_particles.get_or_insert_with(Box::default);
             scene.quality = f.cast.quality;
             scene.emit_nen_petals(&data.petals, point, self.right, now)?;
@@ -618,3 +628,6 @@ impl Monster {
         Ok(())
     }
 }
+
+#[cfg(test)]
+include!("nen_flower_test.rs");

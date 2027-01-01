@@ -1,6 +1,6 @@
 //! G-0 只接管旧 G 系机体。22248 继续按既有 PTL、ATK 及注销消息运行。
 use super::*;
-use crate::jobs::at_gunner::at_mechanic_gseries::{g0_overlay, g0_position};
+use crate::jobs::at_gunner::at_mechanic::{g0_overlay, g0_position};
 
 impl PassiveObject {
     /// 66F249 使用 ETC 0、1，670A38 保留当前 ETC 0 的进度，6724DD 按序号奇偶选择一张 ETC。
@@ -8,9 +8,9 @@ impl PassiveObject {
         self.attack_enabled = false;
         self.native_hits.clear();
         match self.definition.index {
-            22247 => self.g_motion(&[0, 1], now)?,
-            22249 | 22251 => self.stop_motion_sound(),
-            22250 => {
+            CORONA_MANAGER => self.g_motion(&[0, 1], now)?,
+            THUNDER_MANAGER | RAPTOR_MANAGER => self.stop_motion_sound(),
+            ROTOR => {
                 let Class::GSeries(def) = &self.definition.class else {
                     unreachable!()
                 };
@@ -20,7 +20,7 @@ impl PassiveObject {
                     self.g_motion(&[0], now)?;
                 }
             }
-            22252 => self.g_motion(&[(self.level & 1) as usize], now)?,
+            DRONE => self.g_motion(&[(self.level & 1) as usize], now)?,
             _ => anyhow::bail!("invalid G-0 assembly object"),
         }
         Ok(())
@@ -33,7 +33,7 @@ impl PassiveObject {
             .gseries
             .as_mut()
             .context("missing G-0 assembly data")?;
-        let destination = if self.definition.index == 22247 {
+        let destination = if self.definition.index == CORONA_MANAGER {
             position
         } else {
             *s.g0_end.get_or_insert(position)
@@ -47,7 +47,7 @@ impl PassiveObject {
     pub fn g0_assembly_overlay(&self, now: i32) -> Option<(i16, [u8; 4])> {
         if !matches!(
             (self.definition.index, self.received_state),
-            (22247, Some(9)) | (22250 | 22252, Some(8))
+            (CORONA_MANAGER, Some(CORONA_TO_G0)) | (ROTOR | DRONE, Some(TO_G0))
         ) {
             return None;
         }

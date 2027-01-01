@@ -1,11 +1,12 @@
 //! 5D7620、5D7720、5D7510。受体附加状态仅管理六张 ANI，接触仍由同一份周期计时器决定。
+use crate::global::animation::{AnimationProc, IsEnd, Rewind};
+use crate::global::motion::GetUniformVelocity;
 use super::*;
-use crate::{numeric::truncate_i32, random::interpolate_range};
 use std::sync::LazyLock;
 
 /// D48E00 的两个参数都是从一开始的序号。只保留一份路径表，不在每次重播时拼接。
 pub(super) fn load(a: &Archive, index: u32) -> Result<Vec<EffectClip>> {
-    if index != 23062 {
+    if index != FLUORE_RASA {
         return Ok(Vec::new());
     }
     static PATHS: LazyLock<Vec<String>> = LazyLock::new(|| {
@@ -70,7 +71,7 @@ fn update(
     replay: Option<i32>,
     alpha: Option<u8>,
 ) -> Result<()> {
-    let restart = nodes[0].animation.finished
+    let restart = IsEnd(&nodes[0].animation)
         && replay.is_some_and(|deadline| now.wrapping_sub(deadline) >= 0);
     for node in nodes {
         node.position = at;
@@ -79,9 +80,9 @@ fn update(
             .chain(node.attached.iter_mut().map(|a| &mut a.clock))
         {
             if restart {
-                clock.restart(now)?;
+                Rewind(clock, now)?;
             }
-            clock.advance_visual(now)?;
+            AnimationProc(clock, now)?;
             // 649900 将比例乘到已经插值的透明度，不能以统一的 alpha 覆盖第 3 和 6 张的透明帧。
             clock.alpha_rate = alpha;
         }
@@ -98,7 +99,7 @@ impl PassiveObject {
         let elapsed = now.wrapping_sub(s.start);
         let bindings = &mut s.rasa_layers.0;
         let fx = &mut self.scene_effects;
-        if self.dead || !matches!(s.phase, 3 | 4) || (s.phase == 4 && elapsed >= 100) {
+        if self.dead || !matches!(s.phase, FUSION_OPERATING | FUSION_ENDING) || (s.phase == FUSION_ENDING && elapsed >= 100) {
             bindings.clear();
             fx.clear();
             return Ok(());
@@ -118,22 +119,22 @@ impl PassiveObject {
             Some((at, height))
         };
         // 5D778B 记下退场时刻后仍查本次重播。后续 5D78A0 只检查期限，接触表已清空也继续绘制。
-        let alpha = (s.phase == 4 && elapsed > 0)
-            .then(|| truncate_i32(interpolate_range(255., 0., elapsed, 100)) as u8);
+        let alpha =
+            (s.phase == FUSION_ENDING && elapsed > 0).then(|| GetUniformVelocity(255., 0., elapsed, 100) as u8);
         for i in (0..bindings.len()).rev() {
             let (id, start) = bindings[i];
             let point = location(id).filter(|_| {
-                s.phase == 4 || s.rasa_bound.get(&id) == Some(&start) && s.rasa.contains_key(&id)
+                s.phase == FUSION_ENDING || s.rasa_bound.get(&id) == Some(&start) && s.rasa.contains_key(&id)
             });
             let Some((at, _)) = point else {
                 bindings.remove(i);
                 fx.drain(2 * i..2 * i + 2);
                 continue;
             };
-            let replay = if s.phase == 3 || elapsed == 0 {
+            let replay = if s.phase == FUSION_OPERATING || elapsed == 0 {
                 s.rasa
                     .get(&id)
-                    .and_then(|timer| timer.previous())
+                    .and_then(|timer| timer.getLastEventTime())
                     .map(|last| {
                         last.wrapping_add(s.interval[0])
                             .wrapping_sub(delay(&def.rasa_clips))
@@ -143,7 +144,7 @@ impl PassiveObject {
             };
             update(&mut fx[2 * i..2 * i + 2], at, now, replay, alpha)?;
         }
-        if s.phase == 3 {
+        if s.phase == FUSION_OPERATING {
             for (&id, &start) in &s.rasa_bound {
                 if !s.rasa.contains_key(&id) || bindings.contains(&(id, start)) {
                     continue;
@@ -161,103 +162,5 @@ impl PassiveObject {
     }
 }
 
-/// 原 23062 工厂加载全部高度段。时间跨过首击和重播时刻，独立验证六个槽的帧和淡出。
-#[test]
-fn witch_rasa_render_layers() -> Result<()> {
-    use crate::interval_timer::IntervalTimer;
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let a = Archive::open(
-        root.join("dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let mut world = ObjectWorld::default();
-    world.create(
-        Arc::new(ObjectDefinition::load(&a, 23062)?),
-        [350., 230., 0.],
-        false,
-        0,
-    )?;
-    let o = &mut world.instances[0];
-    let id = [100, 10000];
-    let key = Key::Monster(id);
-    let mut target = Candidate {
-        key,
-        kind: crate::action::Kind::Monster(1),
-        network: Some(id),
-        alive: true,
-        position: [400, 220, 20],
-        ..o.candidate()
-    };
-    for (height, size) in [(100, 1), (101, 2), (200, 2), (201, 3)] {
-        let mut s = Device {
-            phase: 3,
-            interval: [500; 2],
-            ..Default::default()
-        };
-        let mut timer = IntervalTimer::new(s.interval[0], -1, false, true);
-        timer.start(70);
-        s.rasa.insert(id, timer);
-        s.rasa_bound.insert(id, 0);
-        o.scene = [target].into();
-        o.hold_targets = [HoldTarget {
-            key,
-            height,
-            hittable: true,
-            grabbable: true,
-            grabbable_without_flag: true,
-        }]
-        .into();
-        for now in [0, 69, 70, 140, 209, 210, 499, 500, 510, 560, 609, 610] {
-            if now == 510 {
-                s.phase = 4;
-                s.start = now;
-            }
-            if now <= 510 {
-                o.advance_rasa_holds(&mut s, now)?;
-            } else {
-                o.advance_rasa_layers(&mut s, now)?;
-            }
-            if now == 610 {
-                assert!(o.scene_effects.is_empty());
-                break;
-            }
-            assert_eq!(o.scene_effects.len(), 2);
-            for (i, node) in o.scene_effects.iter().enumerate() {
-                let r = node.reference.unwrap();
-                assert_eq!((r.object, r.before), (GraphicObject::Network(id), i == 0));
-                assert_eq!(node.position, [400, 220, 20 + height / 2]);
-                assert!(node.right && node.independent && !node.ground);
-                assert!(
-                    node.path
-                        .ends_with(&format!("hold{size}-{}.ani", 3 * i + 1))
-                );
-                assert_eq!(node.attached.len(), 2);
-                for (n, c) in std::iter::once(&node.animation)
-                    .chain(node.attached.iter().map(|a| &a.clock))
-                    .enumerate()
-                {
-                    assert_eq!(c.flip_type, None);
-                    assert_eq!(
-                        c.alpha_rate,
-                        match now {
-                            560 => Some(127),
-                            609 => Some(2),
-                            _ => None,
-                        }
-                    );
-                    if now == 140 {
-                        assert_eq!(c.finished, i == 0 && n == 0);
-                    }
-                    if now == 499 {
-                        assert!(c.finished);
-                    }
-                    if now == 500 {
-                        assert_eq!((c.finished, c.frame), (false, Some(0)));
-                    }
-                }
-            }
-        }
-        target.right = !target.right;
-    }
-    Ok(())
-}
+#[cfg(test)]
+include!("rasa_render_test.rs");

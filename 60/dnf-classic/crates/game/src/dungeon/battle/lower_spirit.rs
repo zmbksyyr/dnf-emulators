@@ -1,4 +1,7 @@
 //! 82C170、82C430、82C5C0 的精灵装备、命中通知和声音时钟。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::animation::GetAnimationFrameIndex;
+use crate::global::status::IsSetActiveStatus;
 use super::*;
 use crate::character::{
     active_status::{ActiveStatus, ActiveStatusSource},
@@ -146,7 +149,8 @@ impl Parameters {
         ) else {
             return Ok(());
         };
-        r.try_active_status(
+        IsSetActiveStatus(
+            r,
             &slot,
             ActiveStatusSource {
                 control: Default::default(),
@@ -185,7 +189,7 @@ pub(super) fn notify(registered: &mut [Monster], index: u16, entered: bool) {
         } else {
             let sign = if entered { 1 } else { -1 };
             m.native.spirit_bonus += 10 * sign;
-            *m.native_multipliers.entry(11).or_insert(1.) += (20 * sign) as f32 * 0.001;
+            *m.native_multipliers.entry(stat::MOVE_SPEED).or_insert(1.) += (20 * sign) as f32 * 0.001;
         }
     }
 }
@@ -217,7 +221,7 @@ impl Monster {
     /// 82B270 统一处理攻击、吞食和死亡。82BCA0 为光精灵的第二槽另挂 ETC3。
     pub(super) fn enter_lower_spirit(&mut self, now: i32) -> Result<()> {
         if self.state == State::Down && let Some(death) = &self.data.spirit_death {
-            let mut effect = death.body.independent(now, self.position(), self.right)?;
+            let mut effect = death.body.CreateDrawOnlyObject(now, self.position(), self.right)?;
             effect.scale = self.data.motion_scale;
             if let Some(glow) = &death.glow {
                 effect.attached.push(AttachedAnimation {
@@ -283,7 +287,7 @@ impl Monster {
         if let State::Attack(i) = self.state
             && self.attack_motion.emitted == 0
             && let Some((_, threshold, sound)) = class.attack_audio(self.data.skills[i].index)
-            && self.animation.frame.is_some_and(|n| n >= threshold)
+            && GetAnimationFrameIndex(&self.animation).is_some_and(|n| n >= threshold)
         {
             self.native.sound_groups.push((-1, Some(sound)));
             self.attack_motion.emitted = 1;

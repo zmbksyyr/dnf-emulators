@@ -1,6 +1,6 @@
 //! 7B4DDD 的 DFDC64 虚表。技能参数由法阵给出，投射物使用公共怪物投掷与接收路径。
+use dnf_pvf::equipment::change_status as stat;
 use super::*;
-use dnf_pvf::equipment::ChangeStatus;
 
 impl Template {
     /// 848EC0、849380 和 849CD7。原召唤参数 +2 是技能等级，不能用实际怪物等级判断新动作。
@@ -37,13 +37,9 @@ impl Monster {
         let Some([movement, attack, duration]) = self.data.hodor_boost else {
             return;
         };
-        for (kind, value, category) in [(11, movement, 90), (10, attack, 91)] {
+        for (kind, value, category) in [(stat::MOVE_SPEED, movement, 90), (stat::ATTACK_SPEED, attack, 91)] {
             self.attach_stat_group(
-                vec![ChangeStatus {
-                    kind,
-                    percent: false,
-                    value: value as f32,
-                }],
+                vec![crate::global::status::CreateChangeStatus(kind, false, value as f32)],
                 duration,
                 now,
                 true,

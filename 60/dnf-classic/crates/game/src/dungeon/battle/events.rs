@@ -1,4 +1,6 @@
 //! 546030、5462A0 的事件变量与 7AB530 的累计伤害窗口。按实例保存，房间切换时释放。
+use crate::global::object::GetState;
+use crate::global::status::IsValidActiveStatus;
 use super::ai::Actor;
 use super::*;
 
@@ -47,7 +49,7 @@ impl Events {
     /// 7AD8F7 初始值来自 MOB，后续由 ACT 重置。
     pub(super) fn new(duration: i32, now: i32) -> Self {
         Self {
-            attack_skill: -1,
+            attack_skill: crate::skill::NO_ATTACK_SKILL,
             window: DamageWindow {
                 duration,
                 start: now,
@@ -151,9 +153,10 @@ impl Battle {
             crate::combat::relation::EnemyRelationContext::dungeon(
                 team.into(),
                 other.into(),
-                source
-                    .runtime
-                    .has_active_status(crate::character::active_status::ActiveStatus::Confuse),
+                IsValidActiveStatus(
+                    &source.runtime,
+                    crate::character::active_status::ActiveStatus::Confuse,
+                ),
                 false,
                 flags,
             )
@@ -221,8 +224,8 @@ impl AttackTarget {
         let r = &p.runtime;
         if r.hp.dead
             || p.effects.camouflaged
-            || r.action.state.native_code() == 4
-                && !r.has_active_status(crate::character::active_status::ActiveStatus::ALL[8])
+            || GetState(&r.action) == crate::character::state::CharacterState::Damage
+                && !IsValidActiveStatus(r, crate::character::active_status::ActiveStatus::ALL[8])
         {
             return None;
         }
@@ -298,7 +301,7 @@ impl Battle {
         let traps: Arc<[_]> = traps.into();
         for m in &mut self.monsters {
             m.victim_protected = !victims.is_empty() && m.team()==100 && victims.iter()
-                .any(|&(pos,radius)| control::distance(pos,m.position())<=radius);
+                .any(|&(pos,radius)| crate::global::motion::GetDistanceObject(pos,m.position(), false)<=radius);
             if m.object_goal_state() == Some(17) {
                 m.native_ai_mode.traps = traps.clone();
             }
@@ -356,34 +359,5 @@ impl Monster {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    /// 545470 与 5464C0 计数按控制角色隔离，跨时钟回绕仍在 1500 毫秒到期。
-    #[test]
-    fn ai_combo_window() {
-        let mut c = Combo::default();
-        let start = i32::MAX - 1;
-        c.hit(start);
-        c.hit(start.wrapping_add(1499));
-        assert_eq!(c.count(start.wrapping_add(2998)), 2);
-        assert_eq!(c.count(start.wrapping_add(2999)), 0);
-    }
-
-    /// 原时钟边界、重复检查、关闭及换动作重启。
-    #[test]
-    fn ai_damage_window() {
-        let mut e = Events::new(3000, 10).window;
-        e.add_damage(9, 3009);
-        e.add_damage(1, 3010);
-        e.tick(3010);
-        assert!(!e.check(10, 3010));
-        assert!(e.check(9, 3010));
-        assert!(!e.check(9, 3010));
-        e.add_damage(8, 4010);
-        e.tick(6011);
-        assert!(!e.check(1, 6011));
-        e.start(0, 6012);
-        e.add_damage(10, 6012);
-        assert!(!e.check(1, 6012));
-    }
-}
+#[path = "events_test.rs"]
+mod tests;

@@ -1,4 +1,6 @@
 //! CNHunter 的选敌、声波、吐毒与 CNRollingHunter 的投射物反击。保留原 MOB 空槽。
+use dnf_pvf::equipment::change_status as stat;
+use crate::global::animation::GetAnimationFrameIndex;
 use super::*;
 use crate::{
     character::{movement::jumping_parameters, state::JumpPhase, super_armor},
@@ -28,13 +30,13 @@ impl Definition {
             None
         } else {
             Some([
-                GraphicSource::load(pvf, "monster/hunter/particle/sonic1.ptl")?,
-                GraphicSource::load(pvf, "monster/hunter/particle/sonic2.ptl")?,
+                crate::global::particle::CreateParticleCreater(pvf, "monster/hunter/particle/sonic1.ptl")?,
+                crate::global::particle::CreateParticleCreater(pvf, "monster/hunter/particle/sonic2.ptl")?,
             ])
         };
         Ok(Some(Arc::new(Self {
             speed: ints.integer(0)? as f32 * 0.01,
-            armor_break: GraphicSource::load(pvf, super_armor::BREAK_PARTICLE)?,
+            armor_break: crate::global::particle::CreateParticleCreater(pvf, super_armor::BREAK_PARTICLE)?,
             sonic,
             counter: if id == 50095 {
                 Some([ints.integer(1)?, ints.integer(2)?])
@@ -80,7 +82,7 @@ impl Monster {
             return;
         }
         let speed = self.data.hunter.as_ref().unwrap().speed;
-        self.condition_multiplier(11, speed, old[0], new[0]);
+        self.condition_multiplier(stat::MOVE_SPEED, speed, old[0], new[0]);
         if new[0] == 0 {
             let row = usize::from(!get_up::hunter_master(self.info.monster_index));
             self.request_speech(24, Some(row), false);
@@ -277,7 +279,7 @@ impl Monster {
         if h.seed.is_none() || self.control.target.is_none() {
             return Ok(());
         }
-        let Some(frame) = self.animation.frame else {
+        let Some(frame) = GetAnimationFrameIndex(&self.animation) else {
             return Ok(());
         };
         let State::Attack(i) = self.state else {
@@ -460,7 +462,7 @@ impl Monster {
                 foot.position[i]
                     + crate::numeric::truncate_i32(f64::from(axes[i].velocity) * seconds)
             });
-            let [x, y] = CNRDMap::find_position(predicted, 480, |x, y| {
+            let [x, y] = crate::global::motion::SimpleMoveToNearMovablePos(predicted, 480, |x, y| {
                 let point = CollisionFootprint {
                     position: [x, y, 0],
                     ..foot

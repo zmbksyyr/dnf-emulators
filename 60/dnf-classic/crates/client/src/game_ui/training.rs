@@ -1,4 +1,6 @@
 //! 修炼道场为项目扩展。布局、文案以两张参考图为准，控件与素材取自现有窗口。
+use crate::global::window::SetEnableControl;
+use dnf_game::global::object::IsBoss;
 use super::window;
 use crate::{
     assets::Assets,
@@ -178,19 +180,10 @@ impl Training {
     pub(crate) fn choose_monster(&mut self, index: usize) {
         self.monster = index;
         self.rank = match self.targets[index].kind {
-            kind if dnf_game::combat::is_boss(kind) => 2,
+            kind if IsBoss(kind) => 2,
             kind if dnf_game::combat::is_mob_champion(kind) => 1,
             _ => 0,
         };
-    }
-
-    /// 离屏检查覆盖全部真实下拉项及其模型，而非另建测试用怪物表。
-    #[cfg(test)]
-    pub(crate) fn target_rows(&self) -> Vec<(u16, u8, String)> {
-        self.targets
-            .iter()
-            .map(|t| (t.id, t.kind, t.name.clone()))
-            .collect()
     }
 
     /// 地图列表下标只供窗口使用，装图使用原 map.lst 编号。
@@ -620,7 +613,7 @@ impl Training {
             self.limit,
         )?;
         scene.states[limit.index()].grey_disabled_combo = true;
-        scene.set_disabled(limit, self.mode != 2)?;
+        SetEnableControl(scene, limit, !(self.mode != 2))?;
         for (key, label, dx) in [
             ("summon", "召唤 (Ins)", 280),
             ("clear", "清除 (Del)", 364),
@@ -891,3 +884,6 @@ impl Training {
         scene.register_fixed_panel(first, 0, rect)
     }
 }
+
+#[cfg(test)]
+include!("training_test.rs");

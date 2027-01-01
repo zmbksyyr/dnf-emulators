@@ -1,11 +1,18 @@
 //! 698E9F → 72C400 和 69450F → 72EE90。两台装置均借用魔法师的创建入口。
+use crate::jobs::constants::mage as skill_id;
+use crate::global::animation::{GetCurrentFrameIndex, SetCustomRotate};
+use crate::global::motion::GetOppositeDirection;
+use crate::global::object::{GetState, IsMyControlObject};
+use crate::global::skill::GetIntData;
+use crate::global::state::AddSetStatePacketActiveObject;
 use super::*;
+use crate::passive_object::device;
 use crate::jobs::{mage::spells::Spells, player::PlayerCharacter};
 use dnf_protocol::peer::{ParticleMovement, PassiveObjectPacket, passive_network};
 
 /// 698EC0 在工厂朝向一侧偏移十，694519 在旋转装置上方 135 发射。
 fn origin(index: u32, [x, y, z]: [i32; 3], right: bool) -> [i32; 3] {
-    if index == 23063 {
+    if index == device::LANTERN_FACTORY {
         [x + if right { 10 } else { -10 }, y + 5, z]
     } else {
         [x, y, z + 135]
@@ -36,12 +43,12 @@ impl Devices {
         w: &mut ObjectWorld,
     ) -> Result<()> {
         let now = r.resources.now_ms;
-        if self.active == Some(109)
-            && self.stage == 1
+        if self.active == Some(skill_id::FUSION_CRAFT)
+            && self.stage == DEVICE_OPERATE
             && w.instances
                 .iter_mut()
-                .any(|o| o.definition.index == 23067 && o.take_device_event() == Some(23067))
-            && r.controlling
+                .any(|o| o.definition.index == device::FUSION_END && o.take_device_event() == Some(device::FUSION_END))
+            && IsMyControlObject(r)
             && !r.hp.dead
             && self.spin_start.is_none()
         {
@@ -53,12 +60,12 @@ impl Devices {
             } else {
                 MovementDirection::Left
             };
-            r.queue.request(
+            AddSetStatePacketActiveObject(
+                &mut r.queue,
                 CharacterState::Damage,
-                vec![facing.opposite() as i32, 0, 1, 600, 400],
+                vec![GetOppositeDirection(facing) as i32, 0, 1, 600, 400],
                 3,
                 true,
-                false,
             );
             self.spin_start = Some(now);
             w.outputs.push((
@@ -74,24 +81,24 @@ impl Devices {
             return Ok(());
         };
         let elapsed = now.wrapping_sub(start);
-        if r.action.state != CharacterState::Damage {
+        if GetState(&r.action) != CharacterState::Damage {
             if elapsed >= 500 {
                 self.spin_start = None;
             }
-        } else if r.action.damage_phase != crate::character::state::DamagePhase::Impact {
+        } else if crate::global::state::GetDownState(&r.action) != crate::character::state::DamagePhase::Impact {
             self.spin_start = None;
-            r.resources.motions.set_rotation(0.);
+            SetCustomRotate(&mut r.resources.motions, 0.);
         } else {
-            let frame = r.damage.frames.airborne_end;
+            let frame = r.damage.frames.getDownDownFrame();
             if r.resources
                 .motions
                 .motion_snapshot()
-                .is_some_and(|s| s.frame != frame)
+                .is_some_and(|s| GetCurrentFrameIndex(&s) != frame)
             {
                 r.resources.motions.seek_frame(frame, now)?;
             }
             let radians = f64::from(elapsed) * f64::from(6.28_f32) / f64::from(self.spin_time);
-            r.resources.motions.set_rotation(radians as f32);
+            SetCustomRotate(&mut r.resources.motions, radians as f32);
         }
         Ok(())
     }
@@ -103,13 +110,13 @@ impl Devices {
         m: &mut SkillModifierChain,
         w: &mut ObjectWorld,
     ) -> Result<()> {
-        if !r.controlling || r.hp.dead {
+        if !IsMyControlObject(r) || r.hp.dead {
             return Ok(());
         }
         let mut shots = Vec::new();
         for o in &mut w.instances {
             let index = o.definition.index;
-            if o.dead || !matches!(index, 23063 | 23065) || !o.locally_controlled() {
+            if o.dead || !o.fusion_rate_source() || !o.isMyControlObject() {
                 continue;
             }
             let Some(kind) = o.take_device_event() else {
@@ -118,31 +125,31 @@ impl Devices {
             // 72C480 先将乘积存回单精度，5E0940 只发送截断结果的低八位。
             let now = r.resources.now_ms;
             let scaled = (self.repeat.rate(now) * 100.) as f32;
-            let limit = r.skills.skills[&109].static_data(0, Some(m));
+            let limit = GetIntData(&r.skills.skills[&skill_id::FUSION_CRAFT], 0, Some(m));
             let percent = crate::numeric::truncate_i32(f64::from(scaled) / f64::from(limit)) as u8;
             let notice = o.fire_factory(percent, now)?;
             let at = origin(index, o.position(), o.motion.right);
             match kind {
                 23064 => self.runners.push((at, o.motion.right, notice)),
-                23066 => shots.push(at),
+                v if v == u32::from(FROST_SPIN) => shots.push(at),
                 _ => anyhow::bail!("unexpected FusionCraft factory event {kind}"),
             }
         }
         for position in shots {
-            let t = &self.templates[&23066];
+            let t = &self.templates[&FROST_SPIN];
             let mut doc = t
                 .particle
                 .as_deref()
                 .context("missing FrostSpin PTL")?
                 .clone();
             let (variant, right) = frost_spin(&mut doc, || r.damage.random_value());
-            let (parameter, data) = payload::parameters(r, m, 23066, variant)?;
+            let (parameter, data) = payload::parameters(r, m, FROST_SPIN, variant)?;
             let motion = moving::movement(&doc, position, right)?;
             let packet = PassiveObjectPacket {
                 owner: r.network_identity.unwrap_or([u16::MAX, 0]),
                 identity: [u16::MAX, 0],
                 secondary: [u16::MAX, 0],
-                index: 23066,
+                index: FROST_SPIN,
                 parameter,
                 motion,
                 data,
@@ -161,30 +168,30 @@ impl Devices {
         p: PassiveObjectPacket<ParticleMovement>,
         seat: u8,
     ) -> Result<bool> {
-        if p.index != 23066
-            || r.controlling
+        if p.index != FROST_SPIN
+            || IsMyControlObject(r)
             || r.network_identity != Some(p.owner)
             || p.secondary != [u16::MAX, 0]
             || p.identity[0] != passive_network(seat)
             || p.identity[1] == u16::MAX
             || p.owner == p.identity
             || !matches!(p.data.as_slice(), [0..=2])
-            || !w.permits_creation(Some(crate::action::Key::Character(p.owner)), 23066)
+            || !w.permits_creation(Some(crate::action::Key::Character(p.owner)), u32::from(FROST_SPIN))
             || w.instances
                 .iter()
                 .any(|o| o.network_identity() == Some(p.identity))
             || !w.instances.iter().any(|o| {
-                o.definition.index == 23065
+                o.definition.index == device::FROST_SPIN_MACHINE
                     && !o.dead
-                    && origin(23065, o.position(), o.motion.right) == p.motion.position
+                    && origin(device::FROST_SPIN_MACHINE, o.position(), o.motion.right) == p.motion.position
             })
         {
             return Ok(false);
         }
-        let Some(t) = self.templates.get(&23066) else {
+        let Some(t) = self.templates.get(&FROST_SPIN) else {
             return Ok(false);
         };
-        let Ok((damage, _)) = payload::parameters(r, m, 23066, p.data[0].into()) else {
+        let Ok((damage, _)) = payload::parameters(r, m, FROST_SPIN, p.data[0].into()) else {
             return Ok(false);
         };
         if p.parameter != damage {
@@ -210,36 +217,10 @@ impl Devices {
     }
 }
 
-/// 对照 72EE90 六次随机调用和 4FA610 实参，包含左右、正负 Y 与各增量上界。
-#[test]
-fn witch_frost_spin_original() -> Result<()> {
-    let a = Archive::open(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../../dnf-client/Script.pvf"),
-        &dnf_pvf::KeyMaterial::default(),
-    )?;
-    let template = moving::load_motion(&a, "character/mage/particle/frostspin.ptl")?;
-    let original: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../../../../../docs/pvf-script/evidence/witch-exe.json"
-    ))?;
-    for row in original["frost_spin"].as_array().unwrap() {
-        let mut doc = template.as_ref().clone();
-        let draws: [u32; 6] = serde_json::from_value(row["draw"].clone())?;
-        let mut iter = draws.into_iter();
-        let (variant, right) = frost_spin(&mut doc, || iter.next().unwrap());
-        assert!(iter.next().is_none());
-        let motion = moving::movement(&doc, [450, 230, 135], right)?;
-        assert_eq!(serde_json::json!(motion.first.map(|p| p[0])), row["axes"]);
-        assert_eq!(motion.raw_block()[88], row["left"].as_u64().unwrap() as u8);
-        assert_eq!(variant, row["variant"].as_i64().unwrap() as i32);
-    }
-    Ok(())
-}
-
 impl PlayerCharacter {
     /// 698F09 本轮待投递的 16h 也需要驱动没有其他怪物的决斗场。
     pub(crate) fn pending_lantern_runners(&self) -> bool {
-        self.mage
-            .as_ref()
+        self.profession.mage()
             .is_some_and(|mage| !mage.devices.runners.is_empty())
     }
 
@@ -247,8 +228,7 @@ impl PlayerCharacter {
     pub(crate) fn take_lantern_runners(
         &mut self,
     ) -> Vec<([i32; 3], bool, Option<dnf_protocol::nudp::PeerMessage>)> {
-        self.mage
-            .as_mut()
+        self.profession.mage_mut()
             .map_or_else(Vec::new, |mage| std::mem::take(&mut mage.devices.runners))
     }
 
@@ -256,9 +236,12 @@ impl PlayerCharacter {
     pub(crate) fn has_lantern_factory(&self, pos: [i32; 3], right: bool) -> bool {
         self.objects.instances.iter().any(|o| {
             !o.dead
-                && o.definition.index == 23063
+                && o.definition.index == device::LANTERN_FACTORY
                 && o.motion.right == right
-                && origin(23063, o.position(), right) == pos
+                && origin(device::LANTERN_FACTORY, o.position(), right) == pos
         })
     }
 }
+
+#[cfg(test)]
+include!("fusion_test.rs");

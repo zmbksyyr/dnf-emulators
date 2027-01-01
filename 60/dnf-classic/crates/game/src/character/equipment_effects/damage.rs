@@ -1,4 +1,5 @@
 //! 464914 的防御专用分派与 46EADB 的攻击修正只写本次 9373F0 输入。
+use crate::jobs::constants::mage as skill_id;
 use super::*;
 use crate::combat::damage::DamageCalculationInput;
 
@@ -6,7 +7,6 @@ use crate::combat::damage::DamageCalculationInput;
 pub(crate) struct HitConditions {
     pub(crate) specific: super::specific::Specific,
     pub(crate) skill_damage: Option<(i32, f32)>,
-    pub(crate) counter_weapon: Option<[i32; 2]>,
     job: u8,
     check_critical: bool,
     check_hp: bool,
@@ -14,34 +14,52 @@ pub(crate) struct HitConditions {
     incoming: Vec<EquipmentCondition>,
 }
 
+/// 5A6790 与 5A67D5 同一件武器在命中时作用于目标，在 STUCK 时作用于攻击者。
+const SWING_WEAPON: u32 = 33061;
+
+/// 仅在两条各自满足前提的回调上抽取，保持原随机源和次数。
+fn swing_proc(value: u32) -> bool {
+    value % 100 < 5
+}
+
 impl crate::character::runtime::CharacterRuntime {
-    /// 58E5A7、5A9817 读取当前攻击的技能通知，直接覆盖本击 ATK +1BC，随后进入普通条件分派。
-    pub(crate) fn apply_equipment_hit(&self, input: &mut DamageCalculationInput, to: [i32; 3]) {
+    /// 5A67D5 只在攻击者的接触回调读取动作。碎霸和鞭挞共用 Swing，不能改查技能号。
+    pub(crate) fn weapon_stuck(&mut self) -> Result<()> {
+        use crate::global::object::GetState;
+        use crate::jobs::mage::MageState;
+        if IsMyControlObject(self) && self.has_weapon_effect(SWING_WEAPON) && !self.hp.dead
+            && GetState(&self.action).job::<MageState>() == Some(MageState::Swing)
+            && swing_proc(self.damage.random_value())
+        {
+            self.request_hp(0, true)?;
+        }
+        Ok(())
+    }
+
+    /// 590B60 的装备修正由两类受体共用。独立物件仅在允许的伤害来源上读取本次条件。
+    pub(crate) fn apply_equipment_hit(
+        &self,
+        input: &mut DamageCalculationInput,
+        to: [i32; 3],
+        body: bool,
+        gunner_bullet: bool,
+        monster: Option<(u16, &[usize], i32)>,
+    ) {
+        if !body && !gunner_bullet
+            && (self.action.getCurrentSkillIndex() < 0 || !input.attack.weapon_damage_apply)
+        {
+            return;
+        }
         let conditions = &self.resources.equipment_damage;
+        conditions.specific.attack(self, input, to[2], body, monster);
+        if !body {
+            return;
+        }
+        // 58E5A7、5A9817 在普通条件分派前覆盖本击 ATK +1BC。
         if let Some((id, rate)) = conditions.skill_damage
-            && self.action.current_attack_skill == id
+            && self.action.getCurrentSkillIndex() == id
         {
             input.attack.damage_rate_percent = rate;
-        }
-        // 59F8D0 → 590C17 只重建本次破招的武器物攻和力量，保留两项原有的独立倍率。
-        if let Some([physical, strength]) = conditions.counter_weapon
-            && input.event.counter_attack
-            && input.attack.can_counter_attack()
-        {
-            let divisor = if input.event.target_rate_categories[0]
-                && self.resources.statuses.uses_human_rate()
-            {
-                4
-            } else {
-                2
-            };
-            let mut weapon = self.attributes.weapon_attack[0];
-            weapon.add_base(physical / divisor);
-            input.attacker.weapon_attack[0] = weapon.integer().max(-1500) as f32;
-            if let Ok(mut stat) = self.attributes.get("[physical attack]") {
-                stat.add_base(strength / divisor);
-                input.attacker.strength = stat.integer().max(-1500) as f32;
-            }
         }
         conditions.attack(input, self.position(), to, self.resources.statuses.mode);
     }
@@ -112,7 +130,7 @@ impl HitConditions {
             counter: input.event.counter_attack,
             back_attack: input.event.back_attack,
             attacker: Some(("character", i32::from(self.job))),
-            distance: Some(object_distance(from, to)),
+            distance: Some(crate::global::motion::GetDistanceObject(from, to, false)),
             ..EventContext::from_attack(&input.attack)
         };
         // 6FF1DF 先取 4BD4F0 的装备倍率，6FF221 再乘枪手倍率。同类装备仍按原顺序覆盖。
@@ -202,12 +220,12 @@ pub(crate) fn target_request(
         return None;
     }
     match weapon {
-        33061 if skill == 13 && draw() % 100 < 5 => Some(TargetRequest::Hp(0)),
+        SWING_WEAPON if skill == skill_id::SWING && swing_proc(draw()) => Some(TargetRequest::Hp(0)),
         27651 if draw() % 100 < 2 => Some(TargetRequest::Hp(crate::numeric::truncate_i32(
             f64::from(hp) * f64::from(0.8_f32),
         ))),
         // 59C840 登记眩晕等级 12，龙牙的 5 秒取自本件 EQU 说明。
-        33335 if skill == 4 && draw() % 100 < 5 => Some(TargetRequest::Status(
+        33335 if skill == skill_id::THRUST_SKILL && draw() % 100 < 5 => Some(TargetRequest::Status(
             crate::character::active_status::ActiveStatus::Stun,
             12,
             5000,
