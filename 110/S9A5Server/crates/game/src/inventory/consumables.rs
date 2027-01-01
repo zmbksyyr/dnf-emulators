@@ -14,6 +14,32 @@ impl Assets {
         in_combat: bool,
         now: u64,
     ) -> Result<()> {
+        self.consume(catalog, role, source, expected_template, in_combat, now, false)
+    }
+
+    /// Caller must authorize and persist the matching active guide in the same transaction.
+    pub fn use_guided_item(
+        &mut self,
+        catalog: &ItemCatalog,
+        role: &mut Role,
+        source: Position,
+        expected_template: u32,
+        in_combat: bool,
+        now: u64,
+    ) -> Result<()> {
+        self.consume(catalog, role, source, expected_template, in_combat, now, true)
+    }
+
+    fn consume(
+        &mut self,
+        catalog: &ItemCatalog,
+        role: &mut Role,
+        source: Position,
+        expected_template: u32,
+        in_combat: bool,
+        now: u64,
+        guided: bool,
+    ) -> Result<()> {
         ensure!(
             source.container == Container::Shortcut
                 || (source.container == Container::Bag
@@ -24,6 +50,14 @@ impl Assets {
         let item = &self.items[index];
         let definition = catalog.get(item.template)?;
         let recipe = definition.use_recipe.as_ref().context("道具没有使用配方")?;
+        ensure!(recipe.scene.guided() == guided, "引导道具必须由对应任务处理");
+        if guided {
+            ensure!(item.template == expected_template && item.durability.is_none()
+                && matches!(definition.bag_page, Some(resources::items::BagPage::Consumables))
+                && (1..=definition.max_stack).contains(&item.quantity)
+                && definition.epic_period_days.is_none() && recipe.reward.is_none() && recipe.clear_boost.is_none(),
+                "引导道具的实例或资源不符");
+        }
         ensure!(
             definition.client_material == Some(expected_template)
                 && item.metadata.is_null()
@@ -39,6 +73,7 @@ impl Assets {
             matches!(
                 (recipe.scene, in_combat),
                 (UseScene::Either, _) | (UseScene::Town, false) | (UseScene::Combat, true)
+                    | (UseScene::Guided, _) | (UseScene::GuidedCombat, true)
             ),
             "当前场景无法使用该道具"
         );

@@ -4,8 +4,9 @@ use crate::items::{UseRecipe, UseScene};
 impl ItemCatalog {
     // 任务只需要模板、页签和堆叠规则。登记奖励不会隐式授予开箱或使用能力。
     pub fn load_quests(&mut self, archive: &mut Archive) -> Result<(crate::quests::Catalog, Self)> {
-        let (epic, mut rewards) = crate::quests::item_templates(archive)?;
+        let (epic, mut rewards, guides) = crate::quests::item_templates(archive)?;
         let mut names = None;
+        self.prepare_guided_items(archive, guides, &mut names)?;
         self.prepare_reward_items(archive, epic, &mut names, true)?;
         // 支线奖励先独立解析，等实际路线与 NPC 校验完成后再登记。
         rewards.retain(|id| !self.0.contains_key(id));
@@ -36,6 +37,19 @@ impl ItemCatalog {
         names: &mut Option<HashMap<String, String>>,
         quest_reward: bool,
     ) -> Result<()> {
+        self.prepare_quest_items(archive, ids, names, quest_reward, false)
+    }
+
+    pub(crate) fn prepare_guided_items(
+        &mut self, archive: &mut Archive, ids: BTreeSet<u32>, names: &mut Option<HashMap<String, String>>,
+    ) -> Result<()> {
+        self.prepare_quest_items(archive, ids, names, true, true)
+    }
+
+    fn prepare_quest_items(
+        &mut self, archive: &mut Archive, ids: BTreeSet<u32>, names: &mut Option<HashMap<String, String>>,
+        quest_reward: bool, guided: bool,
+    ) -> Result<()> {
         if ids.iter().all(|id| self.0.contains_key(id)) {
             return Ok(());
         }
@@ -53,7 +67,9 @@ impl ItemCatalog {
             if !archive.contains(&path)? { continue; }
             let tokens = archive.read_tokens(&path)?;
             let label = |key: &str| names.get(key).map(String::as_str);
-            if let Some(item) = stackable_definition(id, &tokens, label, None, false, true, None, quest_reward) {
+            let recipe = guided.then(|| guided_element_recipe(id, &tokens)).flatten();
+            if guided && recipe.is_none() { continue; }
+            if let Some(item) = stackable_definition_with_recipe(id, &tokens, label, None, false, true, None, quest_reward, recipe) {
                 self.0.insert(id, item);
             }
         }
@@ -452,6 +468,63 @@ fn recovery_recipe(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
     })
 }
 
+// Only the single native elemental action used by the consumable guide is understood.
+fn guided_element_recipe(id: u32, tokens: &[Token]) -> Option<UseRecipe> {
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        match tag {
+            "[name]" | "[explain]" | "[flavor text]" | "[grade]" | "[rarity]"
+            | "[weight]" | "[icon]" | "[field image]" | "[move wav]" | "[item group name]"
+            | "[price]" | "[value]" | "[usable job]" | "[/usable job]" | "[attach type]"
+            | "[minimum level]" | "[stack limit]" | "[stackable type]" | "[cool time]"
+            | "[cooltime group]" | "[element attack posion]" => (),
+            _ => return None,
+        }
+        if fields.insert(tag, values).is_some() { return None; }
+    }
+    let field = |tag| fields.get(tag).copied().unwrap_or_default();
+    let [kind, mode] = field("[stackable type]") else { return None };
+    let mode = integer(Some(mode))?;
+    if text(Some(kind), 6)? != "[waste]" || !matches!(mode, 1 | 4 | 5)
+        || !matches!(field("[usable job]"), [job] if text(Some(job), 6) == Some("[all]"))
+        || !fields.contains_key("[/usable job]") || !field("[/usable job]").is_empty()
+        || !matches!(field("[attach type]"), [attach] if matches!(text(Some(attach), 6), Some("[free]" | "[trade]" | "[trade delete]")))
+    {
+        return None;
+    }
+    let scalar = |tag| match field(tag) {
+        [value] => u32::try_from(integer(Some(value))?).ok(),
+        _ => None,
+    };
+    if fields.contains_key("[minimum level]") && !scalar("[minimum level]").is_some_and(|v| v <= 255)
+        || fields.contains_key("[stack limit]") && !scalar("[stack limit]").is_some_and(|v| v > 0) {
+        return None;
+    }
+    let [element, initial, duration, target, range, tail] = field("[element attack posion]") else {
+        return None;
+    };
+    if !matches!(text(Some(element), 6), Some("fire" | "water" | "dark" | "light"))
+        || integer(Some(initial)) != Some(0) || integer(Some(tail)) != Some(0)
+        || !integer(Some(duration)).is_some_and(|v| v > 0)
+        || !matches!((text(Some(target), 6), integer(Some(range))), (Some("myself"), Some(0)) | (Some("party"), Some(1..)))
+    {
+        return None;
+    }
+    let millis = scalar("[cool time]")?;
+    if millis == 0 || millis % 1000 != 0 { return None; }
+    let cooldown_group = if fields.contains_key("[cooltime group]") {
+        scalar("[cooltime group]")?
+    } else {
+        // Non-grouped resources keep their own cooldown, disjoint from native nonnegative group IDs.
+        0u32.wrapping_sub(id)
+    };
+    Some(UseRecipe {
+        maximum_level: None, clear_boost: None, reward: None,
+        cooldown_group, cooldown_seconds: millis / 1000,
+        scene: if mode == 5 { UseScene::GuidedCombat } else { UseScene::Guided },
+    })
+}
+
 fn experience_potion(fields: &HashMap<&str, &[Token]>) -> Option<UseRecipe> {
     let [amount] = *fields.get("[exp bonus rate]")? else { return None };
     let [duration, target] = *fields.get("[stat change duration]")? else { return None };
@@ -534,6 +607,15 @@ fn stackable_definition<'a>(
     recovery_path: Option<&str>,
     quest_reward: bool,
 ) -> Option<ItemDefinition> {
+    stackable_definition_with_recipe(id, tokens, label, warehouse_jobs, enhancement_ticket,
+        equipment_consumable, recovery_path, quest_reward, None)
+}
+
+fn stackable_definition_with_recipe<'a>(
+    id: u32, tokens: &[Token], label: impl FnOnce(&str) -> Option<&'a str>, warehouse_jobs: Option<&Jobs>,
+    enhancement_ticket: bool, equipment_consumable: bool, recovery_path: Option<&str>, quest_reward: bool,
+    guided_recipe: Option<UseRecipe>,
+) -> Option<ItemDefinition> {
     let fields: HashMap<_, _> = sections(tokens).collect();
     let field = |key| fields.get(key).copied().unwrap_or_default();
     let ticket = warehouse_jobs.is_some();
@@ -569,7 +651,7 @@ fn stackable_definition<'a>(
         }
         std::num::NonZeroU8::new(maximum)
     })();
-    let mut use_recipe = None;
+    let mut use_recipe = guided_recipe.map(Box::new);
     let page = match (
         ticket,
         text(type_fields.first(), 6)?,
@@ -579,6 +661,7 @@ fn stackable_definition<'a>(
         (false, "[etc]", 1) if level_up_ticket_maximum.is_some() => BagPage::Consumables,
         (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
+        (false, "[waste]", 1 | 4 | 5) if use_recipe.is_some() => BagPage::Consumables,
         (false, "[waste]", 0) if fields.contains_key("[exp bonus rate]") => {
             use_recipe = Some(Box::new(experience_potion(&fields)?));
             BagPage::Consumables
@@ -806,6 +889,43 @@ fn stackable_definition<'a>(
         wear_grow: None,
         pvf_wear: None,
     })
+}
+
+#[test]
+fn guide_element_recipe_requires_single_supported_action() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let source = |mode| vec![
+        tag("[stackable type]"), word("[waste]"), int(mode),
+        tag("[usable job]"), word("[all]"), tag("[/usable job]"),
+        tag("[attach type]"), word("[trade delete]"), tag("[minimum level]"), int(3),
+        tag("[stack limit]"), int(1000), tag("[cool time]"), int(10000),
+        tag("[element attack posion]"), word("fire"), int(0), int(60000), word("party"), int(1000), int(0),
+    ];
+    let recipe = guided_element_recipe(900, &source(5)).unwrap();
+    assert!(matches!(recipe.scene, UseScene::GuidedCombat));
+    assert_eq!((recipe.cooldown_group, recipe.cooldown_seconds), (0u32.wrapping_sub(900), 10));
+    for mode in [1, 4] {
+        let mut tokens = source(mode);
+        tokens.extend([tag("[cooltime group]"), int(10)]);
+        let recipe = guided_element_recipe(900, &tokens).unwrap();
+        assert!(matches!(recipe.scene, UseScene::Guided));
+        assert_eq!(recipe.cooldown_group, 10);
+        let item = stackable_definition_with_recipe(900, &tokens, |_| None, None, false, true, None, true, Some(recipe)).unwrap();
+        assert!(item.use_recipe.as_ref().unwrap().scene.guided());
+    }
+    assert!(guided_element_recipe(900, &source(0)).is_none());
+    for extra in [
+        vec![tag("[usable period]"), int(1)], vec![tag("[need material]"), int(42), int(1)],
+        vec![tag("[hp recovery]"), word("+"), int(10)], vec![tag("[cool time]"), int(10000)],
+        vec![tag("[action usable place]"), word("[village]")],
+    ] {
+        let mut tokens = source(5);
+        tokens.extend(extra);
+        assert!(guided_element_recipe(900, &tokens).is_none());
+    }
+    assert!(stackable_definition(900, &source(5), |_| None, None, false, true, None, true).is_none());
 }
 
 #[test]

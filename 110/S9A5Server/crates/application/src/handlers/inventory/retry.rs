@@ -21,9 +21,27 @@ impl App {
         now: u64,
     ) -> Result<Vec<Packet>> {
         let mut packets = wire::rejected(op, body);
+        if op == wire::consumables::USE
+            && let Ok(request) = wire::consumables::UseItem::parse(body)
+            && self.guided_consumable(request.template)
+        {
+            if let Some(id) = super::inventory_character(session) {
+                let (role, assets, states) = self.db.town_snapshot(id, self.quest_progress_ids())?;
+                packets.push(inventory::bag_slot_update(request.slot, request.source, &assets, &self.resources.items)?);
+                let state = self.quest_state(&role, states)?;
+                packets.extend(self.project_quest_snapshots(&role, &state, Some(&assets))?);
+            }
+            return Ok(packets);
+        }
+        let discard = (op == 18)
+            .then(|| wire::discard::DiscardRequest::parse(body))
+            .transpose()?;
+        let ordinary_discard = discard.as_ref().is_some_and(|request| {
+            request.rows().iter().all(|row| row.action != 2)
+        });
         let personal = matches!(op, 19 | 20 | sorting::LOCK | sorting::UNLOCK
-            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK);
-        if personal && super::inventory_character(session).is_none() {
+            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) || ordinary_discard;
+        if (personal || op == 18) && super::inventory_character(session).is_none() {
             return Ok(packets);
         }
         if (session.scene == Scene::Town
@@ -32,7 +50,7 @@ impl App {
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
         {
-            if op == 18
+            if op == 18 && !ordinary_discard
                 && session.scene == Scene::Training
                 && let Ok(ack) = wire::town::crystals(body)
             {
@@ -47,9 +65,6 @@ impl App {
             } else {
                 None
             };
-            let discard = (op == 18)
-                .then(|| wire::discard::DiscardRequest::parse(body))
-                .transpose()?;
             let quests = &self.resources.quests.client_quests;
             let (assets, role, progress) = if !quests.is_empty()
                 && discard.as_ref().is_some_and(|r| r.includes_quest_slots())
@@ -210,7 +225,7 @@ impl App {
                         &self.resources.items,
                         assets.fame_equipment(),
                     );
-                    packets.extend(self.movement_actors(session, &assets, fame)?);
+                    packets.extend(self.bag_movement_actors(session, &movement, &assets, fame)?);
                 }
                 let stored = trade_locks::rows(&assets, 0);
                 let current = trade_locks::rows(&assets, now);
@@ -315,12 +330,10 @@ impl App {
                         }
                         items.definitions().any(|item| item.charm && matches(item))
                     };
-                    if session.scene == Scene::Town
-                        && super::discarded_shortcuts(discard).any(was_charm)
-                    {
+                    if super::discarded_shortcuts(discard).any(was_charm) {
                         let fame =
                             role.fame(&self.resources.catalog, items, assets.fame_equipment());
-                        packets.extend(self.equipment_actors(session, &assets, fame)?);
+                        packets.extend(self.movement_actors(session, &assets, fame)?);
                     }
                 }
                 if op == 21

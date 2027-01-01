@@ -279,6 +279,7 @@ impl ItemCatalog {
         let catalog = Self(items, BTreeMap::new(), growth::Curves::default(), BTreeMap::new(), Vec::new());
         for item in catalog.definitions() {
             if let Some(recipe) = &item.use_recipe {
+                ensure!(!recipe.scene.guided(), "调试配方不能配置原生引导道具");
                 let grant = recipe.reward.as_ref().context("调试道具使用配方缺少产物")?;
                 ensure!(recipe.clear_boost.is_none(), "调试配方不能混用原生通关药剂效果");
                 let reward = catalog

@@ -305,6 +305,14 @@ pub enum UseScene {
     Town,
     Combat,
     Either,
+    Guided,
+    GuidedCombat,
+}
+
+impl UseScene {
+    pub fn guided(self) -> bool {
+        matches!(self, Self::Guided | Self::GuidedCombat)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

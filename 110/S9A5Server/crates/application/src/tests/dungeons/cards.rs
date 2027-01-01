@@ -64,6 +64,7 @@ fn reject_ordinary_result(app: &App, s: &mut Session) -> Result<()> {
         (69, &[][..]),
         (70, &[][..]),
         (71, &[0, 0][..]),
+        (1426, &[][..]),
     ] {
         let (result, facts) = observe(|| app.dispatch(s, op, body, 200));
         assert!(result.is_err(), "C{op}");
@@ -559,6 +560,43 @@ fn result_preview_and_exit_recheck_the_current_run_even_when_numbers_repeat() ->
 }
 
 #[test]
+fn ordinary_card_skip_observes_current_result_without_claim() -> Result<()> {
+    let app = fixture(false, 100)?;
+    let mut s = enter(&app, 100)?;
+    let before = app.db.solo_run(1, DUNGEON)?;
+    assert!(app.dispatch(&mut s, 1426, &[], 100).is_err());
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, before);
+    clear(&app, &mut s, 101)?;
+    assert!(app.dispatch(&mut s, 1426, &[], 102).is_err());
+    app.dispatch(&mut s, 46, &[], 103)?;
+    let settled = app.db.solo_run(1, DUNGEON)?;
+    let wallet = app.assets(1)?;
+    let experience = app.db.get(1)?.experience;
+
+    for (op, body) in [(69, &[][..]), (70, &[][..]), (71, &[0, 0][..])] {
+        let (result, facts) = observe(|| app.dispatch(&mut s, 1426, &[], 105));
+        assert!(result?.is_empty());
+        assert_eq!(facts.operation, Some("card_skip"));
+        assert_eq!(facts.commits, 0);
+        assert_eq!(app.dispatch(&mut s, op, body, 105)?[0].body[0], 1);
+    }
+    assert!(app.dispatch(&mut s, 1426, &[0], 106).is_err());
+    assert!(wire::rejected(1426, &[0]).is_empty());
+    assert!(app.dispatch(&mut s, 1426, &[], 106)?.is_empty());
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, settled);
+    assert_eq!(app.assets(1)?, wallet);
+    assert_eq!(app.db.get(1)?.experience, experience);
+
+    app.dispatch(&mut s, 72, &[1, 2, 1], 107)?;
+    let (result, facts) = observe(|| app.dispatch(&mut s, 1426, &[], 108));
+    assert!(result?.is_empty());
+    assert_eq!(facts.commits, 0);
+    assert!(app.db.solo_run(1, DUNGEON)?.is_none());
+    assert_eq!(app.assets(1)?, wallet);
+    Ok(())
+}
+
+#[test]
 fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result<()> {
     let app = fixture(false, 100)?;
     let mut original = enter(&app, 100)?;
@@ -567,6 +605,7 @@ fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result
     let mut resumed = enter(&app, 110)?;
     assert!(app.dispatch(&mut resumed, 46, &[], 111).is_err());
     assert!(app.dispatch(&mut resumed, 71, &[0, 0], 111).is_err());
+    assert!(app.dispatch(&mut resumed, 1426, &[], 111).is_err());
     reject_ordinary_result(&app, &mut original)?;
     app.dispatch(&mut resumed, 37, &[], 112)?;
     let before = app.db.solo_run(1, DUNGEON)?;
@@ -586,6 +625,11 @@ fn resume_requires_loaded_room_before_confirming_a_settled_free_card() -> Result
     }
     assert_eq!(app.db.solo_run(1, DUNGEON)?, before);
     assert_eq!(app.db.get(1)?.experience, current);
+    let (result, facts) = observe(|| app.dispatch(&mut resumed, 1426, &[], 114));
+    assert!(result?.is_empty());
+    assert_eq!(facts.operation, Some("card_skip"));
+    assert_eq!(facts.commits, 0);
+    assert_eq!(app.db.solo_run(1, DUNGEON)?, before);
     Ok(())
 }
 
@@ -634,7 +678,7 @@ fn tournament_uses_its_own_cards_before_and_after_reconnect() -> Result<()> {
     assert_eq!(app.db.solo_run(1, DUNGEON)?, saved);
     assert_eq!(app.db.get(1)?.experience, Some(100));
     assert!(s.solo.as_ref().unwrap().can_confirm_result());
-    for op in [69, 70, 71] {
+    for op in [69, 70, 71, 1426] {
         assert!(app.dispatch(&mut s, op, if op == 71 { &[0, 0] } else { &[] }, 108).is_err());
     }
     let mut original = s;

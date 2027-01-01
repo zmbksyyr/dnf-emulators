@@ -84,8 +84,13 @@ impl Session {
         })
     }
 
+    pub(crate) fn integrated_world_town_channel(&self) -> bool {
+        // 本版普通世界频道 type 22。仅用于普通城镇位置，不决定副本或专用玩法准入。
+        matches!(self.channel, 11..=17 | 19)
+    }
+
     pub fn saves_town_position(&self) -> bool {
-        self.channel == 11 && self.role.as_ref().is_some_and(|role| role.created)
+        self.integrated_world_town_channel() && self.role.as_ref().is_some_and(|role| role.created)
     }
 
     pub fn in_town_region(&self, town: u32, area: u32) -> bool {

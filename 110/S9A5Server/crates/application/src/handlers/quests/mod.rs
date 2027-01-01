@@ -2,6 +2,7 @@ mod batch;
 mod claim;
 mod collection;
 mod command;
+mod consumable;
 mod eligibility;
 mod progress;
 pub(crate) use progress::QuestState;
