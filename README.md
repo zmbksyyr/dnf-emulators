@@ -11,7 +11,7 @@
 70/    Server-70s3a3/  Launcher-70s3a3/
 85/    rednf/
 86/    86JP/  86JPGMTool/  S4A12ClientPatch/  ServerS4A21/  S4A21GmTool/  S4A21ClientPatch/  DNF-Server-86-Version/
-90/    ServerS5A3/  PurpleMagic/  DNF90GM/  90UD/
+90/    ServerS5A3/  PurpleMagic/  DNF90GM/  90UD/  90CN-qun962520537/  launcher-gm-qun962520537/
 95/    95JP-Store/  ServerS5A9/
 100/   poemtry-of-elves/  dof100service/  100cn-diancang/  dnf100-cn-mysql/
 110/   110cn/  S9A5Server/  S9A5ClientPatch/
@@ -70,6 +70,8 @@
 | [`PurpleMagic`](90/PurpleMagic) 〔上游〕 | 登录器 / 网关 / GM | Cec1c · 袜子不干怎么办 [p/11259934353](https://tieba.baidu.com/p/11259934353)《『轻装上阵』PurpleMagic V218 Final-发布》 | 玩家登录器 + 更新网关 + React GM Console + .NET 引擎 + MariaDB；支持 PVF 索引、自动福利、活动管理、QQ 绑定，兼容 S5A3/S5A9；作者称公开完结封版。 |
 | [`DNF90GM`](90/DNF90GM) 〔上游〕 | 独立 Web GM | Cec1c · 袜子不干怎么办；同上 | 从 ServerS5A3 提取；账号/角色查询、PVF 物品搜索、邮件发物、福利规则、在线状态与活动配置；需 MariaDB 与匹配 PVF。 |
 | [`90UD`](90/90UD) 〔上游〕 〔客户端〕 | 服务端 / 登录器 / GM 后台 / 组队中继 | 90USDFO（jzy76471795-eng） · Meroy鑫 2026-12-22 [p/11322391183](https://tieba.baidu.com/p/11322391183)《90US 自上次 GitHub 同步以来的更新记录》 | 90USDFO 自建 90 服务：Python 3.12 服务端 + Go GM 后台与组队中继 + WPF 登录器；现役 1.5.40 RC9；不含游戏资源与签名构建输入，需自备客户端、`Script.pvf` 等；`RotatingBackground3.png`（约 24.8 MB）超阈值被剔除；网盘备有 `90UD-客户端-v2026.12.02-hotfix.2-完整.zip`，12 月 22 日 RC9 更新采用手动覆盖根目录登录器与签名清单。 |
+| [`90CN-qun962520537`](90/90CN-qun962520537) 〔上游〕 | 服务端 / 玩家网关 | MoKE-S · 远古之王菠萝地 2026-12-31 [p/11357363220](https://tieba.baidu.com/p/11357363220)《【免费开源】自费修复版自认为几乎完美的90CN》 | 墨客 90CN 社区版一号仓库，基于朱乃袜子团队（Cec1c/PurpleMagic、ServerS5A3）2026-12-28 开源版二开修复；Go 1.26.5 游戏服 `Mo90Server` + 玩家网关 `Mo90Gateway`（MySQL 8.0.18+），重点修复三团本攻坚组队/断线重连/战况同步、PK 匹配与自由 PK，GM 支持深渊掉落与团本配置热更新；自有代码 NOTICE 标注 GPL-3.0-only，无 Release，仓库无超 20 MB 文件与 Git LFS 指针；不含客户端/PVF/运行库，需配合二号仓 `launcher-gm-qun962520537` 与自备 90 客户端；原帖另附夸克客户端网盘与百度网盘 `90CN-墨客开源客户端.zip`（12.3 GB，暂未归档）；未实测。 |
+| [`launcher-gm-qun962520537`](90/launcher-gm-qun962520537) 〔上游〕 | 登录器 / 内辅 / GM 桌面端与网页后台 / 管理服务 | MoKE-S · 远古之王菠萝地 2026-12-31 [p/11357363220](https://tieba.baidu.com/p/11357363220)《【免费开源】自费修复版自认为几乎完美的90CN》 | 墨客 90CN 社区版二号仓库，Go + TypeScript/React + C# + Dart/Flutter + C++，含 Windows 墨客登录器、内辅（顺图/拾取/分解/出售及品级过滤）、MokeGM 桌面端、React GM 工作台网页、`GMService` 与 PVF 索引工具 `gmindex`；沿用 Cec1c/PurpleMagic 1.2.3 桌面实现并改用墨客品牌，GPL-3.0-only（见 LICENSES/NOTICE），无 Release，仓库无超 20 MB 文件与 Git LFS 指针；需自备含 `DNF.exe`、`Script.pvf` 与 `app/K7P4.dll` 等三份 DLL 的 90 客户端；未实测。 |
 
 ### 95 · 95JP / S5A9
 
