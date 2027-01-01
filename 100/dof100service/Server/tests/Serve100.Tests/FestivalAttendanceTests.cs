@@ -16,6 +16,7 @@ internal static class FestivalAttendanceTests
         yield return("Pooled activity reads share inventory scans and recheck both local and external writes",ActivityReadTests.PooledReads);
         yield return("EV313 six o'clock split, daily cap, permanent period masks",Honey);
         yield return("EV2208 C1107 C681, EV313 C680, settlement and durable mailbox",Flow);
+        yield return("EV320 EV2370 EV2637 preview, flower, panda and durable claims",May);
         yield return("EV2347 online fruit mail, daily reset and C680 322 recipe transaction",Juice);
         yield return("EV313 and EV2347 scheduled starts exclude earlier time and wake the fruit timer after the honey cap",Scheduled);
         yield return("EV2403 recommended death, C43 sand pickup, replay, daily cap and reset",GoldenSand);
@@ -25,6 +26,8 @@ internal static class FestivalAttendanceTests
         yield return("EV368 C5 echoed ID registers only the new Blade via C681 and persists the roster index mapping",BladeCreation);
         if(Program.ExternalFixtures.Length!=0)
         {
+            yield return("EV851 Blade equipment pools and Fosha exchange",BladeFestivalTests.Resources);
+            yield return("EV851 Blade disassembly and milestone mail",BladeFestivalTests.Rewards);
             yield return("EV2208 EV313 reward templates match both PVF tables",Resources);
             yield return("EV313 C95 timed gift mail transfers into inventory once",TimedMail);
         }
@@ -341,6 +344,67 @@ internal static class FestivalAttendanceTests
         Check.Equal((490008900u,2u),(item.Template.TemplateId,item.Count));
         await Tick(16*3600+1800,6);
     }
+    private static async Task May()
+    {
+        var saturday=First.AddDays(4);
+        var card=LocalFestivalAttendanceRules.Recommended(Visit(new(){FlowerCount=6},saturday),5,saturday);
+        Check.Equal((2,5),(card.FlowerProper,card.Panda.Proper));
+        var stamp=Claim(card,LocalFestivalAction.Flower);
+        Check.Equal((8,2),(stamp.After.FlowerCount,stamp.Prizes.Length));
+        var state=LocalMayModule.Flower(stamp.After);
+        Check.Equal(37,state.Length);
+        Check.Equal(1,BitConverter.ToInt32(state,9));
+        Check.Throws<InvalidDataException>(()=>Claim(stamp.After,LocalFestivalAction.Flower));
+        var bouquet=Claim(stamp.After,LocalFestivalAction.Bouquet);
+        Check.Equal(490025787u,bouquet.Prizes.Single().Item);
+        Check.Throws<InvalidDataException>(()=>Claim(bouquet.After,LocalFestivalAction.Bouquet));
+        Check.Throws<InvalidDataException>(()=>Claim(bouquet.After,LocalFestivalAction.Bouquet,1));
+        var owner=Guid.NewGuid();
+        LocalFestivalClaim Match(LocalPandaMove move)=>LocalFestivalAttendanceRules.MatchPanda(card,move,owner,1);
+        card=Match(new(1,0)).After;
+        Check.Equal(158,LocalMayModule.Panda(card.Panda).Length);
+        Check.Throws<InvalidDataException>(()=>Match(new(1,0)));
+        var round=card.Panda.Round!;
+        foreach(var g in Enumerable.Range(0,12).GroupBy(i=>round.Faces[i]))
+        {
+            var pair=new LocalPandaMove(2,6000,g.Key,g.First(),g.Key,g.Last());
+            Check.Throws<InvalidDataException>(()=>Match(pair with {Elapsed=100}));
+            Check.Throws<InvalidDataException>(()=>Match(pair with {PosA=g.Last()}));
+            var result=Match(pair);
+            card=result.After;
+            Check.Throws<InvalidDataException>(()=>Match(pair));
+            Check.Equal(card.Panda.Score==6?2:0,result.Prizes.Length);
+        }
+        var end=Match(new(3,6200));
+        Check.True(end.Prizes.IsEmpty);
+        card=end.After;
+        card=Match(new(4,0)).After;
+        Check.True(!card.Panda.Spent&&card.Panda.Reset);
+        Check.Throws<InvalidDataException>(()=>Match(new(4,0)));
+        await using var f=await ActivityFixture.New("festival-may",(store,inner,clock)=>
+            new LocalFestivalAttendanceExecutor(store,new ActivityFixture.Templates(_=>false),inner,clock.GetUtcNow));
+        f.Store.BindActivityCatalog(new Catalog());
+        async Task Send(ushort op,byte[] data,bool ok)
+        {
+            f.Frames.Clear();
+            var reply=await LocalMayModule.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,
+                1,op,17,false,data,[]),f.Context,default);
+            Check.True((reply.Outcome=="LocalFestivalAttendanceChanged")==ok,reply.Outcome+" "+reply.Detail);
+            Check.Equal(ok?1:0,f.Frames.Single(frame=>frame.Opcode==op).Body[0]);
+        }
+        await Send(1405,[],true);
+        await Send(680,new PacketWriter().U32(320).U32(0).Bytes(),false);
+        await Send(681,BitConverter.GetBytes(2370),false);
+        var begin=new PacketWriter().U32(2637).U32(1).U32(1).Bytes();
+        await Send(681,begin,true);
+        await Send(681,begin,false);
+        var saved=await f.Store.ReadFestivalAttendanceAsync(f.Account,default);
+        Check.True(saved.Panda.Round!=null&&saved.Panda.Spent&&saved.BladePreviewDay==saved.Day);
+        await Send(681,new PacketWriter().U32(2637).U32(5).U32(5).Bytes(),true);
+        Check.True((await f.Store.ReadFestivalAttendanceAsync(f.Account,default)).Panda.Round==null);
+        Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);
+    }
+
     private static async Task Flow()
     {
         await using var f=await ActivityFixture.New("festival-flow",(store,inner,clock)=>
@@ -512,6 +576,18 @@ internal static class FestivalAttendanceTests
         Check.Equal(808,data.Length);
         Check.Equal(300,BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4)));
         Check.Equal(1,data[12+8*7]);
+        var dismantled=LocalBladeFestivalRules.Apply(third,LocalActivityFacts.Disassembled(10,8));
+        Check.Equal(8,dismantled.Progress[6]);
+        Check.True(!dismantled.Progress.ContainsKey(5));
+        Check.Equal(370,LocalBladeFestivalRules.Claim(dismantled,6).Book.Experience);
+        var milestones=LocalBladeFestivalRules.ExperiencePrizes(0,9800).ToArray();
+        Check.Equal(27,milestones.Select(x=>x.Key).Distinct().Count());
+        Check.Equal(20,milestones.Select(x=>x.Key.Split(':')[3]).Distinct().Count());
+        Check.True(!milestones.Any(x=>x.Item is >=490022560 and <=490022562));
+        Check.Equal(70u,LocalBladeFestivalRules.ExperiencePrizes(249,250).Single().Count);
+        Check.Equal(2,LocalBladeFestivalRules.ExperiencePrizes(250,500).Count());
+        Check.True(!LocalBladeFestivalRules.ExperiencePrizes(500,500).Any());
+        Check.True(!LocalBladeEquipment.Contains(400060201)&&LocalBladeEquipment.Contains(400060336));
         var capped=actor with {Level=100};
         var max=LocalBladeFestivalRules.Visit(LocalBladeFestivalRules.Register(new(),capped),capped,1);
         Check.Throws<InvalidDataException>(()=>LocalBladeFestivalRules.Claim(max,1));

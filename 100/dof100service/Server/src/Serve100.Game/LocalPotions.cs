@@ -131,6 +131,7 @@ public static class LocalPotionRules
         LocalPotionDefinition definition,long now,LocalDungeonState? run=null,bool guildMember=false)
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
+        if(LocalWeiyangRules.ConsumablesDisabled(run))throw LocalUseItemRules.Refuse("本次未央幻境的司南词条禁止使用消耗品。");
         bool townEffect=definition.Wisdom is not null||definition.Upgrade is not null;
         if(townEffect&&(account.Phase!=LocalEntryPhase.TownReady||run is {Phase:not LocalDungeonPhase.Idle}
             ||definition.Wisdom is not null&&definition.Upgrade is not null||definition.Dungeons is not {Count:0}

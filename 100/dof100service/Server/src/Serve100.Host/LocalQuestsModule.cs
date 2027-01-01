@@ -472,6 +472,8 @@ public sealed partial class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
             quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests,inDungeon))).ToArray();
+        if(active.Length<20&&LocalGuildFestival.ActiveMission(character,DateTimeOffset.UtcNow) is {} festival)
+            active=[..active,new(festival.Quest,1)];
         var ordinary=quests.All.Where(q=>character.Gameplay.Quests.Active.ContainsKey(q.Id)||LocalQuestsRules.AcceptanceIssue(character,q,quests) is null).Select(q=>q.Id);
         var equipment=quests is ILocalQuestTicketCatalog tickets?LocalQuestTicketRules.EquipmentSlotCandidates(character,tickets):[];
         var dpl=quests is ILocalQuestTicketCatalog dplQuests?LocalQuestTicketRules.DplCandidates(character,dplQuests):[];

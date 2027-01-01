@@ -65,7 +65,8 @@ public sealed record LocalWeiyangDropTable(LocalWeiyangData Data,LocalWeiyangTic
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,LocalDungeonRoom room,ushort actor,
         LocalDungeonMonster monster,LocalAssetsSnapshot assets)
     {
-        if(run.Gate!=LocalWeiyangRules.Gate||run.PartyMemberCount!=1
+        if(run.Gate!=LocalWeiyangRules.Gate||run.PartyMemberCount is <1 or >4
+            ||run.PartyMemberCount>1&&(!Ticket.Party||run.PartyActors.Count!=run.PartyMemberCount||!run.PartyActors.Contains(run.CharacterId))
             ||run.Definition is not {Difficulty:1,DisableDrops:true,UsesOrdinaryMonsterDrops:false} definition||definition.Id!=Ticket.Dungeon
             ||!assets.Receipts.TryGetValue($"weiyang-entry:{run.RunId:N}",out var paid)
             ||paid.Result!="admitted"||paid.Revision<=0||paid.Revision>assets.Revision)
@@ -77,7 +78,7 @@ public sealed record LocalWeiyangDropTable(LocalWeiyangData Data,LocalWeiyangTic
             :monster.Type==2&&Follower.Contains(monster.Code)?floor.Follower
             :monster.Type==0&&Common.Contains(monster.Code)?floor.Common:[];
         // 同一次入场的同一个生成物在事务回滚后重试也得到同一选择。
-        var random=new Random(unchecked((int)(run.Seed^(uint)actor*0x9E3779B9u)));
+        var random=new Random(unchecked((int)(run.Seed^(uint)actor*0x9E3779B9u^(run.PartyMemberCount>1?(uint)run.CharacterId<<16:0u))));
         var items=new List<uint>();
         foreach(var group in groups)
         {

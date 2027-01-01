@@ -72,6 +72,8 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
     public bool FateIntroduction {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public int RoadMeeting {get;init;}
     // 活动4171的通关目标由同一局第五阶段首领提交，回营地后再交付。
     public bool FateDungeon {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
@@ -156,6 +158,8 @@ public static class LocalQuestsRules
         if((q.Kind==LocalQuestKind.StoryBook||catalog.StoryBookIds.Contains(q.Id))
             &&!c.Gameplay.StoryVolumes.Contains(q.Id)&&!state.Active.ContainsKey(q.Id))return "Story volume has not been read";
         if(q.FateIntroduction && (c.Town!=38 || c.Area!=1))return "Activity introduction is accepted at its Seria source NPC";
+        if(q.RoadMeeting!=0&&(!LocalFestivalCalendar.Active(LocalRoad.Event)||c is not {Town:38,Area:1}
+            &&!state.Active.ContainsKey(q.Id)))return "Road introduction requires Allen at Seria's inn";
         if(q.FateDungeon && (c.Town!=135 || c.Area!=0))return "Activity dungeon quest is accepted at its camp NPC";
         if(q.Grade==LocalOperationHope.MissionGrade&&(q.HopeMission is null||state.Cleared.GetValueOrDefault(LocalOperationHope.Quest)==0))
             return "Operation Hope missions require the completed introduction and a prepared area";
@@ -202,7 +206,8 @@ public static class LocalQuestsRules
             return q.Id==LocalSirocoTrials.Parent?LocalSirocoTrials.Attach(c,assets,q,catalog):c;
         }
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
-        if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
+        if(c.Gameplay.Quests.Active.Count>=20||c.Gameplay.Quests.Active.Count==19
+            &&LocalGuildFestival.ActiveMission(c,DateTimeOffset.UtcNow)!=null)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
         if(q.PetQuest!=null)active=LocalPetQuestRules.Bind(c,q,active);
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
@@ -453,6 +458,7 @@ public static class LocalQuestsRules
         {
             if(q.FateIntroduction && (q.Id==8884?(c.Town!=38 || c.Area!=1):(c.Town!=135 || c.Area!=0)))
                 throw new InvalidDataException("Activity introduction callback is outside its source NPC town");
+            if(q.RoadMeeting!=0&&(run!=null||!LocalRoad.Meeting(c,q)))throw new InvalidDataException("Road conversation is outside Allen's area");
             if(active.NpcMet&&active.Remaining[0]==0)return c;
             if(q.ConversationScene is {} scene&&c.Gameplay.Quests.Cleared.ContainsKey(scene.HiddenBy)
                 &&(run is not null||!scene.Here(c)))return c;
@@ -1477,6 +1483,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var q=quests.Get(id)??throw new InvalidDataException("Unknown quest");if(q.UnsupportedReason is {} issue)throw new InvalidDataException(issue);
+            if(q.RoadMeeting!=0&&command is LocalQuestTriggerCommand or LocalQuestCompleteCommand&&
+                (inDungeon||!LocalRoad.Meeting(account.Selected!,q)))throw new InvalidDataException("Meet Allen at the event NPC before claiming");
             // A top-level mainline may target the next maze or a town. Accepting
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";

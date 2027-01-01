@@ -14,8 +14,24 @@ public static class LocalFestivalModule
             var (title,description)=setting.EventId switch
             {
                 115=>("燃烧疲劳","开启后在适用地下城内双倍消耗疲劳，获得双倍打怪经验。"),
+                320=>("利刃之影","每日领取五份利刃之影。"),
+                2613=>("强者之路·胆魄","在强者之路频道参与挑战。"),
+                2631=>("魂·异界－彼方次元","前往异界频道，收集遗物。"),
+                2646=>("圣域降临","在圣域与巴恩会合。"),
+                4180=>("精灵战歌","布置防线，抵御三十波来袭。"),
+                4181=>("精灵宝戒","收集宝石，制作宝戒。"),
+                4182=>("精灵传说·世界树","完成任务培育世界树。"),
+                4188=>("精灵之森大冒险","前往精灵之森完成挑战。"),
+                10003=>("精灵城镇","前往精灵之森。"),
+                2370=>("赛丽亚的瑰丽花篮","每天通关两次推荐地下城，周末双倍签到，每八格可领取累计奖励。"),
+                2637=>("萌萌熊猫对对胖","限时翻牌配对，通关五次推荐地下城可重置一次。"),
+                389=>("与土罐携手·阿拉德流浪之旅","完成普通任务和挑战任务，领取旅程奖励。"),
+                615=>("土罐的特别袖珍罐商店","开启袖珍罐，积攒能量领取奖励。"),
+                2636=>("土罐的笔记本","用钥匙开启笔记本，兑换幸运奖励。"),
                 228=>("网吧在线福利","在网吧累计在线时间，领取阶段奖励。"),
                 387=>("悠然的冒险签到","每周累计在线90分钟签到，推荐地下城通关可增加时间。"),
+                427=>("奇迹缝纫机","使用一台奇迹缝纫机和两个奇迹线团，随机获得装扮或礼盒。"),
+                2528=>("公会庆典","前往公会大厅，找希曼·斯特拉参加公会庆典。"),
                 2484=>("DNF优享礼遇特权","优享礼遇特权、每日奖励及装备租赁。"),
                 2586=>("每日签到·再次相逢","每日签到，连续光顾可获回头客好礼。"),
                 368=>("刃影之歌","登记刃影活动角色，完成修炼任务。"),
@@ -97,6 +113,7 @@ public static class LocalFestivalModule
             return (packet.Opcode,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body)) switch
             {
                 (680,322)=>2347,(680,374)=>374,(680,387)=>387,(681,4170)=>4170,(681,4171)=>4171,
+                (680,320)=>320,(681,2370)=>2370,(681,2637)=>2637,
                 (680,851)=>851,(_,368)=>368,(680,313)=>313,(681,2208)=>2208,(_,601)=>601,(_,2557)=>2557,_=>0
             };
         }
@@ -105,6 +122,7 @@ public static class LocalFestivalModule
             313=>packet.Body.Length>=8&&BinaryPrimitives.ReadInt32LittleEndian(packet.Body.AsSpan(4)) switch
                 {0=>packet.Body.Length==8,1 or 2=>packet.Body.Length==12,_=>false},
             374=>LocalProperDungeonModule.Accepts(packet),
+            320 or 2370 or 2637=>LocalMayModule.Accepts(packet),
             2208=>packet.Body.Length==16,
             2347=>packet.Body.Length is 12 or 16,
             851=>packet.Body.Length==8,
@@ -121,6 +139,7 @@ public static class LocalFestivalModule
                 return ValueTask.FromResult(new RouteResult("LocalFestivalRejected",$"event={id}"));
             if(id is 387 or 4170 or 4171)return inner.HandleAsync(packet,context,token);
             if(id==374)return LocalProperDungeonModule.HandleAsync(packet,context,token);
+            if(id is 320 or 2370 or 2637)return LocalMayModule.HandleAsync(packet,context,token);
             if(id is 368 or 851)return LocalBladeFestivalModule.HandleAsync(packet,context,token);
             return id is 313 or 2208 or 2347?LocalFestivalAttendanceModule.HandleAsync(packet,context,token)
                 :LocalSideEventsModule.HandleAsync(packet,context,token);

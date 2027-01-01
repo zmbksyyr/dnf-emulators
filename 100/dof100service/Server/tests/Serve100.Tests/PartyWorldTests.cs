@@ -850,7 +850,7 @@ internal static partial class PartyWorldTests
         var catalog=LocalChannelCatalog.Read(Path.Combine(Program.Root,"Data","channel_info.etc"),publishAll:true);
         await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance,catalog);
         foreach(var row in catalog.Entries.Where(row=>row.Type==22))Check.True(world.PartyChannel(row.Id));
-        Check.True(!world.PartyChannel(LocalChannelCatalog.FreeDuelId)&&!world.PartyChannel(LocalChannelCatalog.WeiyangId));
+        Check.True(!world.PartyChannel(LocalChannelCatalog.FreeDuelId)&&world.PartyChannel(LocalChannelCatalog.WeiyangId));
         var a=new Peer(1,"ALPHA",38,0);var b=new Peer(2,"BETA",38,0);var c=new Peer(3,"GAMMA",38,0);
         await Register(world,c,13,"acc3");await Enter(world,c);c.Clear();
         foreach(var peer in new[]{a,b})

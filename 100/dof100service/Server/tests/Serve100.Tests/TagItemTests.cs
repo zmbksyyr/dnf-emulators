@@ -14,6 +14,7 @@ internal static class TagItemTests
         yield return("Roster background voucher unlocks one account image which C1724 can then select",Background);
         yield return("Town firework C251 spends one item and shows N219",Firework);
         yield return("Read-only inquiries always answer the client",Inquiry);
+        yield return("C375 persists both sides of a duel and limits other character replies to wins",DuelRecords);
         yield return("Quick chat pages and option switches survive a reload and reach N173",Menu);
         yield return("Oculus time item lowers ritual progress by its PVF percent and never below zero",OculusTime);
         yield return("Pet seal C988 turns one bag pet into its capsule and keeps the rest",Seal);
@@ -175,7 +176,7 @@ internal static class TagItemTests
     private static async Task Inquiry()
     {
         var (f,_,_)=await Open("inquiry");await using var owner=f;
-        var routes=LocalInquiryModule.Routes(null,(_,_,_)=>[]).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
+        var routes=LocalInquiryModule.Routes(null,(_,_,_)=>[],f.Store).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         async Task Send(ushort opcode,params byte[] body)
         {
             f.Frames.Clear();
@@ -189,7 +190,49 @@ internal static class TagItemTests
         ushort me=(ushort)f.Account.Selected!.Id;
         await Send(375,0,0,1,2);Check.Equal(63,f.Frames.Single().Body.Length);
         Check.Bytes(new PacketWriter().U8(1).U16(me).U8(2).U8(1).Bytes(),f.Frames.Single().Body[..5]);
-        await Send(375,99,0,0,1);Check.Equal(34,f.Frames.Single().Body.Length);
+        await Send(375,99,0,0,1);Check.Bytes([0],f.Frames.Single().Body);
+    }
+
+    private static async Task DuelRecords()
+    {
+        await using var f=await ActivityFixture.New("duel-records",(_,inner,_)=>inner);
+        var first=f.Account;
+        ushort me=first.Selected!.Id;
+        var previous=await f.Store.ReadDocumentAsync(first,false,"pvp_profile",default);
+        await f.Store.SaveDocumentAsync(first,new(false,"pvp_profile",previous,"""{"Matches":7,"Wins":4,"RankPoints":321}"""),default);
+        LocalAccountSnapshot other;
+        using(LocalAccountContext.Use("duelpeer"))
+        {
+            using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();other=login.Proposed;}
+            using(var list=await f.Store.PrepareSaveAsync(other,other with{Phase=LocalEntryPhase.CharacterList},false,default))
+            {list.Commit();other=list.Proposed;}
+            using(var create=await f.Store.PrepareCreateAsync(other,"DuelAlt",new LocalEntryTests.SyntheticTemplates().Get(0)!,1,default))
+            {create.Commit();other=create.Proposed;}
+            other=other with{Selected=other.Characters.Single()};
+            await f.Store.ReleaseOwnerAsync(other.OwnerGuid,default);
+        }
+        ushort alt=other.Selected!.Id;
+        var wrong=other with{Account="different"};
+        await Check.ThrowsAsync<LocalEntryLeaseException>(()=>f.Store.RecordDuelAsync([new(first,true),new(wrong,false)],default));
+        Check.Equal(new LocalDuelRecord(4,3),(await f.Store.ReadDuelRecordAsync(me,default))!.Value);
+        await f.Store.RecordDuelAsync([new(first,false),new(other,true)],default);
+        await f.Store.RecordDuelAsync([new(first,true),new(other,false)],default);
+        var reopened=Serve100.Infrastructure.Storage.SqliteStateStore.OpenPlayers(f.Path,System.IO.Path.GetDirectoryName(f.Path)!);
+        var handler=LocalInquiryModule.Routes(null,(_,_,_)=>[],reopened).Single(p=>p.Key.Opcode==375).Value;
+        async Task<byte[]> Query(ushort actor,byte self)
+        {
+            f.Frames.Clear();
+            var body=new PacketWriter().U16(actor).U8(self).U8(2).U32(0).Bytes();
+            await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,375,1,false,body,[]),f.Context,default);
+            return f.Frames.Single().Body;
+        }
+        byte[] mine=await Query(alt,1);
+        Check.Bytes(new PacketWriter().U8(1).U16(me).U8(2).U8(1).U16(0).U32(5).Raw(new byte[23]).U32(4).Raw(new byte[25]).Bytes(),mine);
+        Check.Bytes(mine,await Query(me,0));
+        Check.Bytes(new PacketWriter().U8(1).U16(alt).U8(2).U8(0).U16(0).U32(1).Raw(new byte[23]).Bytes(),await Query(alt,0));
+        Check.Equal(new LocalDuelRecord(1,1),(await reopened.ReadDuelRecordAsync(alt,default))!.Value);
+        var profile=await reopened.ReadDocumentAsync(first,false,"pvp_profile",default);
+        Check.Equal(321,(int)System.Text.Json.Nodes.JsonNode.Parse(profile!)!["RankPoints"]!);
     }
 
     private static async Task Rentals()

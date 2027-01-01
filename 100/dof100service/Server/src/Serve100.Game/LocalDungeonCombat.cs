@@ -93,6 +93,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public long AbaddonMailId {get;init;}
     public LocalDarkBoard? DarkBoard {get;init;}
     public long DarkMailId {get;init;}
+    public long FestivalMailId {get;init;}
     public long OzmaMailId {get;init;}
     public LocalRaidState? Ozma {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Result==LocalDungeonCombatStatus.Deferred?[Run]:!Apply||Assets is null?[]:
@@ -829,7 +830,7 @@ public static partial class LocalDungeonCombatRules
             if(result.Drops.Any(d=>d.Reward.Weiyang is not null))
             {
                 if(run.Definition.WeiyangDrops is not {} table||result.DropRuleHash!=table.Hash
-                    ||input.Version!=Version||report.ReportedOwnerKey!=account.Selected!.Id
+                    ||input.Version!=Version||report.ReportedOwnerKey!=account.Selected!.Id&&!run.PartyActors.Contains(report.ReportedOwnerKey)
                     ||!result.Drops.Select(d=>d.Reward).SequenceEqual(table.Roll(run,room,actor,room.Monsters[index],assets)))
                     throw new InvalidDataException("Weiyang drops differ from their admitted floor and frozen roll");
                 // Only this verified pool is exempt from the ordinary item prohibition.
@@ -1405,6 +1406,18 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
+        // 刃影区域禁用普通掉落，专属装备仅给已报名本人实际击杀，复用死亡收据与地面拾取。
+        if(!run.Definition.BladeEquipment.IsDefaultOrEmpty&&!removal&&!itemsRestricted&&!run.Definition.DisableDrops
+            &&!report.GmAuthorized&&companion==0&&summoned is null&&(report.ReportedOwnerKey==character.Id||assisted)
+            &&context.Snapshot.Get<LocalBladeRegistration>()?.Active(account)==true&&drops is ILocalBladeEquipmentCatalog bladeCatalog)
+        {
+            var draw=new Random(unchecked((int)run.Seed^(int)room.MapId^actor));
+            if(LocalBladeEquipment.Roll(run.Definition.BladeEquipment,monster,bladeCatalog,draw) is {} gear)
+            {
+                rewards=rewards.Add(gear);
+                dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,gear.Template!.ResourceHash);
+            }
+        }
         // 宠物补尾刀时 owner 为 FFFF。只复用上面已核实玩家伤害的普通怪击杀，
         // 不把脚本移除、GM 指令或无玩家统计的死亡算作风暴材料来源。
         if(!nativeDropOnly&&!noDrops&&!itemsRestricted&&!report.GmAuthorized&&companion==0
@@ -1483,7 +1496,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         try
         {
             if(run.Definition.WeiyangDrops is {} table&&!removal&&!report.GmAuthorized
-                &&report.ReportedOwnerKey==character.Id&&monster.AiScriptIndex is null&&!monster.Dummy)
+                &&(report.ReportedOwnerKey==character.Id||run.PartyActors.Contains(report.ReportedOwnerKey))&&monster.AiScriptIndex is null&&!monster.Dummy)
             {
                 rewards=table.Roll(run,room,actor,monster,assets);
                 dropHash=rewards.IsEmpty?"":table.Hash;
@@ -1559,12 +1572,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
-        LocalAssetsSnapshot nextAssets;long abaddonMailId=0;
+        LocalAssetsSnapshot nextAssets;long abaddonMailId=0,festivalMailId=0;
         LocalDarkBoard? darkBoard=null;long darkMailId=0;
         LocalRaidState? ozma=null;long ozmaMailId=0;
         try
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
+            if(dungeonClear&&run.Gate==37&&nextCharacter.Gameplay.GuildFestival?.Mission!=null)
+                (nextCharacter,nextAssets,festivalMailId)=LocalGuildFestival.Clear(nextCharacter,nextAssets,nextRun,key,questItems,_time.GetUtcNow());
             if(dungeonClear&&LocalRubyCurse.Supported(run.Definition.Id))nextAssets=LocalRubyCurse.AttachClear(nextAssets,nextRun,key);
             if(dungeonClear&&run.Gate==LocalDarkDimension.Gate)
             {
@@ -1644,7 +1659,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
         try
         {
-            if(abaddonMailId==0&&ozmaMailId==0&&darkMailId==0)LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            if(abaddonMailId==0&&ozmaMailId==0&&darkMailId==0&&festivalMailId==0)LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
             else LocalCommerceExecutor.ValidatePrepared(account,assets,nextCharacter,
                 LocalBattlePassGameplayProgress.Normalize(write,account,assets,nextCharacter,nextAssets),write.ProposedAccount,write.ProposedAssets);
             bool questChanged=!questDrop.Grants.IsEmpty||!LocalItemRules.SameProfile(character.Gameplay with {Progression=nextCharacter.Gameplay.Progression},nextCharacter.Gameplay);
@@ -1654,6 +1669,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     ElevatorStopped=monster.ElevatorController,
                     WatcherGaugeChanged=change.Progression.WatcherGauge!=character.Gameplay.Progression.WatcherGauge,
                     PetGrowth=growth?.Notification,Ozma=ozma,OzmaMailId=ozmaMailId,DarkBoard=darkBoard,DarkMailId=darkMailId,
+                    FestivalMailId=festivalMailId,
                     ProvenanceVersion=stormCleanup?LocalStormLaneRules.SourceVersion(stormProof!):summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));

@@ -24,7 +24,8 @@ public static class LocalRaidTeam
         if(!team.ValidOzma||!team.Guide.Normal)return team;
         bool joining=prior.Instance!=team.Instance||prior.Timer==null;
         var next=team with {SanityBonus=joining?member.Gameplay.OzmaPatterns?.SanityBonus??0:prior.SanityBonus};
-        return next with {Sanity=joining||prior.Guide.Phase!=team.Guide.Phase?next.SanityLimit:prior.Sanity};
+        bool garden=team.Guide.GardenAt>=0&&team.Guide.GardenAt!=prior.Guide.GardenAt;
+        return next with {Sanity=joining||garden||prior.Guide.Phase!=team.Guide.Phase?next.SanityLimit:prior.Sanity};
     }
 
     private static CommandEffect Reject()=>new("LocalRaid",new LocalRaidOutcome("Rejected"));
@@ -56,7 +57,8 @@ public static class LocalRaidTeam
             {
                 if(prior is not {ValidOzma:true,Guide:{Normal:true,Phase:1,Finished:false},Timer.Running:true}
                     ||team.LastRun!=prior.LastRun||team.Instance!=prior.Instance)return Reject();
-                var updated=prior with {Guide=prior.Guide with {ThroneDamage=team.Guide.ThroneDamage}};
+                var updated=prior with {Guide=prior.Guide with {ThroneDamage=team.Guide.ThroneDamage,
+                    Battle=team.Guide.Battle,GardenBuff=team.Guide.GardenBuff}};
                 return new("LocalRaid",new LocalRaidOutcome("Bound",character,prior.Key,updated,channel));
             }
             if(bind.FiendFieldOnly)

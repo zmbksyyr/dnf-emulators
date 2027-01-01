@@ -9,6 +9,8 @@ public static partial class LocalRaidModule
     // Reuse the connection lifecycle clock. A prior tick cannot publish to a new character or raid.
     internal static async ValueTask PulseAsync(RouteContext context,LocalRaidState expected,CancellationToken token)
     {
+        if(expected is {ValidOzma:true,Guide:{Normal:true,Phase:1,Finished:false}})
+            await PositionsAsync(context);
         var effect=await context.Session.SubmitAsync(new LocalRaidCommand(LocalRaidAction.Pulse,
             LocalChannelInformationPackets.ServerGroup,LocalActorProjection.Channel(context),expected.Key),token);
         if(effect.Outcome is not LocalRaidOutcome {Next:{} raid,Leader:{} leader,Channel:{Position:{} point}} result)return;
@@ -161,6 +163,9 @@ public static partial class LocalRaidModule
         if(entered&&Shared(context)!=null)
         {
             await PositionsAsync(context);
+            if(raid is {ValidOzma:true,Guide:{Normal:true,Phase:1}}
+                &&context.Session.Snapshot.Get<LocalRaidState>() is {} updated&&updated.Instance==raid.Instance)
+                raid=updated;
             entered=false;
         }
         var progress=OzmaProgress(raid);
@@ -215,6 +220,16 @@ public static partial class LocalRaidModule
     }
 
     internal static LocalOzmaProgress OzmaProgress(LocalRaidState raid)
-        =>new(raid.Guide.Phase,raid.Guide.Cleared,raid.Guide.AuxiliaryReset,raid.Sanity,raid.Guide.Alternate,raid.SanityLimit)
-            {ThroneDamage=raid.Guide.ThroneDamage};
+    {
+        var g=raid.Guide;
+        var b=g.Battle;
+        return new(g.Phase,g.Cleared,g.AuxiliaryReset,raid.Sanity,g.Alternate,raid.SanityLimit)
+        {
+            ThroneDamage=g.ThroneDamage,InitialHp=(int)b.InitialHp,Started=b.Started,Rooms=b.Rooms,
+            Parties=System.Numerics.BitOperations.PopCount((uint)b.Squads),Timer=b.Timer,Due=b.Due,
+            Pattern=b.Pattern,Result=b.Result,Remaining=b.Remaining,Emblems=b.Emblems,EmblemSquad=b.EmblemSquad,
+            GardenOpens=g.GardenAt<0?0:g.GardenAt+LocalOzmaRun.GardenCooldown,
+            GardenUntil=g.GardenBuff?g.GardenAt+LocalOzmaRun.GardenDuration:0
+        };
+    }
 }

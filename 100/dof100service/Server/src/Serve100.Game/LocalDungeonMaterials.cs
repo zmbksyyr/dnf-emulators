@@ -56,7 +56,7 @@ internal static class LocalDungeonMaterials
             try{next=Plan();}
             catch(InvalidDataException ex) when(ex.Message==LocalAssetMutations.DestinationFullReason)
             {
-                if(character.Gameplay.Mailbox.Mails.Count(m=>!m.Deleted)>=100)delivery=LocalMaterialDelivery.Full;
+                if(LocalMailboxRules.ActiveCount(character.Gameplay.Mailbox)>=100)delivery=LocalMaterialDelivery.Full;
                 else
                 {
                     var mail=LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,key,

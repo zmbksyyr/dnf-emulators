@@ -229,7 +229,7 @@ public static class LocalDungeonCombatModule
             (uint symbol,uint damage) report;
             try{report=LocalRaidPackets.ReadRaidDamage(packet.Body);}
             catch(ProtocolException){return new("SirocoDamageMalformed");}
-            if(report.symbol is >=234 and <=236)
+            if(report.symbol is >=234 and <=236 or >=250 and <=252 or 257)
                 return new(await LocalRaidModule.ReportThroneAsync(context,report.symbol,report.damage,token)
                     ?"OzmaDamageAccepted":"OzmaDamageRejected");
             var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
@@ -398,7 +398,7 @@ public static class LocalDungeonCombatModule
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
-                    if(outcome.DarkMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    if(outcome.DarkMailId!=0||outcome.FestivalMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);

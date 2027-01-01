@@ -80,8 +80,12 @@ internal static class LocalMockBattleTests
         var visible=LocalFestivalCalendar.Visible().ToArray();
         Check.Equal(BitConverter.ToUInt16(original)+visible.Length,(int)BitConverter.ToUInt16(projected));
         Check.True(projected.AsSpan().IndexOf(new PacketWriter().U16(2532).U32(0).U32(50).U32(1800).Bytes())>=0);
+        Check.True(projected.AsSpan().IndexOf(new PacketWriter().U16(2370).U32(2).U32(8).U32(16).U32(24).U32(32).Bytes())>=0);
         foreach(var row in visible)projected=NativeEventListTemplate.WithoutEvent(projected,row.EventId);
-        // 原生行只允许改变采矿的日历分组，窗口路径、日期、材料和其他活动逐字节保留。
+        // EV143 由 LegacyCalendar 验证修订后的等级提示。其他活动保留原文，采矿只改分组。
+        Check.True(projected.AsSpan().IndexOf(Encoding.GetEncoding(54936).GetBytes("100级角色可领取奖励"))>=0);
+        projected=NativeEventListTemplate.WithoutEvent(projected,143);
+        original=NativeEventListTemplate.WithoutEvent(original,143);
         var mining=new PacketWriter().U16(4170).U32(0).Block([]).Block([]).U8(1).U8(2).U8(1).Bytes();
         int start=original.AsSpan().IndexOf(mining);
         Check.True(start>=0&&projected.AsSpan().IndexOf("AioliteMining/0/0"u8)>=0);

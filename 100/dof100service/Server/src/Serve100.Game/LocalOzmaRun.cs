@@ -5,7 +5,7 @@ namespace Serve100.Game;
 
 // A dungeon clear and its stage mail share the death commit. Normal and guide
 // boards have separate map sets, and never grant permissions to one another.
-public sealed record LocalOzmaRun
+public sealed partial record LocalOzmaRun
 {
     public const uint Fork=400001551,Terror=400001552,AlternateFork=400001553,Tower=400001554,Throne=400001555;
     public bool Normal {get;init;}
@@ -17,21 +17,24 @@ public sealed record LocalOzmaRun
     public static ImmutableArray<uint> NormalThrones {get;}=[100000610,100000611,100000612];
     public static bool IsThrone(uint id)=>NormalThrones.Contains(id);
     public ImmutableArray<uint> ThroneDamage {get;init;}=[0,0,0];
-    public uint PatternHp=>Math.Max(1u,10000u-ThroneDamage[0]-ThroneDamage[1]-ThroneDamage[2]);
+    public uint PatternHp=>Math.Max(1u,LifeLeft);
+    private uint LifeLeft=>Battle.InitialHp-ThroneDamage[0]-ThroneDamage[1]-ThroneDamage[2];
     public bool Deathless=>Normal&&Phase==1&&!Cleared.Contains(100000608)&&PatternHp<=5000;
 
     // C654 的 234..236 按攻坚小队编号累计，和实际进入的三个王座编号无关。
-    public LocalOzmaRun? ReportThrone(LocalDungeonState run,int squad,uint symbol,uint value)
+    public LocalOzmaRun? ReportThrone(LocalDungeonState run,int squad,uint symbol,uint value,int elapsed=0,long? counterMs=null)
     {
-        if(!Normal||Phase!=1||Finished||squad is <1 or >3||symbol!=233+squad||value>10000
+        if(!Normal||Phase!=1||Finished||squad is <1 or >3||value>10000||elapsed<0||elapsed>=Limit
             ||run is not {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,Death:null,DungeonCleared:false,
                 Definition:{} map,Room:{} room}||!IsThrone(map.Id)||!map.IsBossRoom(room)
             ||!run.InitializedRooms.Contains((room.X,room.Y))||!room.Monsters.Any(m=>m is {Type:3,Dummy:false,Code:109010898})
             ||DeadBoss(run,room))return null;
+        if(symbol!=233+squad)return ReportPattern(squad,symbol,value,elapsed,run.CharacterId,counterMs);
         int i=squad-1;
-        uint left=10000u-ThroneDamage[0]-ThroneDamage[1]-ThroneDamage[2];
-        uint next=Math.Min(value,ThroneDamage[i]+left);
-        return next<=ThroneDamage[i]?this:this with {ThroneDamage=ThroneDamage.SetItem(i,next)};
+        uint next=Math.Min(value,ThroneDamage[i]+LifeLeft);
+        if(next<=ThroneDamage[i])return this;
+        return this with {ThroneDamage=ThroneDamage.SetItem(i,next),
+            Battle=Battle with {Support=Battle.Support||LifeLeft-(next-ThroneDamage[i])<=7000}};
     }
     public static bool StageReward(uint id)=>id is Terror or Throne or 100000601||IsThrone(id);
     public int AuxiliaryReset {get;init;}
@@ -54,7 +57,12 @@ public sealed record LocalOzmaRun
 
     private bool NormalOpen(uint id,int elapsed)
     {
-        if(Phase==1)return IsThrone(id)||id is 100000608 or 100000609&&!Cleared.Contains(id);
+        if(Phase==1)return id switch
+        {
+            100000608=>Battle.Support&&!Cleared.Contains(id),
+            100000609=>Battle.Started&&(GardenAt<0||elapsed-GardenAt>=GardenCooldown),
+            _=>IsThrone(id)
+        };
         if(id==100000607)return elapsed-AuxiliaryReset>=300;
         if(Cleared.Contains(id))return false;
         return id switch
@@ -154,7 +162,7 @@ public sealed record LocalOzmaRun
         if(!raid.Guide.Open(map.Id,elapsed)||assets.Receipts.ContainsKey(key)
             ||raid.Guide.LastRun!=Guid.Empty&&!assets.Receipts.ContainsKey(Key(raid.Guide.LastRun)))
             throw new InvalidDataException("Ozma guide stage unavailable or already cleared");
-        var progress=raid.Guide with {Cleared=raid.Guide.Cleared.Add(map.Id),LastRun=run.RunId,
+        var progress=raid.Guide.ClearSupport(map.Id,elapsed) with {Cleared=raid.Guide.Cleared.Add(map.Id),LastRun=run.RunId,
             AuxiliaryReset=map.Id is Tower or 100000607?elapsed:map.Id==100000601?0:raid.Guide.AuxiliaryReset};
         long mail=0;
         var now=time.GetUtcNow();
@@ -191,7 +199,7 @@ public sealed record LocalOzmaRun
         }
         if(map.Id==100000601)timer=new(time.GetTimestamp(),checked((uint)now.ToUnixTimeSeconds()),0);
         var next=raid with {Guide=progress,Timer=timer};
-        if(first)next=next with {Sanity=next.SanityLimit};
+        if(first||map.Id==100000609)next=next with {Sanity=next.SanityLimit};
         return (next,character,assets,mail);
     }
 

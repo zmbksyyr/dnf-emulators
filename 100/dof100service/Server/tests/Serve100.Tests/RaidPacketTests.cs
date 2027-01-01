@@ -82,10 +82,13 @@ internal static class RaidPacketTests
         Check.True(!(first with {Cleared=[100000596]}).Open(100000597,1));
         Check.True((first with {Cleared=[100000596,100000603]}).Open(100000597,1));
         var second=first with {Cleared=[100000594,100000596,100000604,100000603,100000599,100000601]};
+        Check.True(!second.Open(100000608,0)&&!second.Open(100000609,0));
+        second=second.AdvanceThrone(0,1,1,true);
         foreach(uint throne in new uint[]{100000610,100000611,100000612})
         {
             var inside=run with {Definition=run.Definition! with {Id=throne}};
-            Check.True(second.CanSwitch(inside,100000608,1));
+            Check.True(!second.CanSwitch(inside,100000608,1));
+            Check.True((second with {Battle=second.Battle with {Support=true}}).CanSwitch(inside,100000608,1));
             Check.True(second.CanSwitch(inside with {Death=new(0,0,0,1,"dead")},100000609,1));
             Check.True(!second.CanSwitch(inside,100000609,1200)&&!second.CanSwitch(inside,100000594,1));
             Check.True(!second.CanSwitch(inside,400001555,1)&&!second.CanSwitch(inside,throne,1));

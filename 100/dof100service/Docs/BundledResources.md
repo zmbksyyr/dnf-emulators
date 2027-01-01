@@ -16,6 +16,18 @@ Git 提供五个运行资源，见 [资源清单](../Server/Data/resource-manife
 
 配套地图中的智能队友会跟随玩家换房。客户端确认载入后，后续新房只补派已阵亡或已离场的成员，返回缓存房不再刷人。自建地图如果明确将队友配置为不随行，可在该地图的 `CompanionMaps.json` 条目中设置 `"Follow": false`，下个新房会重新派出这些队友。省略该字段时沿用配套地图的随行行为。
 
+## 典藏 1.7 活动资源
+
+源码库不含客户端 PVF 和典藏压缩包。需要补齐活动资源时，使用 PowerShell 7.5 及以上版本和 .NET 10 SDK。将 `$archive` 指向本地典藏 1.7 源码 ZIP，`$client` 指向尚未合入活动的 37.9.13 客户端目录。输入 PVF 必须与上文的 `7AC73C9F…` 版本一致。
+
+```powershell
+pwsh -File Tool/Build-Festival17.ps1 -Archive $archive -Client $client
+```
+
+脚本核验原包及合并器，编译服务端依赖，然后分两步添加礼盒正文和活动索引。客户端目录中的 `Script.FestivalItems.pvf` 是中间文件，`Script.Festival17.pvf` 是供核验的候选文件。脚本保留原有 `Script.pvf`。部署时确保服务端与客户端使用相同的最终文件。
+
+默认不打入强者之路和精灵宝戒战斗卡的扩展资源。更换 PVF 后，原版智能队友副本映射的指纹会不匹配，此时仅支持城镇随行。真人组队不依赖智能队友映射。
+
 ## 预检与版本
 
 预检检查 PVF 是否存在且非空，并核对明确配置的 `Resources:PvfSha256` 和 `Gameplay:ClientDirectory`。默认频道脚本、sk.dat、解码配置按清单核对大小和 SHA256。使用配套参考 PVF 和匹配指纹时，还会检查映射与指纹文件的大小和 SHA256。自建 PVF 可用自己生成的映射，Host 负责解析封装、校验地图条目和必需业务资源。预检不会输出读取配置的内容。详见 [Setup](Setup.md)。

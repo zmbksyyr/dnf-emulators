@@ -107,7 +107,7 @@ public sealed class LocalTitleQuestModule(Func<ImmutableArray<LocalTitleRule>> l
         var prior=before.Get<LocalAssetsSnapshot>();
         bool inventory=entering||old!.Level!=hero.Level||old.Gameplay.SpecialAssets.Items!=hero.Gameplay.SpecialAssets.Items
             ||assets!=null&&assets.Current(account)&&(prior==null||prior.Items!=assets.Items||prior.Weapons!=assets.Weapons);
-        if(inventory||due||hero.Gameplay.PendingTitleSections is {Count:>0}&&hero.Gameplay.Mailbox.Mails.Count(m=>!m.Deleted)<100)
+        if(inventory||due||hero.Gameplay.PendingTitleSections is {Count:>0}&&LocalMailboxRules.ActiveCount(hero.Gameplay.Mailbox)<100)
         {
             await ReviewAsync(context,hero,inventory,due,token);
             if(session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is not {} updated||updated.Id!=hero.Id)return;

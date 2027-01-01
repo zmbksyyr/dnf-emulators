@@ -12,6 +12,7 @@ public sealed partial class LocalGuildService
     private async ValueTask AdvanceGuildsAsync(CancellationToken token)
     {
         await RecoverCargoUpgradesAsync(token);
+        await RecoverDonationsAsync(token);
         if(_registry.AdvanceFacilities(Now)|LocalGuildRankingRules.Settle(_registry.State.Guilds,_clock.GetUtcNow()))Commit();
     }
 

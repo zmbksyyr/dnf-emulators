@@ -149,23 +149,30 @@ public sealed partial class LocalPartyWorld
 
     /// <summary>队员跟随的方式：在队员自己的会话里提交进图，成功后渲染。半团本用自己的状态命令替换默认的普通副本跟随。</summary>
     public sealed record PartyFollower(Func<LocalPartyEntry,RouteContext,CancellationToken,ValueTask<LocalDungeonOutcome?>> Enter,
-        Func<LocalDungeonOutcome,RouteContext,CancellationToken,ValueTask> Show);
+        Func<LocalDungeonOutcome,RouteContext,CancellationToken,ValueTask> Show)
+    {
+        // 自定义入场只有在 N28 和 N29 之间调用 BindMapActorsAsync 才能启用此等待。
+        internal bool BindActors {get;init;}
+    }
 
     private PartyFollower Ordinary(PartyDungeonRun run,bool selectorOpen)=>new(
         async(entry,context,token)=>(await context.Session.SubmitAsync(
             new LocalDungeonFollowCommand(entry.Leader,entry.Count,entry.Actors),token)).Outcome as LocalDungeonOutcome,
         (outcome,context,token)=>LocalDungeonFlow.SendFollowEntryAsync(outcome,context,token,
-            run.MapReady is null?null:()=>BindMapActorsAsync(run,context.Session,token),selectorOpen));
+            run.MapReady is null?null:()=>BindMapActorsAsync(run.LeaderRun,context.Session,token),selectorOpen));
 
     // 普通组队进入剧情图时，城镇的 N2 不能代替副本的角色资料。跟随者的 N28 已建好副本，
     // 在其首个 N29 之前与本局已进图者双向交换战斗外观和属性。尚未通过入场校验的成员不参与。
-    private async ValueTask BindMapActorsAsync(PartyDungeonRun run,GameSession session,CancellationToken token)
+    internal async ValueTask BindMapActorsAsync(Guid runId,GameSession session,CancellationToken token)
     {
         PeerOutbox ownOutbox;
+        PartyDungeonRun run;
         await _gate.WaitAsync(token);
         try
         {
-            if(!_peers.TryGetValue(session.Id,out var self)||self.Dungeon!=run)return;
+            if(!_peers.TryGetValue(session.Id,out var self)||self.Dungeon is not {MapReady:not null} current
+                ||current.LeaderRun!=runId)return;
+            run=current;
             if(!SessionCurrent(self))
             {
                 LeaveDungeonCore(self);
@@ -247,14 +254,14 @@ public sealed partial class LocalPartyWorld
             }
             var dungeonRun=new PartyDungeonRun(run.RunId)
             {
-                MapReady=way is null&&leader.Context is not null&&Serve100.Protocol.Native.NativeGameCodec.Enabled
+                MapReady=(way is null||way.BindActors)&&leader.Context is not null&&Serve100.Protocol.Native.NativeGameCodec.Enabled
                     &&!LocalRaid.IsGate(run.Gate)?new(TaskCreationOptions.RunContinuationsAsynchronously):null
             };
             ready=dungeonRun.MapReady?.Task;
             leaderOutbox=leader.Outbox;
             dungeonRun.Members.Add(leader.Id);leader.Dungeon=dungeonRun;
             byte count=checked((byte)(followers.Length+1));
-            if(way is null)dungeonRun.MapActors.Add(leader.Id);
+            if(dungeonRun.MapReady is not null)dungeonRun.MapActors.Add(leader.Id);
             var actors=followers.Select(f=>f.Actor).Append(leader.Actor).ToImmutableHashSet();
             // 队员信箱可能立即执行；投递前给所有人发布同一份小队快照。
             var departing=followers.Prepend(leader).ToArray();

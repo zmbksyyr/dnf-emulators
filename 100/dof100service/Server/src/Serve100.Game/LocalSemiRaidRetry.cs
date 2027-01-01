@@ -166,8 +166,7 @@ public sealed class LocalSemiRaidRetryExecutor(ILocalAssetsStore store,ILocalIte
 public static partial class LocalMailboxRules
 {
     internal static bool CanReceiveRetry(LocalMailboxState before)
-        =>before.Mails.Count(m=>!m.Deleted)<100
-            &&before.Mails.Sum(m=>m.Deleted?0:Math.Max(1,m.Attachments.Count(a=>!a.Claimed)))<255;
+        =>ActiveCount(before)<100&&ActiveRows(before)<255;
 
     internal static (LocalCharacter,long) DeliverRetry(LocalCharacter c,string key,LocalAssetGrant grant,DateTimeOffset now)
     {

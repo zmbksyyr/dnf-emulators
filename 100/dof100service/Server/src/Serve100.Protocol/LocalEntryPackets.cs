@@ -400,14 +400,14 @@ public static partial class LocalEntryPackets
     // local profile used the fixed token; the multi-player town connection
     // assigns a per-connection unique nonzero key so 0/11 peer rows do not
     // alias each other.
-    public static byte[] Login(uint gamePort,byte channelType=1,uint routingKey=DefaultRoutingKey)
+    public static byte[] Login(uint gamePort,byte channelType=1,uint routingKey=DefaultRoutingKey,bool roadChannel=false)
     {
         if(gamePort is 0 or >ushort.MaxValue)throw new ProtocolException("Invalid local game port");
         if(routingKey==0)throw new ProtocolException("Native login routing key must be nonzero");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
         // CH71 流放者山脉、CH72 启示之夜、CH73 黑鸦之境的类型依次为 72、74、73。
-        if(channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 74 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
+        if(roadChannel?channelType is not (55 or 77):channelType is not (1 or 8 or 13 or 22 or 39 or 45 or 50 or 51 or 54 or 56 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 74 or 75 or 76 or 78))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(routingKey)
             .Block(Encoding.ASCII.GetBytes(ChannelDirectoryPackets.AdvertisedAddress)).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();

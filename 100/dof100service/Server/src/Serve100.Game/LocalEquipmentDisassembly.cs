@@ -9,6 +9,7 @@ public sealed record LocalEquipmentDisassemblyPlan(LocalDisassembleCommand Reque
     LocalAssetsSnapshot Assets,ILocalCommerceCatalog Catalog,ILocalItemTemplates Templates)
 {
     public ImmutableDictionary<uint,uint> EpicPieces {get;init;}=ImmutableDictionary<uint,uint>.Empty;
+    public int BladeCount {get;init;}
     /// <summary>本批分解的宠物装备，只有内辅会带。</summary>
     public ImmutableArray<Guid> Artifacts {get;init;}=[];
 }
@@ -29,6 +30,7 @@ public static class LocalEquipmentDisassemblyRules
         var fragments=ImmutableDictionary.CreateBuilder<uint,uint>();
         var items=LocalItemRules.All(before);
         var removed=ImmutableArray.CreateBuilder<Guid>();
+        int bladeCount=0;
         void Reward(uint template)
         {
             foreach(var reward in catalog.DisassemblyRewards(template,random))
@@ -49,6 +51,12 @@ public static class LocalEquipmentDisassemblyRules
             if(slot is <9 or >64||row.Count!=1||row.Template.Kind==LocalItemKind.Stackable)
                 throw new InvalidDataException("Disassembly requires equipment from the bag");
             consumes.Add(new(row.InstanceId,1,row));
+            if(LocalBladeEquipment.Contains(row.Template.TemplateId)&&LocalBladeStory.IsBlade(character)&&LocalFestivalCalendar.Active(368))
+            {
+                bladeCount++;
+                rewards[LocalBladeEquipment.Badge]=rewards.GetValueOrDefault(LocalBladeEquipment.Badge)+1;
+                continue;
+            }
             Reward(row.Template.TemplateId);
             if(catalog.DisassemblyPieces(row.Template.TemplateId,random) is {} pieces)
                 fragments[pieces.Piece]=checked(fragments.GetValueOrDefault(pieces.Piece)+pieces.Count);
@@ -59,16 +67,17 @@ public static class LocalEquipmentDisassemblyRules
         {
             if(templates.Get(id) is not {Kind:LocalItemKind.Stackable} t||t.TemplateId!=id)
                 throw new InvalidDataException("Disassembly reward pool is invalid");
-            grants.Add(new(t,count,new(0,t.MaximumDurability)));
+            grants.Add(id==LocalBladeEquipment.Badge?LocalGiftBoxRules.Grant(t,count,DateTimeOffset.UtcNow):
+                new(t,count,new(0,t.MaximumDurability)));
         }
         var assets=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),grants.ToImmutable(),new());
-        return new(request,seed,assets,catalog,templates){EpicPieces=fragments.ToImmutable(),Artifacts=removed.ToImmutable()};
+        return new(request,seed,assets,catalog,templates){EpicPieces=fragments.ToImmutable(),Artifacts=removed.ToImmutable(),BladeCount=bladeCount};
     }
 
     public static void ValidatePlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalEquipmentDisassemblyPlan plan)
     {
         var expected=Plan(account,before,plan.Request,plan.Catalog,plan.Templates,plan.Seed);
-        if(!LocalItemRules.SameAssets(expected.Assets,plan.Assets)||!expected.Artifacts.SequenceEqual(plan.Artifacts)||expected.EpicPieces.Count!=plan.EpicPieces.Count
+        if(expected.BladeCount!=plan.BladeCount||!LocalItemRules.SameAssets(expected.Assets,plan.Assets)||!expected.Artifacts.SequenceEqual(plan.Artifacts)||expected.EpicPieces.Count!=plan.EpicPieces.Count
             ||expected.EpicPieces.Any(p=>plan.EpicPieces.GetValueOrDefault(p.Key)!=p.Value))
             throw new InvalidDataException("Equipment disassembly changed the batch or its frozen rewards");
     }

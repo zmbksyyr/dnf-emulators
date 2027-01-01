@@ -13,6 +13,22 @@ internal static partial class GmNativeGlobal
     private const string Featured="同期主打活动",Regular="常驻配套事件",Attendance="原生站街与签到";
     private static readonly Activity[] Activities=
     [
+        new(2613,"强者之路·胆魄",Featured,"N108/专属频道","etc/dpl.etc","在强者之路频道挑战普通或试炼模式。",Default:false),
+        new(2631,"魂·异界－彼方次元",Featured,"专属频道","town/sainthorn_2022.twn","依赖魂异界城镇和六个副本。",Default:false),
+        new(2646,"圣域降临",Featured,"城镇 155","0526_Pre_Sanctus_Bellum","依赖圣域场景、巴恩与任务资源。",Default:false),
+        new(4180,"精灵战歌",Featured,"C1953–1955","elventowerdefense.evt","布阵、研究和防守。",Default:false),
+        new(4181,"精灵宝戒",Featured,"C681/4179","jewelcraft.evt","控制制作、锻造和宝戒入口。",Default:false),
+        new(4182,"精灵传说·世界树",Featured,"C681/4182","7th_aniv_spec.evt","世界树任务和累计奖励。",Default:false),
+        new(4188,"精灵之森大冒险",Featured,"精灵之森","30secdungeon.evt","依赖精灵城镇和森林关卡。",Default:false),
+        new(10003,"精灵城镇",Regular,"城镇 156","7th_ElvenTown.map","精灵之森的前置城镇。",Default:false,Calendar:false),
+        new(320,"利刃之影",Attendance,"N108/N1340/C680/C1405","live/event/kor/2021/0624_bladespoiler/dailygiftevent.evt","每日领取本版预热礼包。"),
+        new(2370,"赛丽亚的瑰丽花篮",Attendance,"N108/N1198/C681/C1288","490025771","推荐地下城签到、周末双倍和四档花篮。"),
+        new(2637,"萌萌熊猫对对胖",Featured,"N108/C681/N2166","490026238","限时翻牌配对，通关五次推荐地下城可重置一次。"),
+        new(389,"与土罐携手·阿拉德流浪之旅",Featured,"N108/N1292/N1785/C681","490026073","旅程进度和挑战任务，同时控制 312。"),
+        new(615,"土罐的特别袖珍罐商店",Featured,"N108/N2134/C680","490026073","开罐和能量奖励。"),
+        new(2636,"土罐的笔记本",Featured,"N108/C208/C1956","490711013","笔记本、钥匙和幸运盒。"),
+        new(427,"奇迹缝纫机",Featured,"N108/C208","stackable/cash/chn_490708342.stk","消耗一台缝纫机和两个奇迹线团，按本版分组奖池抽取装扮或礼盒。"),
+        new(2528,"公会庆典",Featured,"N108/C21/C507/C1776/C1777","town/guildagit_2019.twn","在公会大厅找希曼·斯特拉购券参加庆典。"),
         new(2107,"刃影之歌",Featured,"N108/C680/C681/N1588/N2085","event/songofbladespeceventscript.evt","刃影活动角色绑定与成长任务，同时控制 368、851。"),
         new(2532,"阿拉德谋略战第二季",Featured,"N108/C1760/N1812–1816","event/gcontents/200114_monstermockbattle/monstermockbattle.evt","怪物召唤、编队、剧情与试炼。同步控制配套标志 2565。"),
         new(601,"像素勇士大创造",Featured,"N108/C680/C681/N1940","event/chn_event/210311_bitandfigther/bitandfightereventinfo.evt","像素城镇建设、制作与探险。"),

@@ -26,6 +26,18 @@ public sealed partial class LocalCommerceCatalog
     public ImmutableArray<TownRoutingGap> SceneGaps=>_townScenes?.Gaps??[];
     public ImmutableArray<TownCommerceGap> MerchantGaps=>_townGaps.ToImmutableArray();
     private sealed record PreparedShopProducts(long[] Values);
+    // 本版 itemshop.lst 缺少三处福莎。以 NPC 原脚本的角色声明和实际货架为准，
+    // 商品、材料和限购仍走普通 C21 解析，不能由活动代码另设价格。
+    internal IEnumerable<(uint Npc,uint Shop,string Shelf,string Script)> BladeMerchantScripts()
+    {
+        foreach(var (npc,shop,rolePath,shelf) in new[]{
+            (100000824u,100000381u,"npc/100000824_fosha_blade_132.npc","itemshop/event_21blade_area.shp"),
+            (100000819u,100000382u,"npc/100000819_fosha_100blade_area.npc","itemshop/event_21blade_100area.shp"),
+            (100000820u,100000383u,"npc/100000820_fosha_100blade_seria.npc","itemshop/event_21blade_seria.shp")})
+            if(_resources.OptionalText(rolePath) is {} actor&&_resources.OptionalText(shelf) is {} script&&
+                Regex.IsMatch(CommerceResourceTexts.Block(actor,"role"),@"`\[item shop\]`\s+"+shop+@"\b"))
+                yield return(npc,shop,shelf,script);
+    }
     private void PrepareTownMerchants(HashSet<uint> supported)
     {
         _townScenes=TownRouteCatalog.CommerceScenes.Read(_resources);
@@ -81,6 +93,29 @@ public sealed partial class LocalCommerceCatalog
             if(id is <=0 or >uint.MaxValue||_shops.Contains((uint)id)||_resources.OptionalText(path) is not {} text)continue;
             uint owner=Owner(text);
             PrepareProducts(owner,owner,(uint)id,path,text);
+        }
+        foreach(var (npc,shop,shelf,script) in BladeMerchantScripts())
+        {
+            if(_shops.Contains(shop))continue;
+            uint owner=Owner(script);
+            _townShops[(owner,shop)]=[npc];_merchantNpcs.Add(npc);
+            PrepareProducts(npc,owner,shop,shelf,script);
+        }
+
+        // 1.7 的熊猫商店由活动窗口给出商品编号，独立 STK 记录价格、币种和账号限购。
+        if(!_shops.Contains(400000238)&&LocalFestivalAttendanceRules.PandaOffers.All(id=>_resources.TryResolve("stackable",id)!=null))
+        {
+            ReadProducts(LocalFestivalAttendanceRules.PandaOffers);
+            _shops.Add(400000238);
+            _merchantNpcs.Add(400001417);
+            _townShops[(400001417,400000238)]=[400001417];
+            foreach(uint item in LocalFestivalAttendanceRules.PandaOffers)
+            {
+                if(products[item] is not {Purchase:{Payments:[var cost]}} product||cost.Template.TemplateId is not (490026238 or 490026239))
+                    throw new InvalidDataException("熊猫商店缺少币种或商品 "+item);
+                _shopGoods[(400000238,item)]=product;
+                supported.Add(item);supported.Add(cost.Template.TemplateId);
+            }
         }
 
         static uint Owner(string script)

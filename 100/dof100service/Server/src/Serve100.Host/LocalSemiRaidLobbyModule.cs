@@ -50,6 +50,8 @@ public static class LocalSemiRaidLobbyModule
         LocalChannelCatalog.NormalFiendwarId=>new(115,0,862,345,5),
         LocalChannelCatalog.DarkDimensionId=>new(79,0,1080,360,5),
         LocalChannelCatalog.AeternaId=>new(47,0,474,234,5),
+        LocalRoad.NormalChannel=>new(65,0,474,234,5),
+        LocalRoad.TrialChannel=>new(129,0,474,234,5),
         LocalChannelCatalog.EvildomWarId=>new(67,1,891,291,5),
         LocalChannelCatalog.ExileId=>new(93,1,990,328,5),
         LocalChannelCatalog.BlackCrowId=>new(85,1,680,130,5),
@@ -88,6 +90,8 @@ public static class LocalSemiRaidLobbyModule
                 ||context.Session.Snapshot.Get<LocalAccountSnapshot>() is not {Selected:{} character} account)return result;
             if(reconnect is not null&&await reconnect.ResumeAsync(context,packet,world,token))return result;
             if(Recruiting(context.ChannelId) is not {} point)return result;
+            if(LocalRoad.Channel(context.ChannelId)&&(!LocalRoad.Unlocked(character)||!LocalFestivalCalendar.Active(LocalRoad.Event)))
+                return result;
             var owner=context.Session;
             var target=new LocalGmSelection(owner.Id,account.Account,character.Id,account.Epoch,
                 owner.Snapshot.Get<LocalChannelState>()?.SelectionGeneration);
