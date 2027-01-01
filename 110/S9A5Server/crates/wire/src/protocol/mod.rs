@@ -77,6 +77,7 @@ pub mod character {
     pub const CONFIRM_NAME: u16 = super::CmdPacketType::CHECK_PVP_PRIVATE_CHARACTER as u16;
     pub const CHANGE_GROW_TYPE: u16 = super::CmdPacketType::CHANGE_GROW_TYPE as u16;
     pub const CHANGE_SLOT: u16 = super::CmdPacketType::CHANGE_CHARAC_SLOT as u16;
+    pub const CHANGE_UNIQUE_AVATAR: u16 = super::CmdPacketType::CHNANGE_UNIQUE_AVATAR_STATE as u16;
     pub const SKILL_INIT: u16 = super::CmdPacketType::SKILL_INIT as u16;
     pub const SKILL_QUICK_SLOT_SORT: u16 = super::CmdPacketType::SKILL_QUICK_SLOT_SORT as u16;
 }
@@ -224,6 +225,11 @@ pub mod gear_upgrade {
 pub mod inheritance {
     pub use crate::parsers::equipment::inheritance::*;
     pub const INHERIT: u16 = super::CmdPacketType::EQUIPMENT_CARVING as u16;
+}
+
+pub mod quality_box {
+    pub use crate::parsers::equipment::quality_box::*;
+    pub const USE: u16 = super::CmdPacketType::RESET_ITEM_ATTR as u16;
 }
 
 pub mod reinforcement {

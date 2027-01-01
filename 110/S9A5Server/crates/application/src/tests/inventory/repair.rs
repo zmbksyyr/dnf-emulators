@@ -313,12 +313,37 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
     session.scene = Scene::Island;
     session.island.stage = game::legions::Stage::Fighting;
     app.dispatch(&mut session, 48, &[14], 0).unwrap();
+    let worn_again = app.db.assets(2).unwrap();
+    assert_eq!(
+        worn_again
+            .items
+            .iter()
+            .find(|item| item.template == 121)
+            .unwrap()
+            .durability,
+        Some(2)
+    );
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 23, 23, &repair, 0)
+            .unwrap(),
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2).unwrap(), worn_again);
     session.scene = Scene::Town;
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 23, 23, &repair, 0)
+            .unwrap(),
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2).unwrap(), worn_again);
     let mut take_off = charm_move(14, 10000, 0, 9, 0);
     take_off[0] = 3;
     app.dispatch(&mut session, 19, &take_off, 0).unwrap();
-    let single = app
-        .dispatch(&mut session, 23, &[0, 9, 0, 255, 255, 0, 0, 0], 0)
+    let single_request = [0, 9, 0, 255, 255, 0, 0, 0];
+    let single = recent
+        .dispatch(&app, &mut session, 23, 24, &single_request, 0)
         .unwrap();
     assert_eq!(single.len(), 3);
     assert_eq!(single[0], wire::a(23, [1, 12, 0, 0, 0, 0, 9, 0, 0, 0]));
@@ -333,11 +358,127 @@ fn combat_wear_and_town_repair_preserve_equipment_and_gold() {
         .unwrap()
         .position = game::inventory::Position::bag(0).unwrap();
     expected.sort_by_key(|item| item.position);
-    assert_eq!(app.db.assets(2).unwrap().items, expected);
+    let single_saved = app.db.assets(2).unwrap();
+    assert_eq!(single_saved.items, expected);
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 23, 24, &single_request, 0)
+            .unwrap(),
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2).unwrap(), single_saved);
+
+    // 原请求的背包槽换入另一件已损坏的同款装备，旧序也不能修复它。
+    app.dispatch(&mut session, 19, &charm_move(9, 10000, 3, 14, 0), 0)
+        .unwrap();
+    let moved = app.db.assets(2).unwrap();
+    let bag = game::inventory::Position::bag(0).unwrap();
+    let replaced = app
+        .db
+        .edit_assets(2, moved.revision, |assets, _| {
+            assets.grant(app.resources.items.get(121)?, 1, Value::Null)?;
+            let replacement = assets.items.iter_mut().find(|item| item.position == bag).unwrap();
+            replacement.durability = Some(2);
+            Ok(())
+        })
+        .unwrap();
+    let replacement = replaced
+        .items
+        .iter()
+        .find(|item| item.position == bag)
+        .unwrap();
+    assert_eq!((replacement.template, replacement.durability), (121, Some(2)));
+    assert!(
+        moved
+            .items
+            .iter()
+            .all(|item| item.identity() != replacement.identity())
+    );
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 23, 24, &single_request, 0)
+            .unwrap(),
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2).unwrap(), replaced);
+    let refilled = app
+        .db
+        .edit_assets(2, replaced.revision, |assets, _| assets.credit(7))
+        .unwrap();
+    assert_eq!(refilled.gold, replaced.gold + 7);
+    assert_eq!(
+        recent
+            .dispatch(&app, &mut session, 23, 24, &single_request, 0)
+            .unwrap(),
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2).unwrap(), refilled);
     drop(sql);
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn zero_cost_repair_restores_damaged_equipment_without_gold_notification() -> anyhow::Result<()> {
+    use crate::{replay::RecentRequests, session::Scene};
+    use game::inventory::{BAG_EQUIPMENT_PAGE, Position};
+
+    let mut app = crate::tests::app();
+    app.resources.items.append_debug_items(br#"[
+        {"template":121,"name":"Coat","max_stack":1,"equipment_slot":2,
+         "client_equipment":{"template":811121,"durability":3},
+         "repair":{"grade":1,"price":4,"rate":0.5}}
+    ]"#)?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(app.resources.items.get(121)?, 1, Value::Null)?;
+        assets.gold = 10;
+        Ok(())
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 91, 1);
+    app.dispatch(&mut session, 19, &charm_move(9, 811121, 3, 14, 0), 0)?;
+    // 修理不发新实物，装备包已满也应按原实例恢复耐久。
+    let full = app.db.edit_assets(2, app.db.asset_revision(2)?, |assets, _| {
+        let free = (0..BAG_EQUIPMENT_PAGE)
+            .filter(|&slot| assets.items.iter().all(|item| item.position != Position::bag(slot).unwrap()))
+            .count() as u32;
+        if free > 0 {
+            assets.grant(app.resources.items.get(121)?, free, Value::Null)?;
+        }
+        Ok(())
+    })?;
+    assert!((0..BAG_EQUIPMENT_PAGE).all(|slot| full.items.iter().any(|item| item.position == Position::bag(slot).unwrap())));
+    session.scene = Scene::Island;
+    session.island.stage = game::legions::Stage::Fighting;
+    let wear = app.dispatch(&mut session, 48, &[14], 0)?;
+    assert_eq!(wire::u16at(&wear[0].body, 14)?, 2);
+    let mut expected = app.db.assets(2)?;
+    let coat = expected
+        .items
+        .iter_mut()
+        .find(|item| item.position == Position::worn(2).unwrap())
+        .unwrap();
+    assert_eq!(coat.durability, Some(2));
+    coat.durability = None;
+    expected.revision += 1;
+
+    session.scene = Scene::Town;
+    // 基价为 2，一点耐久的费用 2 × 0.5 / 3 舍入为 0。
+    let repair = [3, 14, 0, 255, 255, 0, 0, 0];
+    let mut recent = RecentRequests::default();
+    let repaired = recent.dispatch(&app, &mut session, 23, 1, &repair, 0)?;
+    assert_eq!(repaired.len(), 2);
+    assert_eq!(repaired[0], wire::a(23, [1, 10, 0, 0, 0, 3, 14, 0, 0, 0]));
+    assert_eq!((repaired[1].kind, repaired[1].id), (0, 14));
+    assert_eq!(&repaired[1].body[..5], &[3, 1, 0, 14, 0]);
+    assert_eq!(wire::u16at(&repaired[1].body, 14)?, 3);
+    assert_eq!(app.db.assets(2)?, expected);
+    assert_eq!(
+        recent.dispatch(&app, &mut session, 23, 1, &repair, 0)?,
+        [wire::a(23, [0, 17, 0])]
+    );
+    assert_eq!(app.db.assets(2)?, expected);
+    Ok(())
 }
 
 #[test]

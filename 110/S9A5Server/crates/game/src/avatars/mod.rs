@@ -1,7 +1,7 @@
 use crate::Role;
-use crate::inventory::{Assets, Item, Position};
+use crate::inventory::{Assets, Container, Item, Position};
 use anyhow::{Context, Result, ensure};
-use resources::items::{ItemCatalog, ItemDefinition};
+use resources::items::{ItemCatalog, ItemDefinition, UniqueAvatarSet};
 use serde_json::{Map, Value, json};
 
 pub(crate) const APPEARANCE: &str = "avatar_appearance";
@@ -43,6 +43,34 @@ impl Item {
 }
 
 impl Assets {
+    pub fn unique_avatar_set(&self, catalog: &ItemCatalog, role: &Role) -> Option<UniqueAvatarSet> {
+        if self.character != role.id {
+            return None;
+        }
+        let mut set = None;
+        for slot in 16..=23u8 {
+            let mut worn = self.items.iter().filter(|item| {
+                item.position.container == Container::Worn && item.position.slot == u16::from(slot)
+            });
+            let item = worn.next()?;
+            let definition = catalog.get(item.template).ok()?;
+            let current = definition.unique_avatar_set()?;
+            let appearance = item.avatar_appearance(catalog).ok()?;
+            if worn.next().is_some()
+                || item.quantity != 1
+                || !definition.is_avatar()
+                || !role.can_equip_in_slot(definition, slot)
+                || (definition.avatar_requires_source
+                    && !appearance.is_some_and(|source| avatar_wearable(source, role)))
+                || set.is_some_and(|previous| previous != current)
+            {
+                return None;
+            }
+            set = Some(current);
+        }
+        set
+    }
+
     pub fn set_avatar_appearance(
         &mut self,
         catalog: &ItemCatalog,

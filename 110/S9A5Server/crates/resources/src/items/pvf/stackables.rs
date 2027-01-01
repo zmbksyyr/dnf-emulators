@@ -76,7 +76,7 @@ impl ItemCatalog {
         Ok(())
     }
 
-    /// 只补登记具有明确原生堆叠声明的收集箱实物，不覆盖已有标准定义或客户端映射。
+    /// 只补登记原生收集箱宝珠，缺少堆叠声明时沿用标准库存解析。
     pub fn prepare_collection_box_items(
         &mut self,
         archive: &mut Archive,
@@ -91,7 +91,9 @@ impl ItemCatalog {
             .filter_map(|slot| slot.template())
             .filter(|&id| {
                 !self.0.contains_key(&id) && !mapped.contains(&id)
-                    && boxes.item_rule(id).is_some_and(|rule| rule.stack_limit.is_some())
+                    && boxes.item_rule(id).is_some_and(|rule| {
+                        matches!(rule.kind, crate::collection_box::ItemKind::Bead { .. })
+                    })
             })
             .collect();
         if missing.is_empty() {
@@ -148,6 +150,7 @@ impl ItemCatalog {
             let ids = &entries[path];
             let mut ticket = false;
             let mut quest = false;
+            let mut golden_weapon = false;
             let mut recovery = false;
             let mut clear_boost = false;
             let mut level_up = false;
@@ -167,6 +170,7 @@ impl ItemCatalog {
                     (3, "[stackable type]") => {
                         let fields = &tokens[i + 1..];
                         quest |= text(fields.first(), 6) == Some("[quest]");
+                        golden_weapon |= text(fields.first(), 6) == Some("[gold kaleido]");
                         recovery = recovery_candidate(path, fields);
                         legacy_acquisition |= matches!(fields, [kind, mode, rest @ ..]
                             if text(Some(kind), 6) == Some("[upgradable legacy]")
@@ -199,7 +203,7 @@ impl ItemCatalog {
             }
             let enhancement = reinforcement.is_some() || amplification.is_some() || forging.is_some();
             if !ticket && !enhancement && protection.is_none() && bead.is_none() && socket_material.is_none()
-                && !quest && !legacy_acquisition && !path.starts_with("stackable/material/")
+                && !quest && !golden_weapon && !legacy_acquisition && !path.starts_with("stackable/material/")
                 && !recovery && !clear_boost && !level_up
                 && !ids.iter().any(|&id| dimensional.contains_key(&id) || crate::items::shared_material_slot(id).is_some())
             {
@@ -597,6 +601,32 @@ fn free_transfer(tokens: &[Token]) -> bool {
     free && ordinary
 }
 
+/// 已证的永久黄金武器调整箱没有其他材料、随机区间、期限或特殊使用条件。
+fn permanent_golden_weapon_box(tokens: &[Token]) -> bool {
+    let mut fields = HashMap::new();
+    for (tag, values) in sections(tokens) {
+        if !matches!(tag, "[name]" | "[explain]" | "[flavor text]" | "[grade]" | "[rarity]"
+            | "[attach type]" | "[minimum level]" | "[icon]" | "[move wav]" | "[stack limit]"
+            | "[stackable type]" | "[usable job]" | "[/usable job]"
+            | "[usable equip type]" | "[/usable equip type]"
+            | "[impossible contents]" | "[/impossible contents]")
+            || fields.insert(tag, values).is_some()
+        {
+            return false;
+        }
+    }
+    let field = |key| fields.get(key).copied().unwrap_or_default();
+    let one = |key, value| matches!(field(key), [token] if text(Some(token), 6) == Some(value));
+    let closed = |key| fields.get(key).is_some_and(|row| row.is_empty());
+    matches!(field("[stackable type]"), [kind, mode]
+        if text(Some(kind), 6) == Some("[gold kaleido]") && integer(Some(mode)) == Some(0))
+        && one("[usable equip type]", "[weapon]") && closed("[/usable equip type]")
+        && one("[usable job]", "[all]") && closed("[/usable job]")
+        && one("[attach type]", "[trade]")
+        && one("[impossible contents]", "gift") && closed("[/impossible contents]")
+        && matches!(field("[minimum level]"), [value] if integer(Some(value)).is_some_and(|level| (1..=255).contains(&level)))
+}
+
 fn stackable_definition<'a>(
     id: u32,
     tokens: &[Token],
@@ -630,6 +660,8 @@ fn stackable_definition_with_recipe<'a>(
         if text(Some(operation), 6) == Some("+") && integer(Some(amount)) == Some(story_food.1)
             && integer(Some(cadence)) == Some(1000) && text(Some(target), 6) == Some("myself"));
     let type_fields = field("[stackable type]");
+    let golden_weapon_quality_box = text(type_fields.first(), 6) == Some("[gold kaleido]")
+        && permanent_golden_weapon_box(tokens);
     // 仅登记可以确定的单级区间。其他动作仍走原有奖励物品分类。
     let level_up_ticket_maximum = (|| {
         if !matches!(type_fields, [kind, mode] if text(Some(kind), 6) == Some("[etc]") && integer(Some(mode)) == Some(1))
@@ -658,6 +690,7 @@ fn stackable_definition_with_recipe<'a>(
         integer(type_fields.get(1))?,
     ) {
         (true, "[etc]", 0) => BagPage::Consumables,
+        (false, "[gold kaleido]", 0) if golden_weapon_quality_box => BagPage::Consumables,
         (false, "[etc]", 1) if level_up_ticket_maximum.is_some() => BagPage::Consumables,
         (false, "[etc]", 0 | 1) if equipment_consumable => BagPage::Consumables,
         (false, "[enchant waste]", 0) if equipment_consumable => BagPage::Consumables,
@@ -818,6 +851,7 @@ fn stackable_definition_with_recipe<'a>(
         _ => None,
     };
     let ordinary_gold = !ticket && !enhancement_ticket && !equipment_consumable && !quest && !story_food
+        && !golden_weapon_quality_box
         && level_up_ticket_maximum.is_none() && !fields.contains_key("[exp bonus rate]")
         && !fields.keys().any(|tag| special_shop_cost(tag));
     Some(ItemDefinition {
@@ -877,6 +911,7 @@ fn stackable_definition_with_recipe<'a>(
             .iter()
             .any(|(tag, values)| blocks_discard(tag, values)),
         warehouse_ticket: warehouse_ticket.map(Box::new),
+        golden_weapon_quality_box,
         client_equipment: None,
         custom_options: None,
         rune_color: None,
@@ -926,6 +961,36 @@ fn guide_element_recipe_requires_single_supported_action() {
         assert!(guided_element_recipe(900, &tokens).is_none());
     }
     assert!(stackable_definition(900, &source(5), |_| None, None, false, true, None, true).is_none());
+}
+
+#[test]
+fn golden_weapon_box_registers_only_permanent_weapon_subtype() {
+    let tag = |name: &str| Token { kind: 3, value: 0, text: Some(name.into()) };
+    let word = |name: &str| Token { kind: 6, value: 0, text: Some(name.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let tokens = vec![
+        tag("[stackable type]"), word("[gold kaleido]"), int(0),
+        tag("[usable equip type]"), word("[weapon]"), tag("[/usable equip type]"),
+        tag("[usable job]"), word("[all]"), tag("[/usable job]"),
+        tag("[attach type]"), word("[trade]"), tag("[minimum level]"), int(1),
+        tag("[impossible contents]"), word("gift"), tag("[/impossible contents]"),
+    ];
+    let read = |tokens: &[Token]| stackable_definition(51, tokens, |_| None, None, false, false, None, false);
+    let item = read(&tokens).unwrap();
+    assert!(item.golden_weapon_quality_box && matches!(item.bag_page, Some(BagPage::Consumables)));
+    assert!(!item.consumable && item.buy_price.is_none() && item.sell_price.is_none());
+    let restored: ItemDefinition = serde_json::from_slice(&serde_json::to_vec(&item).unwrap()).unwrap();
+    assert!(restored.golden_weapon_quality_box);
+    for additional in ["[usable period]", "[expiration date]", "[need material]", "[variable need material]", "[action type]", "[cool time]", "[weekly delete item]"] {
+        let mut changed = tokens.clone();
+        changed.extend([tag(additional), int(1)]);
+        assert!(read(&changed).is_none(), "{additional}");
+    }
+    for changed in ["[support]", "[magic stone]"] {
+        let mut other = tokens.clone();
+        other[4] = word(changed);
+        assert!(read(&other).is_none());
+    }
 }
 
 #[test]

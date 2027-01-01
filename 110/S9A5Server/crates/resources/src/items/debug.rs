@@ -107,6 +107,8 @@ impl ItemCatalog {
                     && book.equipment_levels.is_none_or(|[min, max]| min <= max),
                     "异次元属性书定义无效，编号 {}", item.template
                 );
+                ensure!(book.amplification_random.is_empty() || book.valid_random_upgrade(),
+                    "随机增幅书定义无效，编号 {}", item.template);
             }
             if let Some(protection) = &item.amplification_protection {
                 ensure!(item.equipment_slot.is_none() && item.client_material.is_some()

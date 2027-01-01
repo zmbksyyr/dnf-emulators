@@ -335,12 +335,8 @@ impl ItemRule {
                             .as_ref()
                             .is_none_or(|bead| bead.card == card)
                 }
-                ItemKind::ExpertMaterial => {
-                    matches!(
-                        item.bag_page,
-                        Some(BagPage::Materials | BagPage::Consumables)
-                    ) && item.enchant_bead.is_none()
-                }
+                // 专业材料需要独立库存分页，当前普通材料及消耗品页不能承载。
+                ItemKind::ExpertMaterial => false,
             }
     }
 }

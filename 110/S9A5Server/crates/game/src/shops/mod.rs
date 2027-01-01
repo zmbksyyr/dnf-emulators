@@ -363,6 +363,7 @@ impl Assets {
     pub fn sell_bag_item(&mut self, catalog: &ItemCatalog, from: u16, quantity: u32) -> Result<()> {
         let slot = self.index(Position::bag(from)?).context("背包槽为空")?;
         let item = &self.items[slot];
+        ensure!(!item.has_magic_seal_state(), "带解封状态的装备目前不支持出售");
         ensure!((1..=item.quantity).contains(&quantity), "出售数量超出库存");
         ensure!(!item.bound(), "已绑定物品不可出售");
         ensure!(item.trade_lock_until.is_none(), "交易保护中的物品不可出售");

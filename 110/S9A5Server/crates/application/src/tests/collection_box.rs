@@ -286,3 +286,83 @@ fn collection_box_same_account_roles_exchange_native_items_without_changing_choi
     std::fs::remove_file(config.database)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "需要本版原始资源和隔离存档"]
+fn collection_box_default_bead_stays_account_owned_after_reopen() -> Result<()> {
+    use anyhow::Context;
+    use game::{collection_box::Slot, inventory::AssetRepository};
+    let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let catalog = Catalog::load(&mut archive)?.unwrap();
+    let mut config = local_config();
+    config.database = std::env::temp_dir().join(format!(
+        "s9-collection-default-bead-{}.sqlite", std::process::id()));
+    let open = |archive: &mut Archive| -> Result<(App, App)> {
+        let (mut left, mut right) = accounts(&config, &catalog)?;
+        for app in [&mut left, &mut right] {
+            app.resources.items.prepare_collection_box_items(archive, &catalog)?;
+        }
+        Ok((left, right))
+    };
+    let (left, right) = open(&mut archive)?;
+    let now = 2_000_000_000;
+    let mut owner = connect(&left, config.ordinary, Some("Cloud"))?;
+    let foreign = connect(&right, config.secondary.unwrap().ordinary, Some("Flame"))?;
+    let a = owner.session.selected.unwrap();
+    let b = foreign.session.selected.unwrap();
+    choose(&left, &mut owner, 16, 10, now)?;
+    owner.dispatch(&left, 7, 11, &[], now)?;
+    let mut create = b"\x10\x04\0\0\0Side".to_vec();
+    create.extend([0, 0, 1, 0, 255, 1, 3, 0, 0, 0, 0]);
+    let created = owner.dispatch(&left, wire::character::CREATE, 12, &create, now)?;
+    let side = wire::u16at(&created[0].body, 1)?;
+    let c = left.db.role_at_slot(side)?.id;
+    reselect(&left, &mut owner, side, 13, now, 17)?;
+    choose(&left, &mut owner, 12, 17, now)?;
+    reselect(&left, &mut owner, 0, 18, now, 16)?;
+
+    let bead = Slot { box_id: 17, position: 6, template: 490715316 };
+    let items = &left.resources.items;
+    assert_eq!(catalog.template(bead.box_id, bead.position), Some(bead.template));
+    assert_eq!(catalog.item_rule(bead.template).unwrap().stack_limit, None);
+    assert_eq!(items.get(bead.template)?.max_stack, 9_999_999);
+    let definition = catalog.storage_definition(bead.box_id, bead.position, items)
+        .context("缺省堆叠宝珠未通过原生格位预检")?;
+    assert_eq!(definition.max_stack, 9_999_999);
+    let bag = left.db.edit_assets(a, left.assets(a)?.revision, |bag, _| {
+        bag.grant(definition, 2, serde_json::Value::Null)
+    })?;
+    let row = bag.items.iter().find(|row| row.template == bead.template).unwrap();
+    let offered = bag.offer_collection_item(items, bead, row.position.slot, now)?;
+    let stored = owner.deposit_collection_item(&left, bead.box_id, bead.position, 0, offered, now)?;
+    assert_eq!((stored.revision, stored.items.len()), (1, 1));
+    assert_eq!(stored.items[0].slot, bead);
+    let identity = stored.items[0].item.identity();
+    assert_ne!(identity, (offered.origin_character, offered.id));
+    let other = right.assets(b)?;
+    assert!(foreign.collection_box(&right)?.items.is_empty());
+    assert!(foreign.withdraw_collection_item(&right, bead.box_id, bead.position, 0, other.revision, now).is_err());
+    drop((owner, foreign, left, right));
+
+    let (left, right) = open(&mut archive)?;
+    let mut owner = connect(&left, config.ordinary, None)?;
+    assert_eq!(owner.collection_box(&left)?, stored);
+    owner.dispatch(&left, 7, 10, &[], now)?;
+    owner.dispatch(&left, 4, 11, &side.to_le_bytes(), now)?;
+    let entered = owner.dispatch(&left, 666, 12, &[], now)?;
+    assert!(!entered.iter().any(|p| (p.kind, p.id) == (0, 1018)));
+    let withdrawn = owner.withdraw_collection_item(&left, bead.box_id, bead.position,
+        stored.revision, left.assets(c)?.revision, now)?;
+    assert_eq!(withdrawn.revision, 2);
+    assert!(withdrawn.items.is_empty());
+    let received = left.assets(c)?;
+    assert!(received.items.iter().any(|row| row.identity() == identity && row.quantity == 1));
+    assert_eq!(left.assets(a)?.items.iter().filter(|row| row.template == bead.template)
+        .map(|row| row.quantity).sum::<u32>(), 1);
+    assert_eq!(left.db.get(a)?.selected_collection_box, Some(16));
+    assert_eq!(left.db.get(c)?.selected_collection_box, Some(12));
+    assert_eq!(right.assets(b)?, other);
+    drop((owner, left, right));
+    std::fs::remove_file(config.database)?;
+    Ok(())
+}

@@ -97,6 +97,11 @@ impl App {
                 if recipe.is_some_and(|recipe| recipe.reward.is_some()) {
                     packets.push(inventory::main_inventory(base, &assets, items)?);
                 }
+            } else if op == wire::quality_box::USE {
+                let request = wire::quality_box::Request::parse(body)?;
+                let items = &self.resources.items;
+                packets.push(inventory::slot_update(request.target_list, request.target_slot, request.target, &assets, items)?);
+                packets.push(inventory::bag_slot_update(request.source_slot, request.source, &assets, items)?);
             } else if op == reinforcement::USE_TICKET {
                 packets.push(inventory::main_inventory(
                     base,
@@ -129,11 +134,15 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == wire::dimensional::INVEST {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
+                let request = wire::dimensional::Request::parse(body)?;
+                if request.invest.mode == game::equipment::DimensionalMode::RandomUpgrade {
+                    packets.push(inventory::bag_slot_update(request.source_slot, request.invest.source, &assets, &self.resources.items)?);
+                    packets.push(inventory::slot_update(request.target_list, request.target_slot, request.invest.target, &assets, &self.resources.items)?);
+                    let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                } else {
+                    packets.push(inventory::main_inventory(base, &assets, &self.resources.items)?);
+                }
             } else if op == wire::enchant::APPLY_BEAD {
                 let request = wire::enchant::Request::parse(body)?;
                 packets.extend(crate::projection::equipment::enchant(

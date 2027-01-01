@@ -46,6 +46,25 @@ pub fn first_job_request(body: &[u8]) -> Result<u8> {
     Ok(crate::checked(body, 14)?[13])
 }
 
+pub fn unique_avatar_action(body: &[u8]) -> Result<u8> {
+    ensure!(body.len() == 20, "神器装扮形态请求长度无效");
+    let action = u32at(body, 16)?;
+    ensure!(matches!(action, 2 | 3), "神器装扮形态未支持");
+    Ok(action as u8)
+}
+
+#[test]
+fn unique_avatar_action_reads_only_supported_exact_tail() -> Result<()> {
+    let mut body = [0x72; 20];
+    for value in [0u32, 1, 2, 3, 4, 258] {
+        body[16..].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(unique_avatar_action(&body).ok(), matches!(value, 2 | 3).then_some(value as u8));
+    }
+    assert!(unique_avatar_action(&body[..19]).is_err());
+    assert!(unique_avatar_action(&[0; 21]).is_err());
+    Ok(())
+}
+
 pub fn delete_request(body: &[u8]) -> Result<(u16, String)> {
     let slot = u16at(body, 0)?;
     let (name, tail) = request_name(&body[2..])?;

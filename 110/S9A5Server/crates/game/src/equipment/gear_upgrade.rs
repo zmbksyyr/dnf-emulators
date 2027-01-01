@@ -40,6 +40,7 @@ impl Assets {
                 && source.minimum_level == 105
                 && target.minimum_level == 110
                 && source.same_inheritance_category(target)
+                && item.valid_quality_metadata(source) && item.valid_quality_metadata(target)
                 && new_gear.template == target_id,
             "神装备升级目标已变化或不可用"
         );

@@ -70,6 +70,7 @@ impl App {
             | sorting::UNLOCK
             | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK => AssetRoute::Inventory,
             reinforcement::USE_TICKET
+            | wire::quality_box::USE
             | wire::forging::FORGE
             | wire::dimensional::INVEST
             | wire::enchant::APPLY_BEAD
@@ -394,7 +395,7 @@ impl App {
                 f.quantity = Some(movement.quantity)
             });
             let revision = self.db.asset_revision(id)?;
-            return self.db.with_quest(id, |tx| {
+            let (packets, avatar_action) = self.db.with_quest(id, |tx| {
                 let role = tx.role()?;
                 let base = self.main_bag_template_for(&role)?;
                 let mut moved = None;
@@ -430,6 +431,9 @@ impl App {
                     &self.resources.items,
                     assets.fame_equipment(),
                 );
+                let avatar_action = s.unique_avatar_action.filter(|&(set, _)| {
+                    assets.unique_avatar_set(&self.resources.items, &role) == Some(set)
+                });
                 if movement.changes_equipment() || fame != prior_fame {
                     packets.extend(self.bag_movement_actors(s, &movement, &assets, fame)?);
                     packets.extend(self.equipment_quest_update(&role, prior_fame, fame, || {
@@ -441,8 +445,10 @@ impl App {
                     &assets,
                     now,
                 ));
-                Ok(packets)
-            });
+                Ok((packets, avatar_action))
+            })?;
+            s.unique_avatar_action = avatar_action;
+            return Ok(packets);
         }
         if op == 20
             && let Some(id) = inventory_character(s)

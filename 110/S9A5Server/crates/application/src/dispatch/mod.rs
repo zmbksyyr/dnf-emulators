@@ -53,6 +53,7 @@ impl App {
                     Some("equipment_reinforce")
                 }
                 AssetRoute::Crafting if op == wire::forging::FORGE => Some("equipment_forge"),
+                AssetRoute::Crafting if op == wire::quality_box::USE => Some("equipment_quality_box"),
                 AssetRoute::Crafting => Some("equipment_craft"),
                 AssetRoute::Repair => Some("equipment_repair"),
                 AssetRoute::Discard => Some("item_discard"),

@@ -44,6 +44,8 @@ pub struct Session {
     pub(crate) switch_skill: Option<u16>,
     pub scene: Scene,
     pub equipment_slot_unlocks: u8,
+    // 当前城镇临时神器装扮形态，按真实穿戴套装复核。
+    pub(crate) unique_avatar_action: Option<(resources::items::UniqueAvatarSet, u8)>,
     // 仅供当前主线的角色显示使用，不进入角色存档或其他玩法的准入计算。
     pub(crate) epic_fame_floor: u32,
     pub island_fame: u32,
@@ -154,6 +156,7 @@ impl Session {
             switch_skill: None,
             scene: Scene::Selection,
             equipment_slot_unlocks: 0,
+            unique_avatar_action: None,
             epic_fame_floor: 0,
             island_fame: 0,
             island_admitted: false,

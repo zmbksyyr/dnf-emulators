@@ -16,7 +16,14 @@ pub struct DimensionalInvest {
     pub target: Position,
     pub target_template: u32,
     pub attribute: u8,
-    pub change: bool,
+    pub mode: DimensionalMode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DimensionalMode {
+    Invest,
+    Change,
+    RandomUpgrade,
 }
 
 impl Assets {
@@ -26,13 +33,15 @@ impl Assets {
         role: &crate::Role,
         request: &DimensionalInvest,
         now: u64,
-    ) -> Result<(u8, u32)> {
+        draw: impl FnOnce(u32) -> Result<u32>,
+    ) -> Result<(u8, u32, Option<u8>)> {
+        let random = request.mode == DimensionalMode::RandomUpgrade;
         ensure!(
             request.source.container == Container::Bag
                 && BAG_CONSUMABLE_SLOTS.contains(&request.source.slot)
-                && request.target.container == Container::Bag
-                && request.target.slot < BAG_EQUIPMENT_PAGE,
-            "纯净书需要背包内的书和普通装备"
+                && (if random { request.target.container == Container::Worn && request.target.slot < 16 }
+                    else { request.target.container == Container::Bag && request.target.slot < BAG_EQUIPMENT_PAGE }),
+            "异次元属性书需要合法的背包及目标装备槽"
         );
         let source_index = self.index(request.source).context("缺少异次元属性书")?;
         let target_index = self.index(request.target).context("缺少待打造装备")?;
@@ -48,7 +57,8 @@ impl Assets {
             source_definition.client_material == Some(request.source_template)
                 && source.quantity >= book.count
                 && source.trade_lock_until.is_none()
-                && book.maximum_rank.is_some() == request.change
+                && book.maximum_rank.is_some() == (request.mode == DimensionalMode::Change)
+                && book.amplification_random.is_empty() == !random
                 && source.metadata.is_null(),
             "异次元属性书已变化或不可用"
         );
@@ -82,13 +92,26 @@ impl Assets {
                     .is_none_or(|[min, max]| (min..=max).contains(&role.level)),
             "角色或装备不满足异次元属性书条件"
         );
+        if random {
+            ensure!(book.valid_random_upgrade()
+                && matches!(source_definition.bag_page, Some(resources::items::BagPage::Consumables))
+                && source_definition.epic_period_days.is_none() && source.durability.is_none()
+                && source.quantity <= source_definition.max_stack
+                && gear.ordinary_shop_equipment() && !gear.is_fusion_stone()
+                && gear.client_equipment.is_some_and(|definition| target.durability.is_none_or(|value| value <= definition.durability))
+                && gear.can_wear_in_slot(u8::try_from(request.target.slot)?, role.level, role.job, role.grow,
+                    |skill| role.skills.iter().any(|row| row.id == skill && row.level > 0))
+                && target.metadata.get("reinforcement").is_none_or(|v| v.as_u64() == Some(0))
+                && target.metadata.get("dimensional").is_none_or(|v| v.as_u64() == Some(0)),
+                "随机增幅书仅适用于合法穿戴的未强化且未赋予属性的普通装备");
+        }
         let attribute = match (book.fixed_attribute, request.attribute) {
             (0, selected @ 1..=4) => selected,
             (fixed @ 1..=4, 0) => fixed,
             _ => anyhow::bail!("异次元属性选择无效"),
         };
         if attribute == previous {
-            return Ok((attribute, source.quantity));
+            return Ok((attribute, source.quantity, None));
         }
         let cooldown = source.template;
         if book.cooldown_seconds != 0 {
@@ -99,8 +122,14 @@ impl Assets {
                 "异次元属性书仍在冷却"
             );
         }
+        let level = if random {
+            Some(book.random_upgrade_level(draw(100)?).context("随机增幅结果超出原生范围")?)
+        } else { None };
         let remaining = source.quantity - book.count;
         self.items[target_index].metadata["dimensional"] = attribute.into();
+        if let Some(level) = level {
+            self.items[target_index].metadata["reinforcement"] = level.into();
+        }
         self.take(source_index, book.count)?;
         if book.cooldown_seconds != 0 {
             self.cooldowns.retain(|_, deadline| *deadline > now);
@@ -109,6 +138,6 @@ impl Assets {
                 now.saturating_add(u64::from(book.cooldown_seconds)),
             );
         }
-        Ok((attribute, remaining))
+        Ok((attribute, remaining, level))
     }
 }

@@ -340,7 +340,18 @@ impl App {
                 );
                 (allowed, menu)
             };
-        Ok(Some(next.open_solo(&self.resources.catalog, allowed, menu)?))
+        let avatar = if next.unique_avatar_action.take().is_some() {
+            let entry = self.town_entry(next.selected.context("缺少选图角色")?)?;
+            next.role = Some(entry.role);
+            Some(self.unique_avatar_actor(next, &entry.assets, entry.fame)?)
+        } else {
+            None
+        };
+        let mut packets = next.open_solo(&self.resources.catalog, allowed, menu)?;
+        if let Some(avatar) = avatar {
+            packets.insert(0, avatar);
+        }
+        Ok(Some(packets))
     }
 
     pub(super) fn enter_solo(

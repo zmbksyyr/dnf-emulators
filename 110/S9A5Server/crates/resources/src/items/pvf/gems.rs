@@ -128,6 +128,7 @@ fn guardian_gem(id: u32, tokens: &[Token]) -> Option<ItemDefinition> {
         mail_equipment: false,
         discard_blocked: true,
         warehouse_ticket: None,
+        golden_weapon_quality_box: false,
         level_up_ticket_maximum: None,
         client_equipment: None,
         custom_options: None,
@@ -230,6 +231,7 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
         mail_equipment: false,
         discard_blocked: true,
         warehouse_ticket: None,
+        golden_weapon_quality_box: false,
         level_up_ticket_maximum: None,
         client_equipment: None,
         custom_options: None,
@@ -252,6 +254,8 @@ fn rune_definition(id: u32, tokens: &[Token], jobs: &Arc<Jobs>) -> Option<ItemDe
             ordinary: false,
             pet_level: 0,
             fusion_part: None,
+            magic_seal: false,
+            unique_avatar_set: None,
         })),
     })
 }

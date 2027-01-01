@@ -1,6 +1,6 @@
 use super::{
     BagPage, ClientEquipment, DimensionalBook, EquipmentCreation, EquipmentSale, INITIAL_WAREHOUSE_CAPACITY, ItemCatalog,
-    FixedEnhancementTicket, ItemDefinition, RepairPrice, WarehouseTicket, jade::JadePools,
+    FixedEnhancementTicket, ItemDefinition, RepairPrice, UniqueAvatarSet, WarehouseTicket, jade::JadePools,
 };
 use crate::pvf::{Archive, Token, tokens::{resource_path, sections, integer, text}};
 use anyhow::{Context, Result, ensure};
@@ -129,13 +129,18 @@ pub(super) struct WearRequirements {
     ordinary: bool,
     pub(super) pet_level: u8,
     pub(super) fusion_part: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) magic_seal: bool,
+    #[serde(default)]
+    pub(super) unique_avatar_set: Option<UniqueAvatarSet>,
 }
 
 impl std::hash::Hash for WearRequirements {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // The job catalog is common to all requirements in this import.
         (&self.allowed_jobs, &self.grows, &self.skills, self.weapon_subtype,
-         self.maximum_level, self.ordinary, self.pet_level, self.fusion_part).hash(state);
+         self.maximum_level, self.ordinary, self.pet_level, self.fusion_part,
+         self.magic_seal, self.unique_avatar_set).hash(state);
     }
 }
 

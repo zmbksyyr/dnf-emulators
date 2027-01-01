@@ -182,9 +182,11 @@ impl App {
             } else if let Some(index) = previous {
                 packets[index] = jades;
             }
+            let shape = self.unique_avatar_shape(next, assets);
             for packet in packets.iter_mut().filter(|p| p.kind == 0 && p.id == 2) {
                 equipment::project_slot_unlocks(packet, next.equipment_slot_unlocks)?;
                 equipment::project_actor(packet, id, assets, &self.resources.items)?;
+                equipment::project_unique_avatar(packet, shape)?;
                 character::project_fame(packet, fame)?;
             }
             if let Some(packet) = packets.iter_mut().find(|p| p.kind == 0 && p.id == 2265) {

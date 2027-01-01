@@ -129,7 +129,8 @@ fn collection_box_grid_preserves_native_positions_templates_and_effects() -> Res
 fn collection_box_native_item_binding_and_standard_definition_are_independent_of_warehouse()
 -> Result<()> {
     let free = item_fields("[free]", "[enchant waste]", 0, Some(1000));
-    let account = item_fields("[account]", "[material expert job]", 1, None);
+    let account = item_fields("[account]", "[enchant waste]", 0, None);
+    let expert = item_fields("[account]", "[material expert job]", 1, None);
     let mut catalog = Catalog::parse(&grid_fields(1, &[(901, 1), (0, 0), (902, 2), (903, 3)]))?;
     let free_rule = read_item(&free)?;
     let account_rule = read_item(&account)?;
@@ -142,14 +143,17 @@ fn collection_box_native_item_binding_and_standard_definition_are_independent_of
         (Binding::Account, None)
     );
     assert_eq!(free_rule.kind, ItemKind::Bead { card: 3000 });
-    assert_eq!(account_rule.kind, ItemKind::ExpertMaterial);
+    assert_eq!(account_rule.kind, ItemKind::Bead { card: 3000 });
+    let expert_rule = read_item(&expert)?;
+    assert_eq!(expert_rule.kind, ItemKind::ExpertMaterial);
     catalog.items.insert(901, free_rule);
     catalog.items.insert(902, account_rule);
-    catalog.items.insert(903, account_rule);
+    catalog.items.insert(903, expert_rule);
 
     let items = ItemCatalog::parse(br#"[
         {"template":901,"name":"Test bead","max_stack":1000,"minimum_level":1,"bag_page":"consumables","client_material":901,"personal_warehouse_blocked":true},
-        {"template":902,"name":"Test card","max_stack":10,"minimum_level":1,"bag_page":"materials","client_material":902,"personal_warehouse_blocked":true}
+        {"template":902,"name":"Test account bead","max_stack":10,"minimum_level":1,"bag_page":"consumables","client_material":902,"personal_warehouse_blocked":true},
+        {"template":903,"name":"Test wrong card page","max_stack":10,"minimum_level":1,"bag_page":"materials","client_material":903}
     ]"#)?;
     for (position, template) in [(0, 901), (2, 902)] {
         let definition = catalog.storage_definition(1, position, &items).unwrap();
@@ -159,6 +163,8 @@ fn collection_box_native_item_binding_and_standard_definition_are_independent_of
     }
     assert!(catalog.storage_definition(1, 1, &items).is_none());
     assert!(catalog.storage_definition(1, 3, &items).is_none());
+    let wrong_expert = ItemCatalog::parse(br#"[{"template":903,"name":"Test wrong expert page","max_stack":10,"minimum_level":1,"bag_page":"consumables","client_material":903}]"#)?;
+    assert!(catalog.storage_definition(1, 3, &wrong_expert).is_none());
     assert!(catalog.storage_definition(2, 0, &items).is_none());
 
     let wrong = ItemCatalog::parse(br#"[{"template":901,"name":"Test wrong cap","max_stack":999,"minimum_level":1,"bag_page":"consumables","client_material":901}]"#)?;
@@ -353,8 +359,8 @@ fn collection_box_native_standard_inventory_then_targeted_registration() -> Resu
     );
     let added = items.prepare_collection_box_items(&mut archive, &catalog)?;
     assert_eq!(items.definitions().len(), before + added);
-    for (template, definition) in existing {
-        assert_eq!(serde_json::to_value(items.get(template)?)?, definition);
+    for (template, definition) in &existing {
+        assert_eq!(&serde_json::to_value(items.get(*template)?)?, definition);
     }
     assert_eq!(
         catalog
@@ -368,28 +374,57 @@ fn collection_box_native_standard_inventory_then_targeted_registration() -> Resu
             .map(|item| item.template),
         Some(490714306)
     );
-    let unresolved: Vec<_> = absent
-        .iter()
-        .chain(&mismatch)
-        .filter(|&&(index, position, _)| {
-            catalog
-                .storage_definition(index, position, &items)
-                .is_none()
-        })
-        .copied()
-        .collect();
+    let mut unresolved = Vec::new();
+    let mut defaulted = Vec::new();
+    for &(index, position, template) in absent.iter().chain(&mismatch) {
+        let rule = catalog.item_rule(template).unwrap();
+        if let Some(definition) = catalog.storage_definition(index, position, &items) {
+            assert!(definition.buy_price.is_none() && definition.sell_price.is_none());
+            assert!(definition.enchant_bead.is_none() && definition.use_recipe.is_none());
+            assert!(!definition.transferable_stack());
+            if rule.stack_limit.is_none() {
+                assert_eq!(definition.max_stack, 9_999_999);
+                defaulted.push((index, position, template));
+            }
+        } else {
+            let reason = if rule.kind == ItemKind::ExpertMaterial {
+                "未支持专业材料分页"
+            } else if items.get(template).is_ok() {
+                "现有定义与原生格位不匹配"
+            } else if items.definitions().any(|definition| {
+                definition.client_material.or(definition.client_equipment.map(|gear| gear.template))
+                    == Some(template)
+            }) {
+                "客户端映射已被其他物品占用"
+            } else {
+                "未取得合规库存定义"
+            };
+            unresolved.push((index, position, template, reason));
+        }
+    }
     println!(
-        "定点补登记 {added} 个模板，尚未通过资格核对的格位共 {} 个", unresolved.len()
+        "定点补登记 {added} 个模板，使用已有缺省堆叠规则的新增格位（箱号、原始位置、模板号）：{defaulted:?}"
     );
+    println!("仍未取得托管资格的格位（箱号、原始位置、模板号、原因）：{unresolved:?}");
+    assert_eq!(counts, [[54, 0, 20], [52, 0, 48]]);
+    assert_eq!(added, 47);
+    assert_eq!(defaulted.len(), 16);
+    assert_eq!(unresolved.len(), 21);
+    assert!(unresolved.iter().all(|&(index, _, template, reason)| {
+        matches!(index, 3 | 7) && reason == "未支持专业材料分页" && items.get(template).is_err()
+    }));
     Ok(())
 }
 
 #[test]
 #[ignore = "需要本版原始资源"]
-fn collection_box_native_targeted_registration_requires_explicit_stack_limit() -> Result<()> {
+fn collection_box_native_targeted_registration_uses_existing_bead_stack_defaults() -> Result<()> {
     let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
     let boxes = Catalog::load(&mut archive)?.context("缺少本版收集箱目录")?;
-    let mut items = ItemCatalog::default();
+    // 已有物品占用客户端映射时仍保留原映射，不为收集箱创建重号物品。
+    let mut items = ItemCatalog::parse(br#"[{"template":900000002,"name":"Test mapping",
+        "max_stack":10,"bag_page":"consumables","client_material":490715309}]"#)?;
+    let mapped_before = serde_json::to_value(items.get(900000002)?)?;
     // 先按现有奖励道具的标准资源入口读取两个真实物品，定向补齐不能覆盖它们。
     items.prepare_reward_items(
         &mut archive,
@@ -401,9 +436,10 @@ fn collection_box_native_targeted_registration_requires_explicit_stack_limit() -
     let account_before = serde_json::to_value(items.get(490705984)?)?;
     assert_eq!(
         items.prepare_collection_box_items(&mut archive, &boxes)?,
-        111
+        150
     );
-    assert_eq!(items.definitions().len(), 113);
+    assert_eq!(items.definitions().len(), 153);
+    assert_eq!(serde_json::to_value(items.get(900000002)?)?, mapped_before);
     assert_eq!(serde_json::to_value(items.get(10007322)?)?, free_before);
     assert_eq!(serde_json::to_value(items.get(490705984)?)?, account_before);
     assert_eq!(
@@ -432,6 +468,9 @@ fn collection_box_native_targeted_registration_requires_explicit_stack_limit() -
     assert_eq!(boxes.template(17, 0), Some(490715309));
     assert!(boxes.storage_definition(17, 0, &items).is_none());
     assert!(items.get(490715309).is_err());
+    let defaulted = boxes.storage_definition(17, 6, &items).context("缺少无上限声明的原生账号宝珠")?;
+    assert_eq!((defaulted.template, defaulted.max_stack), (490715316, 9_999_999));
+    assert_eq!(boxes.item_rule(defaulted.template).unwrap().stack_limit, None);
     assert!(boxes.storage_definition(9, 5, &items).is_none());
 
     for &index in boxes.indexes() {
@@ -443,16 +482,20 @@ fn collection_box_native_targeted_registration_requires_explicit_stack_limit() -
                 .item_rule(template)
                 .context("收集箱原生实物规则缺失")?;
             let definition = boxes.storage_definition(index, u16::try_from(position)?, &items);
-            if let Some(limit) = rule.stack_limit {
-                let definition = definition.context("明确堆叠上限的实物未登记")?;
-                assert_eq!(definition.max_stack, limit);
+            if matches!(rule.kind, ItemKind::Bead { .. }) && template != 490715309 {
+                let definition = definition.context("合规宝珠库存定义未登记")?;
+                assert_eq!(definition.max_stack, rule.stack_limit.unwrap_or(9_999_999));
                 assert!(!definition.transferable_stack());
+                if !matches!(template, 10007322 | 490705984) {
+                    assert!(definition.buy_price.is_none() && definition.sell_price.is_none());
+                    assert!(definition.enchant_bead.is_none() && definition.use_recipe.is_none());
+                }
             } else {
                 assert!(definition.is_none() && items.get(template).is_err());
             }
         }
     }
     assert_eq!(items.prepare_collection_box_items(&mut archive, &boxes)?, 0);
-    assert_eq!(items.definitions().len(), 113);
+    assert_eq!(items.definitions().len(), 153);
     Ok(())
 }

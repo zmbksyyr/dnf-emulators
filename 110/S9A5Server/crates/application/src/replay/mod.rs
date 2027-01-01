@@ -236,7 +236,8 @@ impl RecentRequests {
                 }
                 20 => body.first() == Some(&12),
                 // 重选后保留已成交的买卖记录，防止旧卖单再次卖出当前角色同格物品。
-                21 | 22 | wire::mailbox::SEND | wire::mailbox::MULTI_SEND => true,
+                21 | 22 | wire::quality_box::USE | wire::mailbox::SEND | wire::mailbox::MULTI_SEND => true,
+                wire::dimensional::INVEST => body.get(4) == Some(&2),
                 wire::sorting::LOCK | wire::sorting::UNLOCK => body.first() == Some(&12),
                 wire::trade_locks::LOCK..=wire::trade_locks::CANCEL_UNLOCK => true,
                 wire::character::CREATE | wire::character::DELETE | wire::character::CHANGE_SLOT => true,

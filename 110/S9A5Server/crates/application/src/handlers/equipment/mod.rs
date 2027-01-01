@@ -1,4 +1,6 @@
 mod crafting;
+mod disassembly;
+mod quality;
 use crate::App;
 use crate::session::Session;
 use anyhow::{Context, Result, ensure};

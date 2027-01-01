@@ -1,6 +1,6 @@
 pub mod account_warehouse;
 mod disassembly;
-pub use disassembly::ordinary_disassembly_materials;
+pub use disassembly::{DisassemblyInput, DisassemblyPreview, ordinary_disassembly_materials, preview_disassembly_materials};
 mod debug;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,12 @@ mod pvf;
 pub use jade::JadeDefinition;
 pub use growth::CustomOptions;
 pub use pvf::EquipmentImport;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct UniqueAvatarSet {
+    pub type_id: u8,
+    pub part_set: u32,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ItemDefinition {
@@ -109,6 +115,8 @@ pub struct ItemDefinition {
     pub discard_blocked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warehouse_ticket: Option<Box<WarehouseTicket>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub golden_weapon_quality_box: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_equipment: Option<ClientEquipment>,
     #[serde(skip)]
@@ -188,6 +196,30 @@ pub struct DimensionalBook {
     pub jobs: Vec<u8>,
     #[serde(default)]
     pub cooldown_seconds: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amplification_random: Vec<[u8; 2]>,
+}
+
+impl DimensionalBook {
+    pub fn valid_random_upgrade(&self) -> bool {
+        let rows = &self.amplification_random;
+        self.count == 1 && self.fixed_attribute == 0 && self.maximum_rank.is_none()
+            && self.equipment_levels.is_some_and(|[min, max]| min > 0 && min <= max)
+            && (2..=4).contains(&rows.len())
+            && rows.iter().enumerate().all(|(i, &[rank, weight])| {
+                (3..=6).contains(&rank) && weight > 0 && rows[..i].iter().all(|row| row[0] != rank)
+            })
+            && rows.iter().map(|row| u32::from(row[1])).sum::<u32>() == 100
+    }
+
+    pub fn random_upgrade_level(&self, roll: u32) -> Option<u8> {
+        if !self.valid_random_upgrade() || roll >= 100 { return None; }
+        let mut threshold = 0;
+        self.amplification_random.iter().find_map(|&[rank, weight]| {
+            threshold += u32::from(weight);
+            (roll < threshold).then_some(rank)
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -400,6 +432,11 @@ impl ItemDefinition {
         self.custom_options.is_some() || self.client_equipment.is_some_and(|gear| gear.fixed_growth.is_some())
     }
 
+    /// 本版原生确认过的普通随机属性装备类别，仅用于已有状态读取与内部解封预检。
+    pub fn supports_magic_seal(&self) -> bool {
+        self.pvf_wear.as_ref().is_some_and(|wear| wear.magic_seal)
+    }
+
     pub fn allows_growth_options(&self, options: [u16; 4]) -> bool {
         self.custom_options.as_ref().map_or_else(|| {
             self.client_equipment.and_then(|gear| gear.fixed_growth).is_some()
@@ -435,6 +472,10 @@ impl ItemDefinition {
             && !self.is_creature()
     }
 
+    pub fn ordinary_weapon(&self) -> bool {
+        self.equipment_slot == Some(0) && self.ordinary_shop_equipment() && !self.is_fusion_stone()
+    }
+
     pub fn is_fusion_stone(&self) -> bool {
         self.client_equipment.is_some()
             && self.max_stack == 1
@@ -460,6 +501,10 @@ impl ItemDefinition {
     pub fn is_avatar(&self) -> bool {
         self.client_equipment
             .is_some_and(|gear| gear.avatar_ability.is_some())
+    }
+
+    pub fn unique_avatar_set(&self) -> Option<UniqueAvatarSet> {
+        self.pvf_wear.as_ref()?.unique_avatar_set
     }
 
     pub fn worn_slot(&self) -> Option<u8> {
@@ -635,6 +680,7 @@ impl ItemCatalog {
                 bind_on_equip: source.is_some_and(|item| item.bind_on_equip),
                 discard_blocked: source.is_some_and(|item| item.discard_blocked),
                 warehouse_ticket: None,
+                golden_weapon_quality_box: false,
                 level_up_ticket_maximum: None,
                 client_equipment: Some(ClientEquipment {
                     template: client,
