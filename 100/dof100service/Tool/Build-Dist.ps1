@@ -4,11 +4,13 @@
 # 重新编译只替换程序文件；dist\Server\runtime（存档）、dist\Server\config\local.json、dist\Console 里的设置不动。
 [CmdletBinding()]
 param(
-    [string]$Root=(Split-Path -Parent $PSScriptRoot),
+    [string]$Root,
     # 另外打一个控制台自动更新用的 zip：Work\release\DNF100Console-<版本>.zip（不含存档、本机配置和 Script.pvf）
     [switch]$Package
 )
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
+if(!$Root){ $Root=Split-Path -Parent $PSScriptRoot }
 $Root=(Resolve-Path -LiteralPath $Root).Path
 $dist=Join-Path $Root 'dist'
 $stage=Join-Path $Root 'Work\dist-stage'
@@ -64,17 +66,13 @@ Copy-Item -LiteralPath (Join-Path $Root 'Server\config\local.example.json') -Des
 
 # 资源：PVF 另外处理（300MB，不每次复制）。
 $dataSrc=Join-Path $Root 'Server\Data'
-foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\sk.dat','Pvf\Client100Profile.json')){
+foreach($rel in @('channel_info.etc','resource-manifest.json','README.md','Pvf\sk.dat','Pvf\Client100Profile.json',
+                  'Pvf\CompanionMaps.json','Pvf\CompanionMaps.json.sha256')){
     $src=Join-Path $dataSrc $rel
     if(!(Test-Path -LiteralPath $src)){ Fail "缺少服务端资源 Server\Data\$rel" }
     $dst=Join-Path (Join-Path $serverStage 'Data') $rel
     New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
     Copy-Item -LiteralPath $src -Destination $dst
-}
-# 智能队友的映射和 PVF 指纹由 Build-CompanionPvf 生成，必须成套随资源发布。
-$companionMap=Join-Path $dataSrc 'Pvf\CompanionMaps.json'
-if(Test-Path -LiteralPath $companionMap){
-    Copy-Item -LiteralPath $companionMap,"$companionMap.sha256" -Destination (Join-Path $serverStage 'Data\Pvf')
 }
 
 # ── 5. 客户端插件（嵌进控制台和玩家登录器）、控制台 ──
@@ -89,6 +87,17 @@ Invoke-Checked '控制台编译失败' { dotnet publish (Join-Path $Root 'Consol
 Step '编译玩家登录器（单个小 exe，Win7 可用）'
 $loginStage=Join-Path $stage 'login'
 Invoke-Checked '玩家登录器编译失败' { dotnet build (Join-Path $Root 'Console\src\Login\DnfLogin.csproj') -c Release --nologo -v q -o $loginStage }
+# 检查玩家实际拿到的程序。开发机客户端目录里残留的插件不能证明模板带了内辅。
+$loginAssembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $loginStage 'DNF100登录器.exe')))
+$pack=$loginAssembly.GetManifestResourceStream('plugins.zip')
+if(!$pack){ Fail '登录器模板缺少 plugins.zip。' }
+$archive=[IO.Compression.ZipArchive]::new($pack,[IO.Compression.ZipArchiveMode]::Read)
+try{
+    foreach($file in 'DnfDebug/DnfAssist.dll','DnfDebug/RapidInputHelper.exe'){
+        if($archive.GetEntry($file).Length -le 0){ Fail "登录器模板缺少 $file" }
+    }
+    Write-Host '  登录器已内嵌内辅和按键连发程序。'
+}finally{ $archive.Dispose() }
 
 # 本机选装的存档副本服务。网页始终使用 Server\GmWeb，工作区和外部组件不进更新包。
 $gmStage=Join-Path $stage 'gm-workspace'
@@ -129,6 +138,12 @@ if(Test-Path -LiteralPath $pvfSrc){
 }elseif(!(Test-Path -LiteralPath $pvfDst)){
     Write-Host '  仓库里没有 Server\Data\Pvf\Script.pvf；第一次启动服务端时控制台会从客户端复制。' -ForegroundColor Yellow
 }
+$companionHash=[IO.File]::ReadAllText((Join-Path $dist 'Server\Data\Pvf\CompanionMaps.json.sha256')).Trim()
+if(!(Test-Path -LiteralPath $pvfDst)){
+    Write-Host "  使用智能队友时，客户端和服务端需使用同一份 Script.pvf，SHA256 为 $companionHash"
+}elseif((Get-FileHash -LiteralPath $pvfDst -Algorithm SHA256).Hash -ne $companionHash){
+    Write-Warning "智能队友不可用。请同步客户端和服务端的配套 Script.pvf（SHA256 $companionHash），或部署自建 PVF 的配套映射。"
+}else{ Write-Host '  智能队友地图指纹与服务端 Script.pvf 匹配。' }
 # 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
 & robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if($LASTEXITCODE -ge 8){ Fail "复制网页 GM 到 dist 失败 (robocopy $LASTEXITCODE)" }

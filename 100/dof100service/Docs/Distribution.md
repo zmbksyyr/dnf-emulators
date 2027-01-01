@@ -10,13 +10,15 @@ dist\
     bin\          Serve100.Host.exe 及其依赖（自包含 win-x64）
     config\       server.json（随源码）、local.example.json、local.json（首次生成后归用户）
     GmWeb\        网页 GM 前端（从 Server/GmWeb 复制）
-    Data\         channel_info.etc、resource-manifest.json、Pvf\sk.dat、Pvf\Client100Profile.json、Pvf\Script.pvf
+    Data\         channel_info.etc、resource-manifest.json
+      Pvf\        sk.dat、Client100Profile.json、CompanionMaps.json、CompanionMaps.json.sha256、另备的 Script.pvf
     runtime\      存档、日志（服务端首次启动时创建）
 ```
 
 ## 构建机器
 
 - Windows x64、.NET 10 SDK（脚本开头检查，缺了会提示下载地址）、首次编译需要 NuGet。
+- 编译内辅等客户端插件需要 Visual Studio 或 Build Tools 的「使用 C++ 的桌面开发」组件（MSVC x64 和 Windows SDK）。控制台与登录器均会自动打包插件。成品构建还检查登录器模板内的 DnfAssist.dll 和 RapidInputHelper.exe。
 - 目标机器只需要 Windows 10/11 x64，不用装 .NET。
 
 ## 行为
@@ -27,6 +29,7 @@ dist\
 - 重新编译用 robocopy 镜像程序和资源，保留 `Server\runtime`、`Server\config\local.json`、`Server\Data\Pvf\Script.pvf`（PVF 只在大小或时间变化时重新复制）。`dist\Console` 只更新登录器模板。
 - 成品正在运行（`Server\bin\Serve100.Host.exe` 或 `DNF控制台.exe`）时拒绝覆盖，先在控制台停服并关闭控制台。
 - 仓库没有 `Server/Data/Pvf/Script.pvf` 也能编译；成品控制台第一次启动服务端时从客户端文件夹复制。
+- 智能队友的地图和 PVF 指纹随成品和更新包发布。请另行同步[配套 PVF 和客户端外观资源](BundledResources.md)。旧版客户端和服务端须一起更新。
 - `dist/` 在 `.gitignore` 中，不进仓库。
 
 原 `PUBLISH.bat` / `Build-Release.ps1` / `Publish-Original.ps1` 带 LauncherUI 和“一键启动.bat”的发布流程已归档到 `100banben/_archive/S9A1-console-20261215`。

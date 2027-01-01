@@ -27,9 +27,15 @@
 ### 环境
 
 - Windows x64。
+- 编译控制台和玩家登录器需要 Visual Studio 或 Build Tools 的「使用 C++ 的桌面开发」组件（MSVC x64 和 Windows SDK）。直接构建这两个项目也会编译并嵌入插件。
 - .NET 10 SDK、Windows PowerShell 5.1；首次编译需要访问 NuGet。Git 可选：有 Git 仓库时构建身份记录提交/树哈希；没有 Git（或下载源码 ZIP）时按源码文件内容摘要生成构建身份，不影响编译和启动。
 - 匹配的完整客户端：当前固定为 WeGame DNF100 37.9.13。启动器校验 `DNF.exe`、`DNFBase.dll`、`TenProxy.dll`，固定哈希见[内置启动器说明](Console/src/Shared/Launcher/README.md)。
 - `Script.pvf`：Git 不提供。放在 `Server/Data/Pvf/Script.pvf` 时 BUILD.bat 会带进成品；没有也行，成品控制台第一次启动服务端时会从客户端文件夹复制，没设置客户端时提示选这一个文件。本地 PVF 可以自行修改，但禁止重新加入 Git。
+
+### 公网内辅和智能队友
+
+- 在控制台「插件」页确认「登录器」一栏开放了内辅，重新制作公网登录器，把 `dist\登录器\公网` 下的程序和配置一起发给玩家。玩家还可以在「游戏设置」里独立关闭内辅。只更新服务端不会替换旧登录器。
+- 智能队友需要[配套资源](Docs/BundledResources.md)。仓库带地图映射和指纹，客户端与服务端都需使用配套 PVF。离开赛丽亚房间后，在普通聊天输入 `ai status` 查看状态，`ai street 1` 查看候选，`ai auto` 开启自动补位。
 
 ### 服务端配置
 
@@ -187,7 +193,7 @@ GM 默认关闭。在 `Server/config/local.json` 的 `Gameplay` 对象中加入 
 ## 资源与仓库范围
 
 - 本仓库不提供 `Script.pvf`，也不提供游戏客户端、玩家存档、编译产物、本机配置或原始抓包。
-- Git 仅跟踪[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat`、`Server/Data/Pvf/Client100Profile.json`。修改这些资源时须同步清单和兼容性验证。
+- Git 仅跟踪[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的五项运行资源，包括频道脚本、sk.dat、读取配置、智能队友地图映射和配套 PVF 指纹。修改时须同步清单和兼容性验证。
 - 控制台与内置启动器不加载成品 DLL；仓库不再附带 `DNF100CN.Launcher.Kernel.dll`。
 - 主分支为 `main`；当前公开仓库为 [nnlt/dof100service](https://gitee.com/nnlt/dof100service)。
 - 资源来源、许可状态和第三方通知见 [Docs/BundledResources.md](Docs/BundledResources.md)、[LICENSE_STATUS.md](LICENSE_STATUS.md)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

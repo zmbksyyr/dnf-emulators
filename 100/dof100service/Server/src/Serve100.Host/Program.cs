@@ -197,8 +197,9 @@ public static class Program
             }
             if(partyEnabled)
             {
-                LocalCompanionTeam.Configure(Path.Combine(Path.GetDirectoryName(pvf)!,"CompanionMaps.json"),pvfSha256);
-                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="CompanionResources",LocalCompanionTeam.Available}));
+                var warning=LocalCompanionTeam.Configure(Path.Combine(Path.GetDirectoryName(pvf)!,"CompanionMaps.json"),pvfSha256);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="CompanionResources",LocalCompanionTeam.Available,
+                    LogLevel=warning==null?"Information":"Warning",Message=warning??"智能队友地图已加载。"}));
             }
             builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,
                 Path.Combine(root,"runtime","cache"),pvfSha256,stableSource:true));

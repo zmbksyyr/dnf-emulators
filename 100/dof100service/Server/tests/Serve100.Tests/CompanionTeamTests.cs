@@ -11,6 +11,7 @@ internal static class CompanionTeamTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Companion team real healers, empty seats, leader settings and level limits",Roles);
+        yield return ("Companion team bundled map requires its matching PVF fingerprint",BundledMap);
         yield return ("Companion team mixed parties share N29 actors in ordinary and raid rooms",Projection);
         yield return ("Companion team C37 binds only the sent room and C39 rejects absent or dead helpers",Attribution);
         yield return ("Companion team fallen helpers preserve earlier kills and settlement across rooms",LocalDungeonSettlementTests.FallenHelper);
@@ -19,6 +20,18 @@ internal static class CompanionTeamTests
     private static readonly LocalCompanionPlayer Owner=new(1,0,3,100,LocalCompanionSettings.Empty with {Enabled=true});
     private static readonly LocalCompanionPlayer Mate=new(2,2,2,90,LocalCompanionSettings.Empty);
     private static readonly LocalCompanionMap Map=new(460000017,4);
+
+    private static Task BundledMap()
+    {
+        string path=Path.Combine(Program.Root,"Data","Pvf","CompanionMaps.json");
+        string expected=File.ReadAllText(path+".sha256").Trim();
+        Check.True(expected.Length==64&&expected.All(Uri.IsHexDigit));
+        Check.True(LocalCompanionTeam.Configure(path,expected)==null&&LocalCompanionTeam.Available);
+        string wrong=(expected[0]=='0'?"1":"0")+expected[1..];
+        Check.True(LocalCompanionTeam.Configure(path,wrong)?.Contains("不匹配")==true&&!LocalCompanionTeam.Available);
+        Check.True(LocalCompanionTeam.Configure(path+".missing",expected)?.Contains("CompanionMaps.json")==true&&!LocalCompanionTeam.Available);
+        return Task.CompletedTask;
+    }
 
     private static Task Roles()
     {

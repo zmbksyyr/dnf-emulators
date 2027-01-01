@@ -17,16 +17,23 @@ public sealed record LocalCompanionTeam(ImmutableDictionary<(byte X,byte Y,uint 
     public ImmutableHashSet<ushort> Fallen { get; init; }=ImmutableHashSet<ushort>.Empty;
     private static FrozenDictionary<uint,LocalCompanionMap> _maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;
     public static bool Available=>_maps.Count!=0;
-    public static void Configure(string path,string? pvfHash=null)
+    public static string? Configure(string path,string? pvfHash=null)
     {
-        if(!File.Exists(path)||pvfHash!=null&&(!File.Exists(path+".sha256")||
-            !pvfHash.Equals(File.ReadAllText(path+".sha256").Trim(),StringComparison.OrdinalIgnoreCase)))
-        {_maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;return;}
+        _maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;
+        if(!File.Exists(path))return "智能队友未启用，请将 CompanionMaps.json 和对应的 .sha256 文件放到服务端 Script.pvf 旁。";
+        if(pvfHash!=null)
+        {
+            if(!File.Exists(path+".sha256"))return "智能队友未启用，缺少 CompanionMaps.json.sha256，请补齐配套地图文件。";
+            string expected=File.ReadAllText(path+".sha256").Trim();
+            if(!pvfHash.Equals(expected,StringComparison.OrdinalIgnoreCase))
+                return $"智能队友未启用，地图与 Script.pvf 不匹配。请同步客户端和服务端的配套资源，要求 PVF SHA256 为 {expected}，当前为 {pvfHash}。";
+        }
         var rows=JsonSerializer.Deserialize<Dictionary<uint,LocalCompanionMap>>(File.ReadAllBytes(path))!;
         if(rows.Any(r=>r.Key==0||r.Value.Alias<460000000||r.Value.First>61)||
             rows.Values.Select(r=>r.Alias).Distinct().Count()!=rows.Count)
             throw new InvalidDataException("智能队友地图编号或位置无效");
         _maps=rows.ToFrozenDictionary();
+        return Available?null:"智能队友未启用，CompanionMaps.json 没有地图记录。";
     }
 
     public static bool Healer(byte job,byte grow)=>(job,grow&15) is (14,1) or (4,1) or (3,5);

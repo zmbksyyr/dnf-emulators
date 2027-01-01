@@ -171,8 +171,13 @@ try{
     Check 'resource precheck accepts changed PVF but rejects empty missing and changed bundled inputs' {
         $f=Fixture 'resource-check';$framework=Join-Path $f.Root 'Server'
         $rows=@()
-        foreach($name in @('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json')) {
-            $path=Join-Path $framework ('Data/'+$name);[IO.File]::WriteAllText($path,('Synthetic resource '+$name),$utf8)
+        foreach($name in @('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json','Pvf/CompanionMaps.json','Pvf/CompanionMaps.json.sha256')) {
+            $content=switch($name) {
+                'Pvf/CompanionMaps.json' { '{"5601":{"Alias":460000808,"First":0}}' }
+                'Pvf/CompanionMaps.json.sha256' { (Get-FileHash $f.Pvf).Hash }
+                default { 'Synthetic resource '+$name }
+            }
+            $path=Join-Path $framework ('Data/'+$name);[IO.File]::WriteAllText($path,$content,$utf8)
             $rows+=@{Path=$name;Bytes=(Get-Item $path).Length;SHA256=(Get-FileHash $path).Hash;IncludedInGit=($name -ne 'Pvf/Script.pvf')}
         }
         Json (Join-Path $framework 'Data/resource-manifest.json') @{Schema=1;Files=$rows}
@@ -184,7 +189,14 @@ try{
             Assert ($process.ExitCode -eq $Expected) ('Unexpected resource check exit: '+[IO.File]::ReadAllText((Join-Path $f.Root 'stderr.txt')))
         }
         Check-ResourceExit 0
+        $map=Join-Path $framework 'Data/Pvf/CompanionMaps.json'
+        [IO.File]::AppendAllText($map,' ');Check-ResourceExit 1
         [IO.File]::WriteAllText($f.Pvf,('X'*(Get-Item $f.Pvf).Length),$utf8);Check-ResourceExit 0
+        Assert ([IO.File]::ReadAllText((Join-Path $f.Root 'stdout.txt')) -match 'does not match') 'Missing companion mismatch warning'
+        [IO.File]::WriteAllText($map+'.sha256',(Get-FileHash $f.Pvf).Hash,$utf8);Check-ResourceExit 0
+        Assert ([IO.File]::ReadAllText((Join-Path $f.Root 'stdout.txt')) -match 'fingerprint matched') 'Custom companion map was not recognized'
+        [IO.File]::Delete($map);Check-ResourceExit 0
+        Assert ([IO.File]::ReadAllText((Join-Path $f.Root 'stdout.txt')) -match 'Missing CompanionMaps') 'Missing companion map warning'
         [IO.File]::AppendAllText($f.Pvf,'changed length');Check-ResourceExit 0
         [IO.File]::WriteAllBytes($f.Pvf,[byte[]]@());Check-ResourceExit 1
         [IO.File]::Delete($f.Pvf);Check-ResourceExit 1

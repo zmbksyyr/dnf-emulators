@@ -1,12 +1,23 @@
 <Project>
+  <PropertyGroup>
+    <PluginRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..'))</PluginRoot>
+    <PluginArchive>$(PluginRoot)\Work\plugins\plugins.zip</PluginArchive>
+  </PropertyGroup>
+  <ItemGroup>
+    <PluginSource Include="$(PluginRoot)\Tool\Pack-Plugins.ps1;$(PluginRoot)\Plugins\DnfDebug\*;$(PluginRoot)\Plugins\DnfIme\*;$(PluginRoot)\Plugins\DnfDuel\*" />
+  </ItemGroup>
+  <!-- 直接构建任一项目也要先生成插件包。根 BUILD.bat 已打包时复用同一份。 -->
+  <Target Name="PackClientPlugins" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'"
+          Inputs="@(PluginSource)" Outputs="$(PluginArchive)">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(PluginRoot)\Tool\Pack-Plugins.ps1&quot; -Root &quot;$(PluginRoot)&quot;" />
+  </Target>
   <!-- 控制台（net10）和玩家登录器（net48，Win7 可用）共用的源码：游戏启动、频道转发、更新、诊断包、界面绘制 -->
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)Launcher\*.cs" Link="Shared\Launcher\%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)Support\*.cs" Link="Shared\Support\%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)Ui\*.cs" Link="Shared\Ui\%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MSBuildThisFileDirectory)Launcher\native-notify-blocks.bin" LogicalName="MiniLauncher.NativeNotify.Blocks.bin" />
-    <!-- 客户端插件包，由 Tool\Pack-Plugins.ps1 生成；没有它也能编译，只是不附带插件 -->
-    <EmbeddedResource Include="$(MSBuildThisFileDirectory)..\..\..\Work\plugins\plugins.zip" LogicalName="plugins.zip" Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\Work\plugins\plugins.zip')" />
+    <EmbeddedResource Include="$(PluginArchive)" LogicalName="plugins.zip" />
     <AssemblyMetadata Include="UpdateBaseUrl" Value="$(UpdateBaseUrl)" />
     <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
   </ItemGroup>
