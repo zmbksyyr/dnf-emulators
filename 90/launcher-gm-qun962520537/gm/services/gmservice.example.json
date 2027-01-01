@@ -1,0 +1,22 @@
+{
+  "catalogMode": "local",
+  "listen": "127.0.0.1:18082",
+  "catalogListen": "127.0.0.1:18083",
+  "publicOrigin": "http://127.0.0.1:18082",
+  "webRoot": "gm/web/dist",
+  "loginKeySha256": "",
+  "pvfPath": "",
+  "pvfIndexPath": "index/catalog.pvfidx",
+  "itemIndexPath": "index/items.json",
+  "queuePath": "queue.json",
+  "sessionStorePath": "sessions.json",
+  "pvfModeStatePath": "pvf-mode.json",
+  "catalogToken": "",
+  "gateway": {
+    "url": "http://127.0.0.1:18081",
+    "token": "",
+    "pvfSha256": ""
+  },
+  "scanSeconds": 60,
+  "scanEnabled": false
+}

@@ -1,0 +1,8 @@
+# upstream: https://github.com/MoKE-S/launcher-gm-qun962520537.git
+# rewritten_to: 90/launcher-gm-qun962520537/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 90/launcher-gm-qun962520537 --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+0092dddc8d2e36a27de548a5d97ddb70e0741b46 a3074ca3f3a58b9e634cec38c44a5afb4155b945
+a4101c3293db12ccc8e1c3bb9d9be55c118b6006 8087cee3956eb5b5fad69b3ab029131edaef717d
+e077289c2ae8231eeed36293bae3bb9c82d1b5da f08a7eae896e9df7fdb7afc79df4876c2a3e6112

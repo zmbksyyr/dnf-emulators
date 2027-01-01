@@ -1,0 +1,13 @@
+bin/
+obj/
+*.user
+*.log
+*.pdb
+*.exe
+*.dll
+gm-config.json
+gm-ssh.json
+mo90.known_hosts
+gm-data.path
+MokeGM.Open90/
+*.WebView2/
