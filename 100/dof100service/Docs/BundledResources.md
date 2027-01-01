@@ -4,6 +4,10 @@ Git 提供五个运行资源，见 [资源清单](../Server/Data/resource-manife
 
 ## 智能队友
 
+城镇和攻坚营地的候选、邀请、跟随及临时队伍栏直接使用原有 PVF 的职业和普通装备。无需修改 PVF 或另装时装包。没有匹配的副本地图时，服务端日志显示 `TownEnabled=true` 和 `Available=false`。选图时隐藏随行者，回城后恢复。原版剧情友军和消耗道具召唤的人偶继续走原有规则。
+
+### 可选的副本出战与专属时装
+
 [成品构建](Distribution.md) 会把 `CompanionMaps.json` 和 `CompanionMaps.json.sha256` 放进 `dist/Server/Data/Pvf/`。前者记录 5,497 个地图别名和空闲 AIC 槽位。后者记录配套 **Script.pvf** 的 SHA256，清单中另有两份映射文件各自的大小和摘要。
 
 1. 服务端与每个玩家客户端都要使用含智能队友资源的同版 PVF。仓库映射对应 303665221 字节的版本，SHA256 为 `7AC73C9FE50AA5D80E50B4C52D39AAD457EC0E7C54CCFCD86E5C7493D6FBF671`。外观另需客户端安装配套 NPK，见 [安装脚本](../Tool/Install-CompanionFashion.ps1)。

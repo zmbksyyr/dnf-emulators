@@ -19,17 +19,16 @@ internal static partial class PartyWorldTests
                 :new LocalCompanionSettingsExecutor(Source.Store,new FoundationExecutor()).ExecuteAsync(command,context,token);
     }
 
-    internal static async Task CompanionTown()
+    internal static async Task CompanionTown(bool mapped)
     {
         bool native=NativeGameCodec.Enabled;
-        string? file=LocalCompanionTeam.Available?null:Path.Combine(Program.Work,$"companion-town-{Guid.NewGuid():N}.json");
+        string file=Path.Combine(Program.Work,$"companion-town-{Guid.NewGuid():N}.json");
         try
         {
-            if(file!=null)
-            {
+            if(mapped)
                 File.WriteAllText(file,"""{"76126":{"Alias":460000808,"First":0}}""");
-                LocalCompanionTeam.Configure(file);
-            }
+            LocalCompanionTeam.Configure(file);
+            Check.Equal(mapped,LocalCompanionTeam.Available);
             NativeGameCodec.Enabled=true;
             await using var world=new LocalPartyWorld(Options(),Server(),NullLogger.Instance);
             var executor=new TownCompanionOwner();
@@ -45,6 +44,22 @@ internal static partial class PartyWorldTests
             await Enter(world,a);await Enter(world,b);
             static ushort Read(byte[] b,int start=0)=>BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(start));
             static int MemberCountOffset(byte[] body)=>body[13]==0?44+BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(14)):40;
+            void CheckOutfit(byte[] summary,byte[] detail,int career)
+            {
+                int appearance=156+BinaryPrimitives.ReadInt32LittleEndian(summary.AsSpan(147));
+                var gear=LocalCompanionRoster.Gear(career,100).OrderBy(row=>row.Slot).ToArray();
+                Check.Equal((byte)(mapped?11:1),summary[appearance]);
+                Check.Equal((byte)(gear.Length+(mapped?10:0)),detail[130]);
+                if(mapped)return;
+                Check.Equal((byte)12,summary[appearance+1]);
+                Check.Equal(gear.Single(row=>row.Slot==12).Template,BinaryPrimitives.ReadUInt32LittleEndian(summary.AsSpan(appearance+2)));
+                for(int i=0;i<gear.Length;i++)
+                {
+                    int offset=131+i*LocalEquipmentPackets.NativeActorRowWidth;
+                    Check.Equal(gear[i].Slot,detail[offset]);
+                    Check.Equal(gear[i].Template,BinaryPrimitives.ReadUInt32LittleEndian(detail.AsSpan(offset+1)));
+                }
+            }
             ushort PrivateRoster(params ushort[] followers)
             {
                 var frames=a.Frames();
@@ -94,6 +109,9 @@ internal static partial class PartyWorldTests
             Check.Equal(12,spawned.Length);
             var ids=spawned.Where(p=>p.Opcode==23).Select(p=>Read(p.Body)).ToArray();
             Check.True(ids.Distinct().Count()==3&&ids.All(id=>id!=a.Actor&&id!=b.Actor));
+            var players=LocalPartyWorld.EntryCompanionPlayers(owner);
+            var lineup=LocalCompanionTeam.Choose(players);
+            Check.Equal(ids.Length,lineup.Length);
             for(int i=0;i<ids.Length;i++)
             {
                 var group=spawned.AsSpan(i*4,4).ToArray();
@@ -101,6 +119,7 @@ internal static partial class PartyWorldTests
                 Check.Equal((byte)0,group[0].Body[0]);Check.Equal(ids[i],Read(group[0].Body,145));
                 Check.Equal((byte)1,group[1].Body[0]);Check.Equal(ids[i],Read(group[1].Body,26));
                 Check.Equal(ids[i],Read(group[2].Body,1));
+                CheckOutfit(group[0].Body,group[1].Body,lineup[i]);
             }
             ushort privateNumber=PrivateRoster(ids);
             Check.True(await world.PartyOfAsync(owner,default)==null);
@@ -112,7 +131,17 @@ internal static partial class PartyWorldTests
             Check.True(steps.Select(p=>Read(p.Body,2)).SequenceEqual(new ushort[]{558,516,474}));
             Check.Equal(a.Actor,Read(b.Frames().Single(p=>p.Opcode==22).Body));
             a.Clear();b.Clear();
+            var gb=System.Text.Encoding.GetEncoding(54936);
+            await world.ChatAsync(owner,3,"ai status"u8.ToArray(),default);
+            Check.True(a.Frames().Any(p=>p.Opcode==12&&gb.GetString(p.Body).Contains(mapped?"已开启":"城镇随行")));
+            Check.Equal(0,b.Out.Count);
+            a.Clear();
             var selector=new LocalDungeonState(owner.Id,f.Account.Epoch,a.Actor,LocalDungeonPhase.Selecting,3,[1]);
+            var room=new LocalDungeonRoom(0,0,76126,[]);
+            var run=selector with {Phase=LocalDungeonPhase.Loading,RunId=Guid.NewGuid(),Room=room,
+                Definition=new LocalDungeonDefinition(1,1,0,0,0,room){Rooms=[room]}};
+            var plan=LocalCompanionTeam.Plan(run,players);
+            Check.True(mapped?plan is {Alias:460000808,Actors.Length:3}:plan==null);
             await world.OpenPartySelectorAsync(owner,selector,default);
             RemovedBeforeActors(privateNumber,ids[0]);
             Check.True(a.Frames().Where(p=>p.Opcode==6).Select(p=>Read(p.Body)).SequenceEqual(ids));
@@ -170,6 +199,7 @@ internal static partial class PartyWorldTests
                 ushort id=Read(row[3].Body);
                 Check.True(candidates.Add(id)&&id!=a.Actor&&id!=b.Actor&&id!=real.Actor);
                 Check.Equal(id,Read(row[0].Body,145));Check.Equal(id,Read(row[1].Body,26));Check.Equal(id,Read(row[2].Body,1));
+                CheckOutfit(row[0].Body,row[1].Body,order[i]);
                 var profile=LocalCompanionRoster.Profile(order[i]);
                 careers[id]=Career(row[0].Body);
                 Check.Equal((profile.Job,profile.Grow),careers[id]);
@@ -250,7 +280,6 @@ internal static partial class PartyWorldTests
 
             // Neither normal nor guide raid camps are in the public street allowlist.
             // They still have their own private recruits and one arrival hint.
-            var gb=System.Text.Encoding.GetEncoding(54936);
             foreach(var (channel,kind) in new[]{(45,LocalChannelKind.Fiendwar),(50,LocalChannelKind.Prey),
                 (67,LocalChannelKind.Siroco),(76,LocalChannelKind.Ozma),
                 (68,LocalChannelKind.Siroco),(78,LocalChannelKind.Ozma)})
@@ -395,7 +424,8 @@ internal static partial class PartyWorldTests
         finally
         {
             NativeGameCodec.Enabled=native;
-            if(file!=null){File.Delete(file);LocalCompanionTeam.Configure(file);}
+            if(mapped)File.Delete(file);
+            LocalCompanionTeam.Configure(file);
         }
     }
 }

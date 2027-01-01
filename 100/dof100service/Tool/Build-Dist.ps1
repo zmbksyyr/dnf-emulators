@@ -140,9 +140,9 @@ if(Test-Path -LiteralPath $pvfSrc){
 }
 $companionHash=[IO.File]::ReadAllText((Join-Path $dist 'Server\Data\Pvf\CompanionMaps.json.sha256')).Trim()
 if(!(Test-Path -LiteralPath $pvfDst)){
-    Write-Host "  使用智能队友时，客户端和服务端需使用同一份 Script.pvf，SHA256 为 $companionHash"
+    Write-Host '  城镇随行可用现有客户端的 Script.pvf，无需额外安装队友资源。'
 }elseif((Get-FileHash -LiteralPath $pvfDst -Algorithm SHA256).Hash -ne $companionHash){
-    Write-Warning "智能队友不可用。请同步客户端和服务端的配套 Script.pvf（SHA256 $companionHash），或部署自建 PVF 的配套映射。"
+    Write-Host '  当前 PVF 支持城镇假人、邀请和随行。副本映射不匹配，不启用队友出战。'
 }else{ Write-Host '  智能队友地图指纹与服务端 Script.pvf 匹配。' }
 # 网页 GM 前端：服务端按 <root>\GmWeb 加载，所以放进 dist\Server\GmWeb（先镜像服务端时 /MIR 会删掉它，这里再补上）
 & robocopy (Join-Path $Root 'Server\GmWeb') (Join-Path $dist 'Server\GmWeb') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null

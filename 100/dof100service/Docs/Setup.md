@@ -28,7 +28,7 @@ Data/
     CompanionMaps.json.sha256
 ```
 
-上述布局中 Script.pvf 由用户在本地补齐，其余五项资源及清单随 Git 提供。启用智能队友时，客户端和服务端必须使用与 `CompanionMaps.json.sha256` 匹配的 [PVF](BundledResources.md)。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets-02.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中 Script.pvf 由用户在本地补齐，其余五项资源及清单随 Git 提供。城镇假人可沿用原版 PVF。启用自定义队友副本出战时，客户端和服务端须使用与 `CompanionMaps.json.sha256` 匹配的 [PVF](BundledResources.md)。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空并记录实际SHA256，以及三个默认配套输入的大小与SHA256；可在本机配置`Resources:PvfSha256`固定本次部署的期望摘要。若配置`Gameplay:ClientDirectory`，同时检查两端PVF大小与SHA256一致。实际Host启动也在打开玩家库和监听端口前独立检查这些条件；未配置客户端目录的独立服务端仍可运行。参考资源身份及条目哈希见[特殊资产](Modules/SpecialAssets-02.md#配套资源身份与启动检查)。高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 

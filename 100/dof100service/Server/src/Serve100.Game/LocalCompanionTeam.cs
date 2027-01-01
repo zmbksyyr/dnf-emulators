@@ -16,24 +16,25 @@ public sealed record LocalCompanionTeam(ImmutableDictionary<(byte X,byte Y,uint 
     // 阵亡队友没有怪物击杀收据，不能写入结算校验用的 run.DeadActors。
     public ImmutableHashSet<ushort> Fallen { get; init; }=ImmutableHashSet<ushort>.Empty;
     private static FrozenDictionary<uint,LocalCompanionMap> _maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;
+    // 副本出战需要 N29 地图别名和 AIC 槽位；城镇随行不依赖这些资源。
     public static bool Available=>_maps.Count!=0;
     public static string? Configure(string path,string? pvfHash=null)
     {
         _maps=FrozenDictionary<uint,LocalCompanionMap>.Empty;
-        if(!File.Exists(path))return "智能队友未启用，请将 CompanionMaps.json 和对应的 .sha256 文件放到服务端 Script.pvf 旁。";
+        if(!File.Exists(path))return "智能队友仅在城镇随行，未找到副本映射 CompanionMaps.json。";
         if(pvfHash!=null)
         {
-            if(!File.Exists(path+".sha256"))return "智能队友未启用，缺少 CompanionMaps.json.sha256，请补齐配套地图文件。";
+            if(!File.Exists(path+".sha256"))return "智能队友仅在城镇随行，缺少副本映射指纹 CompanionMaps.json.sha256。";
             string expected=File.ReadAllText(path+".sha256").Trim();
             if(!pvfHash.Equals(expected,StringComparison.OrdinalIgnoreCase))
-                return $"智能队友未启用，地图与 Script.pvf 不匹配。请同步客户端和服务端的配套资源，要求 PVF SHA256 为 {expected}，当前为 {pvfHash}。";
+                return $"智能队友仅在城镇随行，副本映射与 Script.pvf 不匹配。映射对应 {expected}，当前为 {pvfHash}。";
         }
         var rows=JsonSerializer.Deserialize<Dictionary<uint,LocalCompanionMap>>(File.ReadAllBytes(path))!;
         if(rows.Any(r=>r.Key==0||r.Value.Alias<460000000||r.Value.First>61)||
             rows.Values.Select(r=>r.Alias).Distinct().Count()!=rows.Count)
             throw new InvalidDataException("智能队友地图编号或位置无效");
         _maps=rows.ToFrozenDictionary();
-        return Available?null:"智能队友未启用，CompanionMaps.json 没有地图记录。";
+        return Available?null:"智能队友仅在城镇随行，CompanionMaps.json 没有副本地图记录。";
     }
 
     public static bool Healer(byte job,byte grow)=>(job,grow&15) is (14,1) or (4,1) or (3,5);
