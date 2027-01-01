@@ -1,0 +1,3 @@
+package notice
+
+const credit = "fc47667afa0fa2a9433a96575ec18abe97eb1fbccf42437705593120ba6f339212bc1fba5fb8bdd055021a"

@@ -1,0 +1,21 @@
+{
+  "version": "mo90-local-1",
+  "shards": [
+    {"id": "1", "group_id": "mo90-local", "state": "open"}
+  ],
+  "groups": [
+    {"id": "mo90-local", "service": "dnfbridge", "shards": ["1"], "state": "open"}
+  ],
+  "routes": [
+    {
+      "feature": "dnf_repository",
+      "shard_id": "1",
+      "group_id": "mo90-local",
+      "state": "open",
+      "meta": {
+        "dnf.repository.read_database": "mo90_local",
+        "dnf.repository.write_database": "mo90_local"
+      }
+    }
+  ]
+}

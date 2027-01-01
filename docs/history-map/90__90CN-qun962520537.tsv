@@ -1,0 +1,11 @@
+# upstream: https://github.com/MoKE-S/90CN-qun962520537.git
+# rewritten_to: 90/90CN-qun962520537/
+# command: git filter-repo --strip-blobs-bigger-than 20M --to-subdirectory-filter 90/90CN-qun962520537 --force
+# note: new=0000000000000000000000000000000000000000 means the commit became empty after stripping blobs >20MB and was dropped
+old                                      new
+96b6688a2d5a97dfa10aa5b32c7d5cc31698b70b 6e17d36e57743349b56a3d0a3ba90d76fa5449b8
+976f035165471d21e12569d25f35e6c32f666f6a 1ce4b6fcf7a832b81156dbf93d16a29930f3dffe
+b1a07e2e95e52e7e2353a47201dbf5ba5c363353 d0a858e9de85aec101877b267ba47f894e6563cc
+c046b7b14c78d5dcf409de6d652ca1ca625899ec 57678ff7cdcfe29fc80fec166d8f6d3f07e9c48a
+e41aedb9c1d76bc0427f6046801c8c2f28f3c1ac f159d1e68a3404e072a4257d3abb1984e0fe3d9d
+e46ea8a4e0d798f7ea5f9ad2c0eb2ff495a9c902 bfd4fb07cbb88e80d106ab859fefd741b3f1b12c

@@ -1,0 +1,13 @@
+# run-game.sh 在私有工作目录生成副本，追加 mysql_dsn。
+[repository]
+enabled = true
+shard_id = "1"
+# 仓储会自动加下划线，最终表名是 dnf_accounts、dnf_characters 等。
+table_prefix = "dnf"
+auto_create_schema = true
+create_databases = false
+csharp_legacy_schema = false
+redis_enabled = false
+mysql_max_open_conns = 32
+mysql_max_idle_conns = 8
+mysql_conn_max_lifetime_seconds = 300

@@ -1,0 +1,5 @@
+* -text
+*.sh text eol=lf
+*.bin binary
+*.ico binary
+*.woff2 binary

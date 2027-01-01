@@ -1,0 +1,13 @@
+{
+  "ServerProfile": "s5a3",
+  "ApiUrl": "https://203.0.113.10:18084",
+  "CertificateSha256": "",
+  "UpdatePublicKey": "",
+  "SettingsUrl": "https://203.0.113.10:18084/launcher/settings.json",
+  "GameHost": "203.0.113.10",
+  "BootstrapPort": 17001,
+  "ExeSha256": "",
+  "PvfSha256": "",
+  "DefaultClientDirectory": "",
+  "ChannelServerId": 0
+}
