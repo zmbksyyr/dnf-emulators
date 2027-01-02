@@ -195,6 +195,9 @@ public static partial class Client110DungeonModule
             {
                 case 15:
                     await SendReplyAsync(context, 15, packet.Sequence, Client110DungeonPackets.SelectRejected(4), token);
+                    if (outcome.Rejection == LocalDungeonRejection.ContentPhaseLocked && !string.IsNullOrWhiteSpace(outcome.Reason))
+                        await SendNoticeAsync(context, LocalServerNoticePackets.Opcode, packet.Sequence,
+                            LocalServerNoticePackets.Announcement(outcome.Reason), token);
                     break;
                 case 16:
                     byte[] rejectBody = outcome.Rejection switch

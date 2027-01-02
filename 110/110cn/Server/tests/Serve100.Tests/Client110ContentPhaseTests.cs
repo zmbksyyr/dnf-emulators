@@ -14,6 +14,7 @@ internal static class Client110ContentPhaseTests
         yield return ("ContentPhase parse, max levels and options validation", ParseAndOptionsValidation);
         yield return ("ContentPhase filters 110CN channels per phase and includes EvildomWar ch54 within 32 limit", ChannelsFilteredPerPhase);
         yield return ("ContentPhase enforces dungeon and quest gates across all 5 phases", DungeonAndQuestGates);
+        yield return ("ContentPhase hides C15 selector permissions and blocks C36/teleport high-phase towns", SelectorAndTownTeleportBlocking);
         yield return ("ContentPhase converges festival events and disables Seria 521", FestivalEventsAndSeriaDisabled);
         yield return ("ContentPhase phase_checkin_110 drives Cap95 and Cap100 auto daily mail and milestones", PhaseCheckinAutoMail);
         yield return ("ContentPhase Cap95 progression cap and EvildomWar 110CN N1661 wire/PVF compatibility", ProgressionCap95AndEvildom110);
@@ -59,6 +60,8 @@ internal static class Client110ContentPhaseTests
         var ids95 = cap95.Entries.Select(e => e.Id).ToHashSet();
         Assert(ids95.Contains(32) && ids95.Contains(45) && ids95.Contains(50) && ids95.Contains(52) && ids95.Contains(54),
             "Cap95 must publish Luke(32), Fiendwar(45), Prey(50), Wuling(52), EvildomWar(54)");
+        Assert(!ids95.Contains(16), "Cap95 must hide 110-cap Wahrheit(16) region channel");
+        Assert(cap95.Entries.Single(e => e.Id == 19).Name == "艾尔文防线", "Cap95 must rename channel 19 to 艾尔文防线");
         Assert(!ids95.Contains(23) && !ids95.Contains(63) && !ids95.Contains(67) && !ids95.Contains(69) && !ids95.Contains(72) && !ids95.Contains(73) && !ids95.Contains(76),
             "Cap95 must hide 100-cap special/raid channels");
         Assert(!ids95.Contains(80) && !ids95.Contains(81) && !ids95.Contains(82) && !ids95.Contains(83) && !ids95.Contains(84) && !ids95.Contains(87) && !ids95.Contains(88) && !ids95.Contains(91),
@@ -67,14 +70,16 @@ internal static class Client110ContentPhaseTests
 
         var cap100 = LocalChannelCatalog.Read(scriptPath, includeOculus: true, includeSpecialLobbies: true, includeRaids: true, includeClient110: true, contentPhase: LocalContentPhase.Cap100);
         var ids100 = cap100.Entries.Select(e => e.Id).ToHashSet();
+        Assert(!ids100.Contains(16) && cap100.Entries.Single(e => e.Id == 19).Name == "艾尔文防线",
+            "Cap100 must still hide Wahrheit(16) and display channel 19 as 艾尔文防线");
         Assert(ids100.Contains(54) && ids100.Contains(23) && ids100.Contains(63) && ids100.Contains(67) && ids100.Contains(69) && ids100.Contains(72) && ids100.Contains(73) && ids100.Contains(76),
             "Cap100 must publish 100-cap channels plus EvildomWar(54)");
         Assert(!ids100.Contains(80) && !ids100.Contains(81) && !ids100.Contains(82), "Cap100 must hide 110 channels");
 
         var cap110Basic = LocalChannelCatalog.Read(scriptPath, includeOculus: true, includeSpecialLobbies: true, includeRaids: true, includeClient110: true, contentPhase: LocalContentPhase.Cap110Basic);
         var idsBasic = cap110Basic.Entries.Select(e => e.Id).ToHashSet();
-        Assert(idsBasic.Contains(80) && !idsBasic.Contains(81) && !idsBasic.Contains(82) && !idsBasic.Contains(83) && !idsBasic.Contains(84) && !idsBasic.Contains(88) && !idsBasic.Contains(91),
-            "Cap110Basic must unlock Noblesse(80) only");
+        Assert(idsBasic.Contains(16) && idsBasic.Contains(80) && !idsBasic.Contains(81) && !idsBasic.Contains(82) && !idsBasic.Contains(83) && !idsBasic.Contains(84) && !idsBasic.Contains(88) && !idsBasic.Contains(91),
+            "Cap110Basic must unlock Wahrheit(16) and Noblesse(80) only");
 
         var cap110Legion = LocalChannelCatalog.Read(scriptPath, includeOculus: true, includeSpecialLobbies: true, includeRaids: true, includeClient110: true, contentPhase: LocalContentPhase.Cap110Legion);
         var idsLegion = cap110Legion.Entries.Select(e => e.Id).ToHashSet();
@@ -85,8 +90,9 @@ internal static class Client110ContentPhaseTests
 
         var cap110Full = LocalChannelCatalog.Read(scriptPath, includeOculus: true, includeSpecialLobbies: true, includeRaids: true, includeClient110: true, contentPhase: LocalContentPhase.Cap110Full);
         var idsFull = cap110Full.Entries.Select(e => e.Id).ToHashSet();
-        Assert(idsFull.Contains(54) && idsFull.Contains(82) && idsFull.Contains(87) && idsFull.Contains(91),
-            "Cap110Full must retain EvildomWar(54) and unlock Bakal/UnknownForest/Dusky");
+        Assert(idsFull.Contains(16) && idsFull.Contains(54) && idsFull.Contains(82) && idsFull.Contains(87) && idsFull.Contains(91),
+            "Cap110Full must retain EvildomWar(54) and unlock Wahrheit/Bakal/UnknownForest/Dusky");
+        Assert(cap110Full.Entries.Single(e => e.Id == 19).Name == "神界", "Cap110Full must restore channel 19 name to 神界");
         Assert(cap110Full.Entries.Count <= 32, $"Cap110Full channel count {cap110Full.Entries.Count} must stay <= 32");
 
         var srvOptions = new ServerOptions { Client110BridgeEnabled = true, GamePort = 28019 };
@@ -136,6 +142,34 @@ internal static class Client110ContentPhaseTests
         Assert(!LocalContentPhaseRules.IsQuestAllowed(LocalContentPhase.Cap95, q100, 95), "Cap95 blocks lv100 quest");
         Assert(LocalContentPhaseRules.IsQuestAllowed(LocalContentPhase.Cap100, q3rd, 100), "Cap100 allows 3rd awakening quest");
         Assert(LocalContentPhaseRules.IsQuestAllowed(LocalContentPhase.Cap100, q100, 100), "Cap100 allows lv100 quest");
+        return Task.CompletedTask;
+    }
+
+    private static Task SelectorAndTownTeleportBlocking()
+    {
+        // 城镇阶段裁决覆盖全部 5 档边界
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 38, out _), "Cap95 allows Elvengard(38)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 54, out _), "Cap95 allows Harlem(54)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 68, out _), "Cap95 allows EvildomWar(68)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 117, out _), "Cap95 allows Wuling(117)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 76, out string? r76) && r76!.Contains("100级版本"), "Cap95 blocks Airship(76)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 80, out _), "Cap95 blocks ChestTown(80)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 125, out _), "Cap95 blocks Weiyang(125)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 139, out string? r139) && r139!.Contains("110级初期版本"), "Cap95 blocks Wahrheit(139)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap95, 168, out string? r168) && r168!.Contains("110级完整版本"), "Cap95 blocks CheongYeon(168)");
+
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap100, 76, out _), "Cap100 allows Airship(76)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap100, 80, out _), "Cap100 allows ChestTown(80)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap100, 137, out _), "Cap100 blocks Herring(137)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap110Basic, 139, out _), "Cap110Basic allows Wahrheit(139)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap110Basic, 146, out _), "Cap110Basic blocks Ispins(146)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap110Legion, 146, out _), "Cap110Legion allows Ispins(146)");
+        Assert(!LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap110Legion, 168, out _), "Cap110Legion blocks CheongYeon(168)");
+        Assert(LocalContentPhaseRules.IsTownAllowed(LocalContentPhase.Cap110Full, 168, out _), "Cap110Full allows CheongYeon(168)");
+
+        // Teleport 拒绝提示原样透传中文阶段公告
+        Assert(LocalTeleportModule.Failure(LocalTeleportStatus.Rejected, r76) == r76,
+            "LocalTeleportModule.Failure must pass through phase lock announcement");
         return Task.CompletedTask;
     }
 

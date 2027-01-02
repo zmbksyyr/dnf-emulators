@@ -100,8 +100,8 @@ public static class LocalContentPhaseRules
         82 or 87 or 91 or 17 => LocalContentPhase.Cap110Full,
         // Phase 4 (110 军团版): 伊斯大陆(81)、机械崛起：开战(83)、次元回廊(84)、代号：盖波加(88)
         81 or 83 or 84 or 88 => LocalContentPhase.Cap110Legion,
-        // Phase 3 (110 初期版): 贵族机要(80)
-        80 => LocalContentPhase.Cap110Basic,
+        // Phase 3 (110 初期版): 瓦哈伊特地区(16)、贵族机要(80)
+        16 or 80 => LocalContentPhase.Cap110Basic,
         // Phase 2 (100 级版): 安徒恩Lv100(23)、洞察(63)、希洛克(67/68)、未央(69)、冥域(71)、流放(72)、黑鸦(73)、启示(74)、永恒(75)、奥兹玛(76/78)
         23 or 63 or 67 or 68 or 69 or 71 or 72 or 73 or 74 or 75 or 76 or 78 => LocalContentPhase.Cap100,
         // 其余（普通地区、交易、决斗、卢克32、超时空45、普雷50、五陵52、魔界大战54）在 Phase 1 (Cap95) 即可开放
@@ -110,6 +110,31 @@ public static class LocalContentPhaseRules
 
     public static bool IsChannelAllowed(LocalContentPhase phase, ushort channelId)
         => phase >= RequiredPhaseForChannel(channelId);
+
+    public static LocalContentPhase RequiredPhaseForTown(ushort townId) => townId switch
+    {
+        // Phase 5 (110 完整版 / 神界): 巴卡尔化天门、记忆图书馆、晴烟、晴烟飞艇/圣者之鸣号、均衡仲裁者、白云溪谷、幽暗岛、监视者村庄、未知之林
+        152 or 157 or 166 or 168 or 169 or 174 or 175 or 177 or 178 or 181 or 182 or 183 => LocalContentPhase.Cap110Full,
+        // Phase 4 (110 军团版): 伊斯大陆、临时营地、次元回廊、机械崛起开战、盖波加巴斯提恩
+        146 or 156 or 160 or 161 or 170 or 176 => LocalContentPhase.Cap110Legion,
+        // Phase 3 (110 初期版): 西陵诸岛、瓦哈伊特、纳门洛斯、贵族机要、圣域边界、地下城与生活小镇、风暴逆鳞
+        137 or 139 or 140 or 141 or 143 or 150 or 162 => LocalContentPhase.Cap110Basic,
+        // Phase 2 (100 级版): 永恒大陆、比拉谢尔、艾尔罗斯、切斯特、洞察、希洛克、黑鸦、雷米迪亚、夏特利、奥兹玛、未央幻境
+        47 or 76 or 78 or 79 or 80 or 81 or 83 or 85 or 89 or 92 or 93 or 94 or 97 or 98 or 125 or 126 => LocalContentPhase.Cap100,
+        _ => LocalContentPhase.Cap95
+    };
+
+    public static bool IsTownAllowed(LocalContentPhase phase, ushort townId, out string? reason)
+    {
+        var required = RequiredPhaseForTown(townId);
+        if (phase >= required)
+        {
+            reason = null;
+            return true;
+        }
+        reason = $"当前服务器处于【{DisplayName(phase)}】，该区域将于【{DisplayName(required)}】开放。";
+        return false;
+    }
 
     public static LocalContentPhase RequiredPhaseForDungeon(int gate, uint dungeonId, byte minimumLevel = 0)
     {
