@@ -39,6 +39,12 @@ fn v50_borderline_preflight_checks_native_channel_party_task_and_tiers_without_w
     let mut client = ClientSession::new(11, 33102);
     client.session = login(&app, 11, 1).0;
     let character = client.session.selected.unwrap();
+    let channel_eligible = |app: &App, client: &ClientSession| -> Result<bool> {
+        let snapshot = app.entrance_snapshot(&client.session)?.context("缺少当前角色")?;
+        let entry = app.resources.borderline_admission.as_ref().context("缺少原生入口")?;
+        Ok(entry.meets_channel_conditions(snapshot.role.level, &snapshot.quests.completed, snapshot.fame))
+    };
+    assert!(!channel_eligible(&app, &client)?);
     client.session.loc = wire::town::Location::new(199, 1, 0, 0);
     assert_eq!(client.borderline_preflight(&app, 2)?, None);
     client.session.channel = 95;
@@ -54,7 +60,31 @@ fn v50_borderline_preflight_checks_native_channel_party_task_and_tiers_without_w
         p.claimed = true;
         Ok(())
     })?;
-    assert_eq!(client.borderline_preflight(&app, 2)?, None);
+    // 频道条件可供已有资源读取；当前地理位置及未交入队任务不改变频道资格。
+    let (checked, writes) = store::observe_writes(|| -> Result<()> {
+        for (channel, town, area) in [(11, 162, 1), (95, 199, 0), (95, 199, 1), (95, 199, 2)] {
+            client.session.channel = channel;
+            client.session.loc = wire::town::Location::new(town, area, 0, 0);
+            assert!(channel_eligible(&app, &client)?);
+            assert_eq!(client.borderline_preflight(&app, 0)?, None);
+            let routes = app.solo_routes_here(&client.session, None);
+            assert!(routes.iter().all(|route| route.id != 100003694));
+            if channel == 11 {
+                assert!(routes.iter().any(|route| route.id == 100003221));
+            }
+        }
+        Ok(())
+    });
+    checked?;
+    assert_eq!((writes.commits, writes.rollbacks, writes.failures), (0, 0, 0));
+    app.resources.catalog.fame = 44871;
+    client.session.epic_fame_floor = 55034;
+    assert_eq!(app.town_entry(character)?.fame, 44871);
+    assert!(!channel_eligible(&app, &client)?);
+    app.resources.catalog.fame = 44872;
+    assert!(channel_eligible(&app, &client)?);
+    app.resources.catalog.fame = 55034;
+    client.session.loc = wire::town::Location::new(199, 1, 0, 0);
     app.db.record_progress(character, join_quest, |p| {
         p.claimed = true;
         Ok(())
@@ -123,6 +153,7 @@ fn v50_borderline_preflight_checks_native_channel_party_task_and_tiers_without_w
         Ok(())
     })?;
     assert_eq!(client.session.level(), Some(110));
+    assert!(!channel_eligible(&app, &client)?);
     assert_eq!(client.borderline_preflight(&app, 2)?, None);
     other.session.instance = None;
     assert!(other.borderline_preflight(&app, 2).is_err());

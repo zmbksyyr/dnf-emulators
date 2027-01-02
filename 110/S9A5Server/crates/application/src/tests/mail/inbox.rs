@@ -1,3 +1,6 @@
+mod mixed;
+mod scenes;
+
 use crate::{App, Config, MailAttachment, MailDraft, MailGift, tests::login};
 use anyhow::Result;
 use game::inventory::{AssetRepository, BAG_EQUIPMENT_PAGE};
@@ -194,6 +197,11 @@ fn mailbox_full_bag_rejects_the_batch_then_retries_exact_keys() -> Result<()> {
     assert_eq!(result, [mailbox::extract_full_bag()]);
     assert_eq!(app.assets(2)?, before);
     assert_eq!(app.db.mailbox(2, NOW)?, initial);
+    s.scene = crate::session::Scene::Solo;
+    let result = app.dispatch(&mut s, EXTRACT, &body, NOW)?;
+    assert_eq!(result, [mailbox::extract_full_bag()]);
+    assert_eq!(app.assets(2)?, before);
+    assert_eq!(app.db.mailbox(2, NOW)?, initial);
     let freed = app.db.edit_assets(2, before.revision, |assets, _| {
         let slot = assets
             .items
@@ -210,7 +218,11 @@ fn mailbox_full_bag_rejects_the_batch_then_retries_exact_keys() -> Result<()> {
     assert_eq!(result[1].id, 14);
     assert_eq!(u16at(&result[1].body, 1)?, 2);
     assert_eq!(result[3], mailbox::alarm(0)?);
-    assert_eq!(app.assets(2)?.revision, freed.revision + 1);
+    let saved = app.assets(2)?;
+    assert_eq!(saved.revision, freed.revision + 1);
+    assert!(app.dispatch(&mut s, EXTRACT, &body, NOW + 1).is_err());
+    assert_eq!(app.assets(2)?, saved);
+    assert_eq!(s.scene, crate::session::Scene::Solo);
     Ok(())
 }
 
@@ -740,5 +752,232 @@ fn mailbox_native_consumable_preview_and_absolute_inventory_row() -> Result<()> 
             .quantity,
         50
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT 指向本版原生资源"]
+fn mailbox_native_single_gifts_preview_batch_capacity_retry_and_deduplication() -> Result<()> {
+    use anyhow::Context;
+    use game::inventory::{BAG_CONSUMABLE_SLOTS, Container};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Default::default()
+    })?;
+    let catalog = &app.resources.items;
+    let gifts = [10326646, 10325827, 10325826].map(|template| MailGift { template, quantity: 1 });
+    for gift in gifts {
+        let definition = catalog.get(gift.template)?;
+        assert_eq!(definition.max_stack, 1);
+        assert!(matches!(definition.bag_page, Some(resources::items::BagPage::Consumables)));
+        assert!(definition.system_mail_stack(1));
+        assert!(!definition.system_mail_stack(2));
+        assert!(!definition.transferable_stack());
+        assert!(!definition.mailable_equipment());
+        assert!(!definition.is_shortcut_consumable());
+        assert!(definition.use_recipe.is_none());
+    }
+    let filler = catalog.get(gifts[0].template)?;
+    let almost_full = app.db.edit_assets(2, app.db.asset_revision(2)?, |assets, _| {
+        let used = assets.items.iter().filter(|item| {
+            item.position.container == Container::Bag
+                && BAG_CONSUMABLE_SLOTS.contains(&item.position.slot)
+        }).count();
+        assets.grant(filler, u32::try_from(BAG_CONSUMABLE_SLOTS.len() - used - 1)?, Value::Null)
+    })?;
+    let d = draft("native-single-gifts")?;
+    let invalid = MailGift { quantity: 2, ..gifts[0] };
+    assert!(app.deliver_system_letter(&d, &[invalid], NOW).is_err());
+    assert!(app.db.mailbox(2, NOW)?.is_empty());
+    assert!(app.deliver_system_letter(&d, &gifts, NOW)?);
+    assert!(!app.deliver_system_letter(&d, &gifts, NOW + 1)?);
+
+    let (mut session, login_packets) = login(&app, 11, 1);
+    assert!(login_packets.contains(&mailbox::alarm(1)?));
+    let opened = app.dispatch(&mut session, OPEN, &[0], NOW)?;
+    let list = &opened[1].body;
+    assert_eq!(opened[1].id, mailbox::LIST);
+    assert_eq!(list[..2], [3, 0]);
+    let initial = app.db.mailbox(2, NOW)?;
+    let letter = &initial[0];
+    assert_eq!(initial.len(), 1);
+    assert_eq!(letter.attachments.len(), 3);
+    let keys: Vec<_> = letter.attachments.iter().map(|attachment| attachment.key).collect();
+    let mut previews = BTreeMap::new();
+    for i in 0..3 {
+        let start = 2 + i * (256 + d.sender_name.len());
+        let core_start = start + 16 + d.sender_name.len() + 24;
+        let core = &list[core_start..core_start + 203];
+        let key = u64::from_le_bytes(list[start..start + 8].try_into()?);
+        assert!(keys.contains(&key));
+        assert_eq!(u16at(core, 0)?, 0);
+        let template = u32at(core, 2)?;
+        assert!(gifts.iter().any(|gift| gift.template == template));
+        assert_eq!(u32at(core, 6)?, 1);
+        assert!(core[10..].iter().all(|&byte| byte == 0));
+        assert!(previews.insert(template, core[2..].to_vec()).is_none());
+    }
+    let body = request(EXTRACT, &keys);
+    assert_eq!(app.dispatch(&mut session, EXTRACT, &body, NOW)?, [mailbox::extract_full_bag()]);
+    assert_eq!(app.assets(2)?, almost_full);
+    assert_eq!(app.db.mailbox(2, NOW)?, initial);
+
+    let freed = app.db.edit_assets(2, almost_full.revision, |assets, _| {
+        for _ in 0..2 {
+            let index = assets.items.iter().position(|item| item.template == filler.template).unwrap();
+            assets.take(index, 1)?;
+        }
+        Ok(())
+    })?;
+    let result = app.dispatch(&mut session, EXTRACT, &body, NOW + 1)?;
+    let pairs: Vec<_> = keys.iter().map(|&key| (letter.key, key)).collect();
+    assert_eq!(result[0], mailbox::extract_ack(&pairs)?);
+    assert_eq!(result[1].id, 14);
+    assert_eq!(u16at(&result[1].body, 1)?, 3);
+    assert_eq!(result[1].body.len(), 3 + 3 * 203);
+    let mut slots = BTreeSet::new();
+    for row in result[1].body[3..].chunks_exact(203) {
+        let slot = u16at(row, 0)?;
+        assert!((65..=120).contains(&slot));
+        assert!(slots.insert(slot));
+        let preview = previews.remove(&u32at(row, 2)?).unwrap();
+        assert_eq!(preview.as_slice(), &row[2..]);
+    }
+    assert!(previews.is_empty());
+    assert_eq!(result[3], mailbox::alarm(0)?);
+
+    let after = app.assets(2)?;
+    assert_eq!(after.revision, freed.revision + 1);
+    assert_eq!(after.gold, freed.gold);
+    let added: Vec<_> = after.items.iter().filter(|item| {
+        !freed.items.iter().any(|old| old.identity() == item.identity())
+    }).collect();
+    assert_eq!(added.len(), 3);
+    for gift in gifts {
+        let item = added.iter().find(|item| item.template == gift.template).unwrap();
+        assert_eq!(item.quantity, 1);
+        assert!(item.metadata.is_null());
+        assert_eq!(item.position.container, Container::Bag);
+        assert!(BAG_CONSUMABLE_SLOTS.contains(&item.position.slot));
+        assert!(after.offer_mail(catalog, item.position.slot, 1, NOW + 1).is_err());
+        assert!(after.offer_stack(catalog, item.position.slot, 1, NOW + 1).is_err());
+    }
+    let claimed = app.db.mailbox(2, NOW + 1)?;
+    assert!(claimed[0].attachments.is_empty());
+    assert!(app.dispatch(&mut session, EXTRACT, &body, NOW + 2).is_err());
+    assert!(!app.deliver_system_letter(&d, &gifts, NOW + 2)?);
+    assert_eq!(app.assets(2)?, after);
+    assert_eq!(app.db.mailbox(2, NOW + 2)?, claimed);
+
+    // 旧的独立系统附件入口也只能发放单件，背包满时沿用同一来源重试。
+    let legacy = MailAttachment { template: gifts[0].template, quantity: 1, expires_at: NOW + 60 };
+    let legacy_source = "native-single-legacy";
+    assert!(app.deliver_system_mail(2, legacy_source, MailAttachment { quantity: 2, ..legacy }, NOW + 3).is_err());
+    assert!(app.deliver_system_mail(2, legacy_source, legacy, NOW + 3)?);
+    assert!(!app.deliver_system_mail(2, legacy_source, legacy, NOW + 4)?);
+    assert!(app.claim_system_mail(2, legacy_source, NOW + 4).is_err());
+    assert_eq!(app.assets(2)?, after);
+    assert_eq!(app.pending_system_mail(2, NOW + 4)?, vec![(legacy_source.to_owned(), legacy)]);
+    let vacant = app.db.edit_assets(2, after.revision, |assets, _| {
+        let index = assets.items.iter().position(|item| item.template == legacy.template).unwrap();
+        assets.take(index, 1)
+    })?;
+    let received = app.claim_system_mail(2, legacy_source, NOW + 5)?;
+    let item = received.items.iter().find(|item| !vacant.items.iter().any(|old| old.identity() == item.identity())).unwrap();
+    assert_eq!((item.template, item.quantity), (legacy.template, 1));
+    assert!(item.metadata.is_null() && BAG_CONSUMABLE_SLOTS.contains(&item.position.slot));
+    assert!(app.pending_system_mail(2, NOW + 5)?.is_empty());
+    assert!(app.claim_system_mail(2, legacy_source, NOW + 6).is_err());
+    assert!(!app.deliver_system_mail(2, legacy_source, legacy, NOW + 6)?);
+    assert_eq!(app.assets(2)?, received);
+    Ok(())
+}
+
+#[test]
+fn mailbox_saved_single_gift_without_current_permission_keeps_other_letters_usable() -> Result<()> {
+    use store::mailbox::Contents;
+    let mut app = inbox(&Config { database: ":memory:".into(), ..Default::default() })?;
+    // 合成曾经已合法登记、当前仍有相同展示定义但失去新投递/领取许可的物品。
+    app.resources.items.append_debug_items(br#"[{"template":10326646,"name":"Gift","max_stack":1,
+        "client_material":10326646,"bag_page":"consumables"}]"#)?;
+    let gift = MailGift { template: 10326646, quantity: 1 };
+    let definition = app.resources.items.get(gift.template)?;
+    assert!(definition.system_mail_single_gift_shape(1) && !definition.system_mail_stack(1));
+    let old = draft("historic-single-gift")?;
+    assert!(app.deliver_system_letter(&old, &[gift], NOW).is_err());
+    assert!(app.db.mailbox(2, NOW)?.is_empty());
+    assert!(app.db.deliver_letter(&old, &[gift], NOW)?);
+    assert!(!app.deliver_system_letter(&old, &[gift], NOW)?);
+    let ordinary = draft("ordinary-after-restriction")?;
+    assert!(app.deliver_system_letter(&ordinary, &[INK], NOW)?);
+    let (mut session, _) = login(&app, 11, 1);
+    let opened = app.dispatch(&mut session, OPEN, &[0], NOW)?;
+    let list = &opened[1].body;
+    assert_eq!(opened[1].id, mailbox::LIST);
+    assert_eq!(list[..2], [2, 0]);
+    let initial = app.db.mailbox(2, NOW)?;
+    let key_for = |gift: MailGift| initial.iter().flat_map(|letter| &letter.attachments)
+        .find(|part| matches!(&part.contents, Contents::Grant(saved) if *saved == gift)).unwrap().key;
+    let old_key = key_for(gift);
+    let ordinary_key = key_for(INK);
+    let row = (0..2).map(|index| 2 + index * (256 + old.sender_name.len()))
+        .find(|&start| u64::from_le_bytes(list[start..start + 8].try_into().unwrap()) == old_key).unwrap();
+    let start = row + 16 + old.sender_name.len() + 24;
+    let core = &list[start..start + 203];
+    assert_eq!((u32at(core, 2)?, u32at(core, 6)?), (gift.template, 1));
+    assert!(core[10..].iter().all(|&byte| byte == 0));
+
+    let before = app.assets(2)?;
+    for keys in [vec![old_key], vec![ordinary_key, old_key]] {
+        assert!(app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &keys), NOW).is_err());
+        assert_eq!(app.assets(2)?, before);
+        assert_eq!(app.db.mailbox(2, NOW)?, initial);
+    }
+    let result = app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &[ordinary_key]), NOW)?;
+    let refreshed = result.iter().find(|p| p.id == mailbox::LIST).unwrap();
+    assert_eq!(refreshed.body[..2], [1, 0]);
+    assert_eq!(u64::from_le_bytes(refreshed.body[2..10].try_into()?), old_key);
+    let after = app.assets(2)?;
+    assert_eq!(after.items.iter().filter(|item| item.template == INK.template).map(|item| item.quantity).sum::<u32>(), INK.quantity);
+    assert!(!after.items.iter().any(|item| item.template == gift.template));
+    let saved = app.db.mailbox(2, NOW)?;
+    assert_eq!(saved.iter().flat_map(|letter| &letter.attachments).map(|part| part.key).collect::<Vec<_>>(), vec![old_key]);
+    assert!(app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &[old_key]), NOW + 1).is_err());
+    assert_eq!(app.assets(2)?, after);
+    assert_eq!(app.db.mailbox(2, NOW + 1)?, saved);
+    Ok(())
+}
+
+#[test]
+fn mailbox_known_single_gifts_cannot_fall_back_to_generic_stack_or_equipment() -> Result<()> {
+    let mut app = inbox(&Config { database: ":memory:".into(), ..Default::default() })?;
+    app.resources.items.append_debug_items(br#"[
+        {"template":10325827,"name":"Changed stack","max_stack":10,"client_material":10325827,"bag_page":"consumables"},
+        {"template":10325826,"name":"Changed equipment","max_stack":1,"equipment_slot":2,
+         "client_equipment":{"template":10325826,"durability":20}}
+    ]"#)?;
+    let gifts = [10325827, 10325826].map(|template| MailGift { template, quantity: 1 });
+    let draft = draft("historical-single-changed-shape")?;
+    let before = app.assets(2)?;
+    for gift in gifts {
+        assert!(app.deliver_system_letter(&draft, &[gift], NOW).is_err());
+        assert!(app.deliver_system_mail(2, "legacy-changed-shape", MailAttachment {
+            template: gift.template, quantity: 1, expires_at: NOW + 60,
+        }, NOW).is_err());
+    }
+    assert!(app.db.mailbox(2, NOW)?.is_empty());
+    assert!(app.db.deliver_letter(&draft, &gifts, NOW)?);
+    let (mut session, _) = login(&app, 11, 1);
+    let saved = app.db.mailbox(2, NOW)?;
+    let keys: Vec<_> = saved[0].attachments.iter().map(|part| part.key).collect();
+    assert!(app.dispatch(&mut session, OPEN, &[0], NOW).is_err());
+    assert!(app.dispatch(&mut session, EXTRACT, &request(EXTRACT, &keys), NOW).is_err());
+    assert_eq!(app.assets(2)?, before);
+    assert_eq!(app.db.mailbox(2, NOW)?, saved);
     Ok(())
 }

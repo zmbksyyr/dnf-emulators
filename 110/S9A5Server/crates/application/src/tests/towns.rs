@@ -490,6 +490,116 @@ fn v50_seria_room_returns_to_admitted_pvf_town() -> anyhow::Result<()> {
 }
 
 #[test]
+fn integrated_world_town_channels_are_distinct_from_special_channels() {
+    use crate::session::Session;
+    for channel in [11, 12, 13, 14, 15, 16, 17, 19] {
+        assert!(Session::new(channel, 33102).integrated_world_town_channel());
+    }
+    for channel in [18, 91, 92, 93, 94, 95] {
+        assert!(!Session::new(channel, 33102).integrated_world_town_channel());
+    }
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT"]
+fn v50_integrated_world_town_position_and_seria_return_keep_mode_boundaries() -> anyhow::Result<()> {
+    use game::quests::ProgressRepository;
+    use resources::{TownSpawn, quests::quest_progress_id};
+
+    let path = std::env::var_os("S9A5_PVF_INPUT").unwrap().into();
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig { path }),
+        ..Default::default()
+    })?;
+    let room = app.resources.catalog.starting_town.unwrap();
+    let warp = app.resources.town_shops.seria_warps[&39];
+    let origin = TownSpawn { x: warp.x - 11, y: warp.y + 7, ..warp };
+    let slot = 1;
+    let id = app.db.role_at_slot(slot)?.id;
+    app.db.change(id, |role| {
+        role.created = true;
+        role.last_town = Some(room);
+        Ok(())
+    })?;
+    app.db.record_progress(id, quest_progress_id(3156), |progress| {
+        progress.claimed = true;
+        Ok(())
+    })?;
+    let (mut s, _) = login(&app, 11, slot);
+    let (completed, active) = app.entry_quest_states(id)?;
+    assert!(app.resources.town_shops.allows_region((warp.town, warp.area), s.level().unwrap(), &completed, &active));
+    let move_town = |from: TownSpawn, to: TownSpawn| {
+        let mut body = [0; 25];
+        body[..4].copy_from_slice(&to.town.to_le_bytes());
+        body[4..8].copy_from_slice(&to.area.to_le_bytes());
+        body[8..10].copy_from_slice(&to.x.to_le_bytes());
+        body[10..12].copy_from_slice(&to.y.to_le_bytes());
+        body[13..17].copy_from_slice(&from.town.to_le_bytes());
+        body[17..19].copy_from_slice(&(from.area as u16).to_le_bytes());
+        body
+    };
+    let reselect = |s: &mut crate::session::Session, channel| {
+        // 只在应用夹具中选择已知普通世界类型，不新增连接或频道配置。
+        s.channel = channel;
+        dispatch(&app, s, 7, &[]);
+        dispatch(&app, s, 4, &slot.to_le_bytes());
+        dispatch(&app, s, 666, &[])
+    };
+    let mut expected = room;
+    for channel in [12, 13, 16, 17, 19] {
+        let entered = reselect(&mut s, channel);
+        assert_eq!(s.town_position(), Some(expected));
+        assert!(entered.contains(&s.loc.area_update(id)) && entered.contains(&s.loc.users(id)));
+        assert_eq!(app.db.get(id)?.last_town, Some(expected));
+        if expected == room {
+            let moved = dispatch(&app, &mut s, 36, &move_town(room, warp));
+            assert_eq!(moved[0], wire::a(36, [1]));
+            assert!(moved.contains(&s.loc.area_update(id)));
+            assert_eq!(app.db.get(id)?.last_town, Some(warp));
+        }
+        let mut walking = [0; 7];
+        walking[..2].copy_from_slice(&origin.x.to_le_bytes());
+        walking[2..4].copy_from_slice(&origin.y.to_le_bytes());
+        walking[4] = 3;
+        assert!(dispatch(&app, &mut s, 35, &walking).is_empty());
+        let mut stopped = [0; 13];
+        stopped[..4].copy_from_slice(&walking[..4]);
+        assert!(dispatch(&app, &mut s, 623, &stopped).is_empty());
+        assert_eq!(s.town_position(), Some(origin));
+        dispatch(&app, &mut s, 36, &move_town(origin, room));
+        assert_eq!(app.db.get(id)?.last_town, Some(room));
+        let returned = dispatch(&app, &mut s, 1418, &[]);
+        assert_eq!(returned[0], wire::a(1418, [1, 39, 0, 0, 0]));
+        assert_eq!(s.town_position(), Some(origin));
+        assert_eq!(app.db.get(id)?.last_town, Some(origin));
+        let stale = dispatch(&app, &mut s, 36, &move_town(room, warp));
+        assert!(stale.contains(&s.loc.area_update(id)) && stale.contains(&s.loc.users(id)));
+        assert_eq!(s.town_position(), Some(origin));
+        assert!(s.solo.is_none());
+        assert_eq!(app.db.get(id)?.last_town, Some(origin));
+        expected = origin;
+    }
+    let unknown = TownSpawn { town: u32::MAX, ..origin };
+    // 旧位置的兼容读回不能让缺少原生布局的候选写入普通世界落点。
+    let mut candidate = s.clone();
+    candidate.loc = wire::town::Location::new(unknown.town, unknown.area, unknown.x, unknown.y);
+    app.save_town_location(&s, &mut candidate, 36)?;
+    assert_eq!(app.db.get(id)?.last_town, Some(origin));
+    app.db.change(id, |role| { role.last_town = Some(unknown); Ok(()) })?;
+    reselect(&mut s, 17);
+    assert_eq!(s.town_position(), Some(room));
+    assert_eq!(app.db.get(id)?.last_town, Some(unknown));
+    app.db.change(id, |role| { role.last_town = Some(origin); Ok(()) })?;
+    reselect(&mut s, 91);
+    assert_eq!(app.db.get(id)?.last_town, Some(origin));
+    assert!(!s.saves_town_position());
+    reselect(&mut s, 11);
+    assert_eq!(s.town_position(), Some(origin));
+    Ok(())
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT"]
 fn rejoin_skips_closed_awakening_area() -> anyhow::Result<()> {
     use game::quests::{Progress, ProgressRepository};

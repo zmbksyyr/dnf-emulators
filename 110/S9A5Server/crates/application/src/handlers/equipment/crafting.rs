@@ -4,7 +4,7 @@ use crate::{
     session::{Scene, Session},
 };
 use anyhow::{Context, Result, ensure};
-use game::inventory::AssetRepository;
+use game::{equipment::DimensionalMode, inventory::AssetRepository};
 use wire::{Packet, inventory, reinforcement};
 
 impl App {
@@ -15,6 +15,9 @@ impl App {
         b: &[u8],
         now: u64,
     ) -> Result<Vec<Packet>> {
+        if op == wire::quality_box::USE {
+            return self.quality_box_request(s, b, now);
+        }
         if op == reinforcement::USE_TICKET {
             return self.reinforce(s, b, now, draw_crafting);
         }
@@ -25,10 +28,26 @@ impl App {
             ensure!(s.scene == Scene::Town, "异次元属性书只能在城镇使用");
             let character = s.selected.context("缺少使用异次元属性书的角色")?;
             let request = wire::dimensional::Request::parse(b)?;
+            if request.invest.mode == DimensionalMode::RandomUpgrade {
+                return self.edit_equipment(character, |_, assets, role| {
+                    assets.expire_trade_locks(now);
+                    let (attribute, remaining, level) = assets.invest_dimension(
+                        &self.resources.items, role, &request.invest, now, draw_crafting,
+                    )?;
+                    let mut packets = vec![
+                        request.random_applied(attribute, remaining, level.context("缺少随机增幅结果")?),
+                        inventory::bag_slot_update(request.source_slot, request.invest.source, assets, &self.resources.items)?,
+                        inventory::slot_update(request.target_list, request.target_slot, request.invest.target, assets, &self.resources.items)?,
+                    ];
+                    let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+                    packets.extend(self.equipment_actors(s, assets, fame)?);
+                    Ok(packets)
+                });
+            }
             return self.edit_player_assets(character, |base, assets, role| {
                 assets.expire_trade_locks(now);
-                let (attribute, remaining) =
-                    assets.invest_dimension(&self.resources.items, role, &request.invest, now)?;
+                let (attribute, remaining, _) =
+                    assets.invest_dimension(&self.resources.items, role, &request.invest, now, draw_crafting)?;
                 Ok(vec![
                     request.applied(attribute, remaining),
                     inventory::main_inventory(base, assets, &self.resources.items)?,

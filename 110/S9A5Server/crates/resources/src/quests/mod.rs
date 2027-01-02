@@ -77,6 +77,7 @@ pub enum Objective {
     ReachTown(TownRange),
     Battle(SoloObjective),
     UseItem(u32),
+    UseStackable(Vec<u32>),
     Deliver(Vec<RewardItem>),
     Collect {
         items: Vec<RewardItem>,
@@ -207,17 +208,31 @@ fn fixed_reward_templates(tokens: &[Token], ids: &mut BTreeSet<u32>) {
     }
 }
 
+fn use_stackable_targets(values: &[Token]) -> Option<Vec<u32>> {
+    let ids = values.iter().map(positive).collect::<Option<Vec<_>>>()?;
+    (!ids.is_empty() && ids.len() <= 64 && ids.iter().collect::<BTreeSet<_>>().len() == ids.len())
+        .then_some(ids)
+}
+
 /// 主线独立处理职业、剧情道具。其他任务只预读固定物品奖励。
-pub(crate) fn item_templates(archive: &mut Archive) -> Result<(BTreeSet<u32>, BTreeSet<u32>)> {
+pub(crate) fn item_templates(archive: &mut Archive) -> Result<(BTreeSet<u32>, BTreeSet<u32>, BTreeSet<u32>)> {
     let paths: Vec<_> = quest_paths(archive)?.into_keys().collect();
     let mut ids = BTreeSet::new();
     let mut rewards = BTreeSet::new();
-    if paths.is_empty() { return Ok((ids, rewards)); }
+    let mut guides = BTreeSet::new();
+    if paths.is_empty() { return Ok((ids, rewards, guides)); }
     archive.visit_tokens(&paths, |_, tokens| {
         let grade = sections(tokens).find(|(tag, _)| *tag == "[grade]").and_then(|(_, v)| text(v));
         if grade != Some("[epic]") {
             if grade.is_some_and(supports_grade) {
                 fixed_reward_templates(tokens, &mut rewards);
+            }
+            if grade == Some("[guide]") {
+                let fields: BTreeMap<_, _> = sections(tokens).collect();
+                if fields.get("[type]").and_then(|v| text(v)) == Some("[use stackable]")
+                    && let Some(targets) = fields.get("[int data]").and_then(|v| use_stackable_targets(v)) {
+                    guides.extend(targets);
+                }
             }
             return Ok(());
         }
@@ -250,7 +265,7 @@ pub(crate) fn item_templates(archive: &mut Archive) -> Result<(BTreeSet<u32>, BT
         }
         Ok(())
     })?;
-    Ok((ids, rewards))
+    Ok((ids, rewards, guides))
 }
 
 impl Catalog {
@@ -1033,6 +1048,16 @@ impl Quest {
                 target_count = positive(count)?;
                 Objective::UseItem(template)
             }
+            ("[use stackable]", -1, values) if grade == "[guide]"
+                && field("[dungeon info]").is_empty() && field("[monster reward item]").is_empty() => {
+                let targets = use_stackable_targets(values)?;
+                if !targets.iter().all(|&id| items.get(id).is_ok_and(|item| {
+                    item.client_material == Some(id) && item.use_recipe.as_ref().is_some_and(|recipe| recipe.scene.guided())
+                })) {
+                    return None;
+                }
+                Objective::UseStackable(targets)
+            }
             ("[seek n meet npc]", -1, [target @ .., npc])
                 if field("[monster reward item]").is_empty()
                     && (field("[dungeon info]").is_empty() || battle_dungeon().is_some())
@@ -1207,7 +1232,7 @@ impl Quest {
                 id: quest_progress_id(id),
                 name: field("[name]").first()?.text.as_deref()?.to_owned(),
                 target: match &objective {
-                    Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::Deliver(_) | Objective::UseItem(_) => target_count,
+                    Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::Deliver(_) | Objective::UseItem(_) | Objective::UseStackable(_) => target_count,
                     Objective::Collect { items, .. } => items.len() as u32,
                 },
                 track_practice: false,
@@ -1606,8 +1631,9 @@ mod tests {
         archive.prepare_index();
         let mut items = ItemCatalog::default();
         items.merge_from_pvf(&mut archive)?;
-        // 对照只准备主线物品时的任务定义。
-        let (epic, candidates) = item_templates(&mut archive)?;
+        // 对照准备主线与已确认的引导消耗目标后、补装其他支线固定奖励前的任务定义。
+        let (epic, candidates, guides) = item_templates(&mut archive)?;
+        items.prepare_guided_items(&mut archive, guides, &mut None)?;
         items.prepare_reward_items(&mut archive, epic, &mut None, true)?;
         let before = Catalog::load(&mut archive, &items)?;
         let missing: BTreeSet<_> = candidates.into_iter().filter(|&id| items.get(id).is_err()).collect();

@@ -4,11 +4,28 @@ use crate::{
     App,
     session::{Scene, Session},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use game::Repository;
 use resources::{Catalog, shops::STARTING_ROOM};
 use wire::{Packet, Templates, a, town::Location, u16at, u32at};
 impl App {
+    fn admitted_town_position(
+        &self,
+        role: &game::Role,
+        completed: &[u32],
+        active: &[u32],
+        spawn: resources::TownSpawn,
+    ) -> bool {
+        let towns = &self.resources.town_shops;
+        let region = (spawn.town, spawn.area);
+        if towns.has_region(region) {
+            return towns.allows_region(region, role.level, completed, active);
+        }
+        region == STARTING_ROOM && self.resources.catalog.starting_town.is_some_and(|point| {
+            (point.town, point.area) == region
+        })
+    }
+
     pub(crate) fn restore_town_position(
         &self,
         next: &mut Session,
@@ -20,7 +37,18 @@ impl App {
             &entry.quests.completed,
             &entry.quests.active,
         )? {
-            next.loc = Location::new(spawn.town, spawn.area, spawn.x, spawn.y);
+            // 11 的精简旧档兼容保持原状；新覆盖的普通世界频道只恢复真实可用区域。
+            let admitted = |point| self.admitted_town_position(&entry.role, &entry.quests.completed,
+                &entry.quests.active, point);
+            let spawn = if next.channel == 11 || admitted(spawn) {
+                Some(spawn)
+            } else {
+                [self.resources.catalog.starting_town, self.resources.town_shops.seria_outdoor]
+                    .into_iter().flatten().find(|&point| admitted(point))
+            };
+            if let Some(spawn) = spawn {
+                next.loc = Location::new(spawn.town, spawn.area, spawn.x, spawn.y);
+            }
         }
         Ok(())
     }
@@ -61,6 +89,15 @@ impl App {
             && let Some(position) = next.town_position()
             && s.town_position() != Some(position)
         {
+            if s.channel != 11 {
+                ensure!(next.role.as_ref().is_some_and(|role| role.id == character),
+                    "缺少城镇位置所属角色");
+                let role = self.db.get(character)?;
+                let quests = self.character_quests(&role)?;
+                if !self.admitted_town_position(&role, &quests.completed, &quests.active, position) {
+                    return Ok(());
+                }
+            }
             let role = self.db.change(character, |role| {
                 role.remember_town(position);
                 Ok(role.clone())
@@ -101,6 +138,13 @@ impl Session {
         app: &App,
     ) -> Result<Vec<Packet>> {
         let towns = &app.resources.town_shops;
+        ensure!(self.account.is_some() && self.selected == Some(id)
+            && self.role.as_ref().is_some_and(|role| role.id == id), "城镇角色绑定不符");
+        let native_seria = self.integrated_world_town_channel()
+            && (self.channel == 11 || towns.seria_outdoor.is_some()
+                && (towns.has_region(STARTING_ROOM) || app.resources.catalog.starting_town.is_some_and(|point| {
+                    (point.town, point.area) == STARTING_ROOM
+                })));
         let out = match op {
             35 | 623 if self.scene == Scene::Town => {
                 if b.len() >= 5 {
@@ -125,7 +169,7 @@ impl Session {
                     None
                 };
                 // C1418 已恢复来源时，旧房间发来的原生静态落点只确认实际已提交的位置。
-                if self.channel == 11
+                if native_seria
                     && request_source == Some(STARTING_ROOM)
                     && let Some(origin) = self.seria_return_origin
                     && self.town_position() == Some(origin)
@@ -138,7 +182,7 @@ impl Session {
                     packets.extend(crate::projection::towns::location(self.loc, id));
                     return Ok(packets);
                 }
-                self.seria_return_origin = if self.channel != 11
+                self.seria_return_origin = if !native_seria
                     || op != 36
                     || (destination.town, destination.area) != STARTING_ROOM
                 {
@@ -159,7 +203,7 @@ impl Session {
             }
             1418 if self.scene == Scene::Town => {
                 let leaving_seria_room =
-                    self.channel == 11 && self.town_region() == Some(STARTING_ROOM) && b.is_empty();
+                    native_seria && self.town_region() == Some(STARTING_ROOM) && b.is_empty();
                 let mut native = self.seria_return_origin.filter(|origin| {
                     leaving_seria_room && towns.seria_warps.get(&origin.town)
                         .is_some_and(|warp| warp.area == origin.area)
@@ -168,9 +212,9 @@ impl Session {
                 if let Some(origin) = native
                     && towns.has_region((origin.town, origin.area))
                 {
-                    let (completed, active) = app.entry_quest_states(id)?;
-                    let level = self.role.as_ref().context("尚未绑定角色")?.level;
-                    if towns.allows_region((origin.town, origin.area), level, &completed, &active) {
+                    let role = app.db.get(id)?;
+                    let quests = app.character_quests(&role)?;
+                    if towns.allows_region((origin.town, origin.area), role.level, &quests.completed, &quests.active) {
                         restore = Some(origin);
                     } else {
                         native = None;

@@ -52,6 +52,7 @@ pub(crate) struct Resources {
     pub(crate) warpath: Option<resources::dungeons::advanced::warpath::Entrance>,
     pub(crate) gaebolg: Option<resources::dungeons::advanced::gaebolg::Entrance>,
     pub(crate) library: Option<resources::dungeons::library::Library>,
+    pub(crate) lost_land: Option<resources::dungeons::lost_land::Entrance>,
     pub(crate) scriptorium: Option<resources::dungeons::scriptorium::Scriptorium>,
     pub(crate) white_cloud: Option<[resources::dungeons::advanced::Entrance; 3]>,
     pub(crate) solidaris: Option<[resources::dungeons::advanced::Entrance; 3]>,
@@ -62,7 +63,9 @@ pub(crate) struct Resources {
     pub(crate) mist: Option<resources::dungeons::advanced::mist::Entrance>,
     pub(crate) storm_entrances: Vec<resources::dungeons::storm::Entrance>,
     pub(crate) account_warehouse_rules: Option<account_warehouse::Catalog>,
+    pub(crate) cash_shop: Option<resources::cash_shop::Catalog>,
     pub(crate) collection_boxes: Option<collection_box::Catalog>,
+    pub(crate) gift_boxes: resources::items::gift_boxes::Catalog,
     pub(crate) vendor: Option<Vendor>,
     pub(crate) town_shops: resources::shops::Catalog,
     pub(crate) equipment: equipment::EquipmentRules,
@@ -229,6 +232,7 @@ impl App {
             profile.resources("equipment", Some(archive));
             profile.begin("quests_shops");
             let (quests, rewards) = items.load_quests(archive).context("读取 PVF 任务目录与奖励道具")?;
+            items.register_system_mail_gifts(archive).context("读取 PVF 系统单件礼盒目录")?;
             let mut shops = resources::shops::Catalog::load(archive).context("读取 PVF 城镇商店")?;
             shops.prepare_airship(archive, &quests).context("读取 PVF 飞船通讯器")?;
             (
@@ -253,6 +257,11 @@ impl App {
         profile.begin("workshop");
         let equipment = equipment::EquipmentRules::load(archive.as_mut(), &mut items)?;
         let collection_boxes = archive.as_mut().map(collection_box::Catalog::load).transpose()?.flatten();
+        let gift_boxes = archive.as_mut().map(|source| items.prepare_gift_boxes(source))
+            .transpose()?.unwrap_or_default();
+        let cash_shop = archive.as_mut().and_then(|archive| {
+            optional_entrance(&mut profile, "cash_shop", resources::cash_shop::Catalog::load(archive))
+        });
         if let (Some(source), Some(boxes)) = (archive.as_mut(), collection_boxes.as_ref()) {
             items.prepare_collection_box_items(source, boxes).context("装配收集箱实物目录")?;
         }
@@ -461,6 +470,9 @@ impl App {
         let borderline_admission = loader.as_mut().and_then(|loader| {
             optional_entrance(&mut profile, "borderline", loader.borderline_admission().map(Some))
         });
+        let lost_land = loader.as_mut().and_then(|loader| {
+            optional_entrance(&mut profile, "lost_land", loader.lost_land_entrance().map(Some))
+        });
         let cloister = loader.as_mut().and_then(|d| {
             optional_entrance(&mut profile, "cloister", d.cloister_entrance())
         });
@@ -631,6 +643,8 @@ impl App {
             noblesse.iter().flat_map(|entries| entries.iter().map(|entry| entry.quest))
         ).chain(
             storm_entrances.iter().flat_map(|entry| entry.completion_quest_ids())
+        ).chain(
+            lost_land.iter().flat_map(|entry| entry.completion_quest_ids())
         ).chain(c.island_entrance.completion_quest_ids()) {
             let Ok(quest) = u16::try_from(id) else { continue };
             let progress = resources::quests::quest_progress_id(quest);
@@ -698,6 +712,7 @@ impl App {
             warpath,
             gaebolg,
             library,
+            lost_land,
             scriptorium,
             white_cloud,
             solidaris,
@@ -708,7 +723,9 @@ impl App {
             mist,
             storm_entrances,
             account_warehouse_rules,
+            cash_shop,
             collection_boxes,
+            gift_boxes,
             vendor: config.vendor.clone(),
             town_shops,
             equipment,

@@ -19,20 +19,39 @@ impl App {
         op: u16,
         body: &[u8],
         now: u64,
+        warehouse_shared_slots: &[u16],
     ) -> Result<Vec<Packet>> {
         let mut packets = wire::rejected(op, body);
-        let personal = matches!(op, 19 | 20 | sorting::LOCK | sorting::UNLOCK
-            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK);
-        if personal && super::inventory_character(session).is_none() {
+        if op == wire::consumables::USE
+            && let Ok(request) = wire::consumables::UseItem::parse(body)
+            && self.guided_consumable(request.template)
+        {
+            if let Some(id) = super::inventory_character(session) {
+                let (role, assets, states) = self.db.town_snapshot(id, self.quest_progress_ids())?;
+                packets.push(inventory::bag_slot_update(request.slot, request.source, &assets, &self.resources.items)?);
+                let state = self.quest_state(&role, states)?;
+                packets.extend(self.project_quest_snapshots(&role, &state, Some(&assets))?);
+            }
+            return Ok(packets);
+        }
+        let discard = (op == 18)
+            .then(|| wire::discard::DiscardRequest::parse(body))
+            .transpose()?;
+        let ordinary_discard = discard.as_ref().is_some_and(|request| {
+            request.rows().iter().all(|row| row.action != 2)
+        });
+        let personal = matches!(op, 19 | 20 | wire::consumables::USE | sorting::LOCK | sorting::UNLOCK
+            | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK) || ordinary_discard;
+        if (personal || op == 18) && super::inventory_character(session).is_none() {
             return Ok(packets);
         }
         if (session.scene == Scene::Town
             || personal
-            || matches!(op, 18 | wire::consumables::USE) && session.in_active_combat()
+            || op == 18 && session.in_active_combat()
             || op == 18 && self.shared_materials && session.scene == Scene::Training)
             && let Some(id) = session.selected
         {
-            if op == 18
+            if op == 18 && !ordinary_discard
                 && session.scene == Scene::Training
                 && let Ok(ack) = wire::town::crystals(body)
             {
@@ -47,9 +66,6 @@ impl App {
             } else {
                 None
             };
-            let discard = (op == 18)
-                .then(|| wire::discard::DiscardRequest::parse(body))
-                .transpose()?;
             let quests = &self.resources.quests.client_quests;
             let (assets, role, progress) = if !quests.is_empty()
                 && discard.as_ref().is_some_and(|r| r.includes_quest_slots())
@@ -82,6 +98,11 @@ impl App {
                 if recipe.is_some_and(|recipe| recipe.reward.is_some()) {
                     packets.push(inventory::main_inventory(base, &assets, items)?);
                 }
+            } else if op == wire::quality_box::USE {
+                let request = wire::quality_box::Request::parse(body)?;
+                let items = &self.resources.items;
+                packets.push(inventory::slot_update(request.target_list, request.target_slot, request.target, &assets, items)?);
+                packets.push(inventory::bag_slot_update(request.source_slot, request.source, &assets, items)?);
             } else if op == reinforcement::USE_TICKET {
                 packets.push(inventory::main_inventory(
                     base,
@@ -114,11 +135,15 @@ impl App {
                     packets.extend(self.equipment_actors(session, &assets, fame)?);
                 }
             } else if op == wire::dimensional::INVEST {
-                packets.push(inventory::main_inventory(
-                    base,
-                    &assets,
-                    &self.resources.items,
-                )?);
+                let request = wire::dimensional::Request::parse(body)?;
+                if request.invest.mode == game::equipment::DimensionalMode::RandomUpgrade {
+                    packets.push(inventory::bag_slot_update(request.source_slot, request.invest.source, &assets, &self.resources.items)?);
+                    packets.push(inventory::slot_update(request.target_list, request.target_slot, request.invest.target, &assets, &self.resources.items)?);
+                    let fame = role.fame(&self.resources.catalog, &self.resources.items, assets.fame_equipment());
+                    packets.extend(self.equipment_actors(session, &assets, fame)?);
+                } else {
+                    packets.push(inventory::main_inventory(base, &assets, &self.resources.items)?);
+                }
             } else if op == wire::enchant::APPLY_BEAD {
                 let request = wire::enchant::Request::parse(body)?;
                 packets.extend(crate::projection::equipment::enchant(
@@ -210,7 +235,7 @@ impl App {
                         &self.resources.items,
                         assets.fame_equipment(),
                     );
-                    packets.extend(self.movement_actors(session, &assets, fame)?);
+                    packets.extend(self.bag_movement_actors(session, &movement, &assets, fame)?);
                 }
                 let stored = trade_locks::rows(&assets, 0);
                 let current = trade_locks::rows(&assets, now);
@@ -260,6 +285,16 @@ impl App {
                     inventory,
                     inventory::account_warehouse(&assets, &self.resources.items)?,
                 ]);
+                if matches!(op, 305 | 306) && assets.shared_materials {
+                    for &slot in warehouse_shared_slots {
+                        packets.push(inventory::bag_slot_update(
+                            slot,
+                            inventory::position(0, slot)?,
+                            &assets,
+                            &self.resources.items,
+                        )?);
+                    }
+                }
             } else if op == 400 {
                 let (slot, source) = inventory::warehouse_ticket_slot(body)?;
                 packets.extend(crate::projection::containers::warehouse_ticket_update(
@@ -315,21 +350,46 @@ impl App {
                         }
                         items.definitions().any(|item| item.charm && matches(item))
                     };
-                    if session.scene == Scene::Town
-                        && super::discarded_shortcuts(discard).any(was_charm)
-                    {
+                    if super::discarded_shortcuts(discard).any(was_charm) {
                         let fame =
                             role.fame(&self.resources.catalog, items, assets.fame_equipment());
-                        packets.extend(self.equipment_actors(session, &assets, fame)?);
+                        packets.extend(self.movement_actors(session, &assets, fame)?);
                     }
                 }
-                if op == 21
-                    && let Some(vendor) = &self.resources.vendor
-                    && vendor.purchase_limits.contains_key(&wire::u32at(body, 0)?)
-                {
-                    packets.push(wire::shop::purchase_count_update(
-                        &game::shops::purchase_counts(Some(vendor), &assets, now),
-                    ));
+                if op == 21 {
+                    let template = wire::u32at(body, 0)?;
+                    let vendor = self.resources.vendor.as_ref();
+                    if let Some(vendor) = vendor
+                        && vendor.purchase_limits.contains_key(&template)
+                    {
+                        packets.push(wire::shop::purchase_count_update(
+                            &game::shops::purchase_counts(Some(vendor), &assets, now),
+                        ));
+                    }
+                    if assets.shared_materials {
+                        // 兑换可能已经扣空共享材料格，重传也须显式同步该格当前数量。
+                        let catalog = &self.resources.items;
+                        let (npc, shop) = wire::shop::Purchase::shop_identity(op, body)?;
+                        let price = vendor
+                            .filter(|vendor| (vendor.npc, vendor.shop) == (npc, shop))
+                            .and_then(|vendor| vendor.material_prices.get(&template));
+                        let material_slot = price
+                            .map(|price| catalog.get(price.template))
+                            .transpose()?
+                            .and_then(|item| item.shared_material_slot());
+                        let product_slot = game::shops::product(catalog, template)?
+                            .shared_material_slot();
+                        let slots: std::collections::BTreeSet<_> =
+                            [material_slot, product_slot].into_iter().flatten().collect();
+                        for slot in slots {
+                            packets.push(inventory::bag_slot_update(
+                                slot,
+                                inventory::position(0, slot)?,
+                                &assets,
+                                catalog,
+                            )?);
+                        }
+                    }
                 }
                 packets.extend(crate::projection::containers::restore_after_move(
                     trade_locks::rows(&assets, 0),

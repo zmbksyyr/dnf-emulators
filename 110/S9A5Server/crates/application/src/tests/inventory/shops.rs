@@ -74,6 +74,9 @@ fn purchase_replay_after_reselection_uses_current_bag_and_week() -> anyhow::Resu
         assert_eq!(replay[1].id, 13);
         assert!(entered.contains(&replay[1]));
         assert_eq!(replay[2].id, 1569);
+        assert_eq!(replay[3].id, 14);
+        assert_eq!(wire::u16at(&replay[3].body, 3)?, 363);
+        assert_eq!(wire::u32at(&replay[3].body, 9)?, balance(slot + 1)?.0);
         assert_eq!([app.db.assets(2)?, app.db.assets(3)?], before);
         if slot == 2 {
             assert_ne!(replay[1], paid[1]);
@@ -94,6 +97,8 @@ fn purchase_replay_after_reselection_uses_current_bag_and_week() -> anyhow::Resu
             assert_eq!(balance(3)?, (0, 1));
             let retry = recent.dispatch(&app, &mut session, 21, seq, &order(2), now)?;
             assert_eq!(retry[1..3], bought[1..3]);
+            assert_eq!(retry[3], bought[3]);
+            assert_eq!(wire::u32at(&retry[3].body, 9)?, 0);
             assert_eq!(balance(2)?, (0, 3));
         }
     }
@@ -284,6 +289,22 @@ fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
         buy.extend(field.to_le_bytes());
     }
     buy.push(0);
+    let funded = app.db.assets(2).unwrap();
+    let mut wrong_region = session.clone();
+    wrong_region.loc.area = 1;
+    assert!(app.dispatch(&mut wrong_region, 21, &buy, 0).is_err());
+    let mut no_service = session.clone();
+    no_service.scene = crate::session::Scene::Gate;
+    assert!(
+        app.dispatch(&mut no_service, 21, &buy, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        app.dispatch(&mut no_service, 707, &[0; 4], 0).unwrap(),
+        counts
+    );
+    assert_eq!(app.db.assets(2).unwrap(), funded);
     let mut wrong_vendor = buy.clone();
     wrong_vendor[12] ^= 1;
     assert!(
@@ -291,6 +312,8 @@ fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
             .dispatch(&app, &mut session, 21, 1, &wrong_vendor, 0)
             .is_err()
     );
+    // 同一合法城镇、货架和角色，普通世界频道不参与成交资格。
+    session.channel = 16;
     let paid = requests
         .dispatch(&app, &mut session, 21, 2, &buy, 0)
         .unwrap();
@@ -331,6 +354,7 @@ fn player_vendor_transactions_follow_matching_scene_and_refresh_retries() {
     sell.extend([1, 0, 9, 0]);
     sell.extend(2u32.to_le_bytes());
     sell.extend(22u32.to_le_bytes());
+    session.channel = 17;
     let sold = requests
         .dispatch(&app, &mut session, 22, 3, &sell, 0)
         .unwrap();
@@ -795,6 +819,7 @@ fn player_vendor_weekly_exchange_shares_materials_and_counts_across_characters()
     assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
     assert_eq!(replay[1], paid[1]);
     assert_eq!(replay[2].body, [0; 16]);
+    assert_eq!(replay[3], paid[3]);
     assert_eq!(app.db.assets(2).unwrap(), saved);
     other_recent
         .dispatch(&app, &mut other, 21, 2, &order(1), reset)
@@ -806,6 +831,15 @@ fn player_vendor_weekly_exchange_shares_materials_and_counts_across_characters()
         (quantity(&second, shared), quantity(&second, goods)),
         (13, 1)
     );
+    let current = app.db.assets(2).unwrap();
+    let late = recent
+        .dispatch(&app, &mut buyer, 21, 1, &order(2), reset)
+        .unwrap();
+    assert_eq!(late[0], wire::a(21, [0, 19, 0]));
+    assert_eq!(late[3].id, 14);
+    assert_eq!(wire::u16at(&late[3].body, 3).unwrap(), 363);
+    assert_eq!(wire::u32at(&late[3].body, 9).unwrap(), 13);
+    assert_eq!(app.db.assets(2).unwrap(), current);
     assert!(app.dispatch(&mut buyer, 21, &order(2), reset - 1).is_err());
     assert_eq!(app.db.assets(3).unwrap(), second);
     app.dispatch(&mut buyer, 21, &order(1), reset - 1).unwrap();
@@ -908,6 +942,64 @@ fn player_vendor_account_daily_limits_share_usage_and_reset_at_business_day() {
     drop(sql);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+}
+
+#[test]
+fn vendor_shared_material_exchange_retry_refreshes_both_current_slots() -> anyhow::Result<()> {
+    use game::inventory::Position;
+
+    let items = std::env::temp_dir().join(format!(
+        "s9a5-shop-shared-retry-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(
+        &items,
+        br#"[
+        {"template":3033,"name":"Crystal A","max_stack":20,"bag_page":"materials","client_material":3033},
+        {"template":3034,"name":"Crystal B","max_stack":20,"bag_page":"materials","client_material":3034}
+    ]"#,
+    )?;
+    let app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        vendor: Some(serde_json::from_str(
+            r#"{"town":39,"area":0,"npc":9001,"shop":9010,
+            "material_prices":{"3034":{"template":3033,"quantity":2}}}"#,
+        )?),
+        shared_materials: true,
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    let catalog = &app.resources.items;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.grant(catalog.get(3033)?, 4, Value::Null)
+    })?;
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let mut order: Vec<u8> = [3034u32, 2, 9010, 9001]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    order.push(0);
+    let mut recent = crate::replay::RecentRequests::default();
+    let paid = recent.dispatch(&app, &mut session, 21, 1, &order, 0)?;
+    assert_eq!(paid[0].body[0], 1);
+    let saved = app.db.assets(2)?;
+    let update = |slot, assets: &game::inventory::Assets| {
+        wire::inventory::bag_slot_update(slot, Position::shared_material(slot)?, assets, catalog)
+    };
+    assert_eq!(paid[2], update(363, &saved)?);
+    assert_eq!(paid[3], update(364, &saved)?);
+    let current = app.db.edit_assets(2, saved.revision, |assets, _| {
+        assets.grant(catalog.get(3034)?, 1, Value::Null)
+    })?;
+    let replay = recent.dispatch(&app, &mut session, 21, 1, &order, 1)?;
+    assert_eq!(replay[0], wire::a(21, [0, 19, 0]));
+    assert_eq!(replay[2], paid[2]);
+    assert_eq!(wire::u32at(&replay[2].body, 9)?, 0);
+    assert_eq!(replay[3], update(364, &current)?);
+    assert_eq!(wire::u32at(&replay[3].body, 9)?, 3);
+    assert_eq!(app.db.assets(2)?, current);
+    Ok(())
 }
 
 #[test]

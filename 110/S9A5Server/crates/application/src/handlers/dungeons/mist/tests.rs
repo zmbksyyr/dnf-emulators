@@ -37,6 +37,8 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
     assert_eq!(entry.normal_fame, fame);
     assert!(fame < expert_fame);
     assert_eq!(entry.maximum_party_members, Some(4));
+    assert_eq!(entry.weekly_limits.map(|limits| (limits.maximum_entries, limits.maximum_rewards)), Some((3, 1)));
+    assert_eq!(entry.open_event, Some(590));
     assert!(app.quest_progress_ids().any(|id| id == progress));
     assert!(app.resources.solo_dungeons.contains_key(&100003221));
     assert!(!app.resources.solo_dungeons.contains_key(&entry.dungeon));
@@ -91,6 +93,8 @@ fn mist_curtain_preflight_checks_bound_role_and_entrance_without_writes() -> Res
         let normal = client.mist_curtain_role_qualification(&app)?.unwrap();
         assert_eq!(normal.area, Area::Recruiting);
         assert_eq!(normal.maximum_party_members, Some(4));
+        assert_eq!(normal.weekly_limits.map(|limits| (limits.maximum_entries, limits.maximum_rewards)), Some((3, 1)));
+        assert_eq!(normal.open_event, Some(590));
         assert!(normal.meets_difficulty(Difficulty::Normal));
         assert!(!normal.meets_difficulty(Difficulty::Expert));
         assert!(!client.mist_curtain_selection_preflight(&app, gate, dungeon, Difficulty::Normal)?);

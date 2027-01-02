@@ -126,6 +126,9 @@ pub(crate) fn append_stack_or_gear(
             equipment.fixed_growth,
             equipment.initial_growth_exp,
         );
+        if catalog.get(item.template).is_ok_and(|definition| definition.ordinary_weapon()) {
+            body[start + 6..start + 10].copy_from_slice(&item.quality_seed().to_le_bytes());
+        }
         body[start + TRADE_STATE_OFFSET] = u8::from(item.bound());
         body[start + 0x5e] = u8::from(item.metadata.get("force_trade_attach").and_then(|v| v.as_bool()) == Some(true));
         body[start + 10] = item.reinforcement();
@@ -136,6 +139,18 @@ pub(crate) fn append_stack_or_gear(
         for (index, value) in sockets.into_iter().enumerate() {
             let offset = start + 0x3d + index * 4;
             body[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        if let Some(options) = catalog.get(item.template).ok()
+            .and_then(|definition| item.magic_seal_options(definition))
+        {
+            let block = &mut body[start + 0x47..start + 0x57];
+            block[0] = options.len() as u8;
+            for (index, option) in options.iter().enumerate() {
+                block[1 + index] = option.id;
+                block[4 + index] = option.values[0];
+                block[7 + index] = option.values[1];
+            }
+            block[11] = 255;
         }
         body[start + 0x57] = item.forging();
         if catalog

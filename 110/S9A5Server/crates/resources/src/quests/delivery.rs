@@ -39,6 +39,7 @@ impl Catalog {
                 Objective::UseItem(template) => {
                     ambiguous.insert(*template);
                 }
+                Objective::UseStackable(templates) => ambiguous.extend(templates),
                 _ => {}
             }
         }

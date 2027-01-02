@@ -36,6 +36,8 @@ pub struct Catalog {
     forging: BTreeSet<u32>,
     gear_growth: BTreeSet<u32>,
     gear_upgrade: BTreeSet<u32>,
+    disassembly: BTreeSet<u32>,
+    clear_disassembly: bool,
 }
 
 struct Area {
@@ -247,6 +249,7 @@ impl Catalog {
         let mut forging = BTreeSet::new();
         let mut gear_growth = BTreeSet::new();
         let mut gear_upgrade = BTreeSet::new();
+        let mut disassembly = BTreeSet::new();
         visit(
             archive,
             npc_paths.keys().cloned().collect(),
@@ -264,6 +267,9 @@ impl Catalog {
                     return;
                 }
                 static_npcs.extend(npc_paths[path].iter().copied());
+                if disassembly_role(tokens) {
+                    disassembly.extend(npc_paths[path].iter().copied());
+                }
                 let roles = field(tokens, "[role]");
                 let has_role = |name| roles.windows(2).any(|row| word(&row[0]) == Some(name) && number(&row[1]) == Some(0));
                 if has_role("[open upgrade item]") || (has_role("[upgrade item]") && has_role("[guild npc upgrade]")) {
@@ -293,6 +299,19 @@ impl Catalog {
                 }
             },
         )?;
+        // 德利拉不依赖城镇地图摆放，按已保存的副本清场状态另行核对。
+        let mut clear_disassembly = false;
+        if let Some(path) = npcs.get(&1000) {
+            let path = resource_path("npc", path);
+            if archive.contains(&path)? {
+                let tokens = archive.read_tokens(&path)?;
+                clear_disassembly = disassembly_role(&tokens)
+                    && matches!(field(&tokens, "[visible on dungeon clear]"), [value] if number(value) == Some(1))
+                    && fields(&tokens, "[visible on dungeon clear]").count() == 1
+                    && !sections(&tokens).any(|(tag, _)| matches!(tag.to_ascii_lowercase().as_str(),
+                        "[activity id]" | "[event id]" | "[npc visibility]"));
+            }
+        }
         let paths: BTreeMap<_, _> = links
             .keys()
             .filter_map(|&shop| {
@@ -397,7 +416,7 @@ impl Catalog {
             &links, seria_outdoor.iter().chain(seria_warps.values()),
         );
         Ok(Self { areas, public_regions, airship_items: BTreeMap::new(), seria_outdoor, seria_warps, shelves, reinforcement, amplification, inheritance, forging,
-            gear_growth, gear_upgrade })
+            gear_growth, gear_upgrade, disassembly, clear_disassembly })
     }
 
     pub fn has_shop(&self, shop: u32) -> bool {
@@ -510,6 +529,16 @@ impl Catalog {
     pub fn offers_gear_upgrade(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32]) -> bool {
         self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
             .is_some_and(|layout| layout.npcs.keys().any(|id| self.gear_upgrade.contains(id)))
+    }
+
+    pub fn offers_town_disassembly(&self, location: (u32, u32), level: u8, completed: &[u32], active: &[u32], npc: u32) -> bool {
+        self.disassembly.contains(&npc)
+            && self.areas.get(&location).and_then(|area| area.layout(level, completed, active))
+                .is_some_and(|layout| layout.npcs.contains_key(&npc))
+    }
+
+    pub fn offers_clear_disassembly(&self, npc: u32) -> bool {
+        npc == 1000 && self.clear_disassembly
     }
 
     pub fn places_npc(&self, npc: u32) -> bool {
@@ -737,6 +766,17 @@ fn field<'a>(tokens: &'a [Token], name: &str) -> &'a [Token] {
         .map_or(&[], |(_, values)| values)
 }
 
+fn disassembly_role(tokens: &[Token]) -> bool {
+    if fields(tokens, "[role]").count() != 1 {
+        return false;
+    }
+    let (roles, tail) = field(tokens, "[role]").as_chunks::<2>();
+    let mut matches = roles.iter().filter(|row| word(&row[0]) == Some("[disjoint item]"));
+    tail.is_empty()
+        && matches.next().is_some_and(|row| matches!(number(&row[1]), Some(0 | 1)))
+        && matches.next().is_none()
+}
+
 fn blocks<'a>(
     tokens: &'a [Token],
     open: &'a str,
@@ -774,6 +814,36 @@ fn positive(token: &Token) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disassembly_role_accepts_both_native_parameters_but_requires_a_unique_pair() {
+        let tag = Token { kind: 3, value: 0, text: Some("[role]".into()) };
+        let role = Token { kind: 6, value: 0, text: Some("[disjoint item]".into()) };
+        let n = |value| Token { kind: 0, value, text: None };
+        for param in [0, 1] {
+            assert!(disassembly_role(&[tag.clone(), role.clone(), n(param)]));
+        }
+        assert!(!disassembly_role(&[tag.clone(), role.clone(), n(2)]));
+        assert!(!disassembly_role(&[tag.clone(), role.clone()]));
+        assert!(!disassembly_role(&[tag, role.clone(), n(0), role, n(1)]));
+    }
+
+    #[test]
+    #[ignore = "需要 S9A5_PVF_INPUT 指向本地雾神版本 PVF"]
+    fn v50_disassembly_npcs_have_native_roles_and_separate_clear_service() -> Result<()> {
+        let mut archive = Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+        let catalog = Catalog::load(&mut archive)?;
+        for npc in [319, 317, 100001415, 100001906, 320, 612, 100001841, 100001959, 100002470, 100002535] {
+            assert!(catalog.disassembly.contains(&npc), "缺少分解 NPC {npc}");
+            assert!(catalog.places_npc(npc), "城镇未放置分解 NPC {npc}");
+            assert!(!catalog.offers_clear_disassembly(npc));
+            assert!(!catalog.offers_town_disassembly((u32::MAX, 0), 110, &[], &[], npc));
+        }
+        assert!(!catalog.disassembly.contains(&1000));
+        assert!(catalog.offers_clear_disassembly(1000));
+        assert!(!catalog.offers_clear_disassembly(0));
+        Ok(())
+    }
 
     #[test]
     fn town_history_covers_admission_and_phases_but_not_active_conditions() {
@@ -1019,6 +1089,8 @@ mod tests {
             forging: BTreeSet::from([13]),
             inheritance: BTreeSet::from([14]),
             gear_upgrade: BTreeSet::from([15]),
+            disassembly: BTreeSet::from([11, 12]),
+            clear_disassembly: true,
             ..Catalog::default()
         };
         let offers = |level, completed: &[u32], active: &[u32]| {
@@ -1044,5 +1116,15 @@ mod tests {
         assert_eq!(offers(10, &[2], &[4]), [false; 5]);
         assert_eq!(offers(10, &[1], &[4]), [false; 5]);
         assert_eq!(offers(10, &[1, 3, 6, 7], &[5]), [false; 5]);
+        assert!(catalog.offers_town_disassembly(region, 10, &[1, 2], &[4], 11));
+        assert!(!catalog.offers_town_disassembly(region, 10, &[1, 2], &[4], 12));
+        assert!(!catalog.offers_town_disassembly(region, 10, &[1, 2], &[4], 13));
+        assert!(catalog.offers_town_disassembly(region, 10, &[1, 3, 7], &[5], 12));
+        assert!(!catalog.offers_town_disassembly(region, 10, &[1, 3, 7], &[], 12));
+        assert!(!catalog.offers_town_disassembly(region, 9, &[1, 3, 7], &[5], 12));
+        assert!(!catalog.offers_town_disassembly(region, 10, &[1, 3, 6, 7], &[5], 12));
+        assert!(!catalog.offers_town_disassembly(region, 10, &[1, 2], &[4], 1000));
+        assert!(catalog.offers_clear_disassembly(1000));
+        assert!(!catalog.offers_clear_disassembly(11));
     }
 }

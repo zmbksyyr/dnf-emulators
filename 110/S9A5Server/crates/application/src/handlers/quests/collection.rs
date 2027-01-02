@@ -6,7 +6,7 @@ impl App {
             return match &quest.objective {
                 Objective::Collect { items, sources } => Some((items, sources)),
                 Objective::Deliver(items) => Some((items, &[])),
-                Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::UseItem(_) => None,
+                Objective::Meet(_) | Objective::Cinematic { .. } | Objective::ReachTown(_) | Objective::Battle(_) | Objective::UseItem(_) | Objective::UseStackable(_) => None,
             };
         }
         let objective = self

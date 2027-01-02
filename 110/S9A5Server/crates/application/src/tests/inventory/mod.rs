@@ -76,6 +76,8 @@ mod runes;
 mod emblems;
 
 mod crafting;
+mod magic_seal;
+mod quality_box;
 
 mod equipment;
 
@@ -92,3 +94,4 @@ mod native;
 mod management;
 
 mod progression;
+mod random_dimension;

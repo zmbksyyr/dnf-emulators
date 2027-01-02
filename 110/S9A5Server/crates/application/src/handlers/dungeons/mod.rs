@@ -6,6 +6,7 @@ mod entrance;
 mod experience;
 mod gaebolg;
 mod library;
+mod lost_land;
 mod mist;
 #[cfg(test)]
 mod quest_chain;
@@ -215,6 +216,12 @@ impl App {
             15 if next.scene == Scene::Town && body.len() == 4 => {
                 self.open_solo_gate(next, wire::u32at(body, 0)?)?
             }
+            863 if matches!(next.scene, Scene::Town | Scene::SoloSelection) => {
+                wire::checked(body, 4)?;
+                // 连续副本信息查询可以指向其他世界地图，本次普通流程没有返回数据。
+                crate::diagnostics::route("sequential_dungeon_query");
+                Some(vec![])
+            }
             16 if next.scene == Scene::SoloSelection => {
                 if EntryRequest::is_training(body) {
                     ensure!(s.solo_retry.is_none(), "再次挑战不能切换到修炼场");
@@ -257,7 +264,7 @@ impl App {
                 let route = self
                     .frozen_solo_route(run)
                     .context("缺少当前普通副本配置")?;
-                if matches!(op, 46 | 69..=72) {
+                if matches!(op, 46 | 69..=72 | 1426) {
                     let packets = self.solo_result(next, op, body, route)?;
                     if op == 46 {
                         request.clear_experience = route.clear_reward(run.difficulty);
@@ -306,7 +313,7 @@ impl App {
                 // 放在返城位置之后、技能书之前。
                 town.splice(town.len() - 1..town.len() - 1, updates);
                 town.push(self.solo_permissions_with_state(
-                    next, &entry.quests.completed, &entry.quests.active, fame,
+                    next, &entry.quests.completed, &entry.quests.active, fame, Some(role.level),
                 )?);
                 packets.extend(town);
                 Ok(())

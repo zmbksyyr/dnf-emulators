@@ -169,7 +169,7 @@ impl QuestIndex {
                     Objective::Cinematic { town, area, npc, .. } => town_shops.places_npc_in((town, area), npc),
                     Objective::Deliver(_) => quest.complete_npc.is_some()
                         && (quest.delivery_dungeon.is_none() || native_story_rooms.contains_key(id)),
-                    Objective::UseItem(_) | Objective::Collect { .. } => true,
+                    Objective::UseItem(_) | Objective::UseStackable(_) | Objective::Collect { .. } => true,
                     resources::quests::Objective::ReachTown(ref range) => {
                         town_shops.has_region((range.town, range.area))
                     }

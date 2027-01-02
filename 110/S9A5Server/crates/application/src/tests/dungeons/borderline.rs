@@ -68,6 +68,21 @@ fn v50_borderline_buff_rejects_without_writes_before_join_quest() -> anyhow::Res
         assert!(app.db.resume(id)?.is_none());
     }
 
+    // 断线尚未恢复的原局不能落回增益拒绝模板。只使用原生路线预置独立测试库。
+    let mut archive = resources::pvf::Archive::open(std::path::Path::new(&std::env::var("S9A5_PVF_INPUT")?))?;
+    let mut loader = resources::dungeons::DungeonLoader::new(&mut archive, None, None);
+    let route = loader.borderline(0, 1, &mut resources::items::ItemCatalog::default())?;
+    let run = game::dungeons::Run::start(1, 102, &route, 0)?;
+    app.db.checkpoint_solo(id, None, Some(&run))?;
+    assert!(client.session.solo.is_none());
+    let (packets, facts) = crate::diagnostics::observe(|| client.dispatch(&app, OP, 7, &body, 102));
+    assert!(packets?.is_empty() && !facts.replayed);
+    assert_eq!((facts.commits, facts.rollbacks, facts.transaction_failures), (0, 0, 0));
+    assert_eq!(app.db.solo_run(id, DUNGEON)?.as_ref(), Some(&run));
+    assert_eq!(app.db.assets(id)?, assets);
+    app.db.checkpoint_solo(id, Some(&run), None)?;
+    assert_eq!(client.dispatch(&app, OP, 7, &body, 102)?, [a(OP, [0, 19, 0])]);
+
     // 相同命令和正文在其他频道、其他场景以及不受支持的长度保留既有分派语义。
     let mut different = client.session.clone();
     different.channel = 11;

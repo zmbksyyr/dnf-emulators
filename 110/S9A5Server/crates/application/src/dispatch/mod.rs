@@ -53,6 +53,7 @@ impl App {
                     Some("equipment_reinforce")
                 }
                 AssetRoute::Crafting if op == wire::forging::FORGE => Some("equipment_forge"),
+                AssetRoute::Crafting if op == wire::quality_box::USE => Some("equipment_quality_box"),
                 AssetRoute::Crafting => Some("equipment_craft"),
                 AssetRoute::Repair => Some("equipment_repair"),
                 AssetRoute::Discard => Some("item_discard"),
@@ -77,6 +78,9 @@ impl App {
         }
         if op == wire::CmdPacketType::SELECT_COLLECTBOX as u16 {
             return self.collection_box_request(s, b, now);
+        }
+        if op == wire::gift_boxes::OPEN {
+            return self.gift_box_request(s, b, now);
         }
         if op == wire::asrahan::COST_QUERY
             && s.channel == resources::dungeons::advanced::asrahan::CHANNEL

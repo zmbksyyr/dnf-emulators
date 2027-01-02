@@ -10,7 +10,15 @@ use game::{
 use resources::{items::ItemCatalog, quests::milestones::RewardItem};
 use wire::{Packet, equipment::client_equipment, inventory, shop::Purchase, trade_locks};
 
+#[cfg(test)]
+mod cash_shop_tests;
+
 impl App {
+    /// 静态商城价格和商品定义查询。商品存在不构成实际购买资格。
+    pub fn cash_shop_product(&self, goods_id: u32) -> Option<&resources::cash_shop::Product> {
+        self.resources.cash_shop.as_ref()?.get(goods_id)
+    }
+
     pub(crate) fn shop_request(
         &self,
         s: &mut Session,

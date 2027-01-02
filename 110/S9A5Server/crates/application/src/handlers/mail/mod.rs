@@ -5,23 +5,15 @@ mod send;
 use crate::{App, MailAttachment};
 use anyhow::{Result, ensure};
 use game::inventory::Assets;
-use resources::items::{BagPage, ItemDefinition};
+use resources::items::ItemDefinition;
 use serde_json::Value;
 
 impl App {
-    fn mail_item(&self, template: u32) -> Result<&ItemDefinition> {
+    fn mail_item(&self, template: u32, quantity: u32) -> Result<&ItemDefinition> {
         let item = self.resources.items.get(template)?;
         ensure!(
-            item.max_stack > 1
-                && item.equipment_slot.is_none()
-                && item.client_equipment.is_none()
-                && item.client_material.is_some()
-                && item.epic_period_days.is_none()
-                && matches!(
-                    item.bag_page,
-                    Some(BagPage::Consumables | BagPage::Materials)
-                ),
-            "系统信件需要可入包的普通堆叠物"
+            item.system_mail_stack(quantity),
+            "系统信件需要可入包的普通堆叠物或已确认的单件附件"
         );
         Ok(item)
     }
@@ -34,7 +26,7 @@ impl App {
         attachment: MailAttachment,
         now: u64,
     ) -> Result<bool> {
-        self.mail_item(attachment.template)?;
+        self.mail_item(attachment.template, attachment.quantity)?;
         self.db.deliver_mail(character, source, attachment, now)
     }
 
@@ -60,7 +52,7 @@ impl App {
     pub fn claim_system_mail(&self, character: u16, source: &str, now: u64) -> Result<Assets> {
         self.db
             .claim_mail(character, source, now, |assets, role, attachment| {
-                let item = self.mail_item(attachment.template)?;
+                let item = self.mail_item(attachment.template, attachment.quantity)?;
                 assets.grant(item, attachment.quantity, Value::Null)?;
                 wire::inventory::main_inventory(
                     self.main_bag_template_for(role)?,

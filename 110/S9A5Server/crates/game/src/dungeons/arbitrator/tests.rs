@@ -178,23 +178,35 @@ fn v50_arbitrator_entry_charges_only_an_eligible_first_visit() -> Result<()> {
             .enter(12, 0, &d, &mut bag, &mut fatigue, entry())
             .is_err()
     );
-    assert!(progress.resume(&d, 2, 1).is_err());
+    assert!(progress.resume(&d, 2, 11, 1).is_err());
     progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
     assert_eq!(progress.origin(), Some((78, 0)));
     // 共用战斗图和迷宫使普通战局校验仍然通过，但不能借用另一入口的续局资格。
     progress.run().unwrap().validate_route(&other)?;
     let saved = progress.clone();
-    assert!(progress.resume(&other, 1, 1).is_err());
+    assert!(progress.resume(&other, 1, 11, 1).is_err());
+    assert!(progress.resume(&d, 1, 12, 1).is_err());
+    assert!(progress.confirm_loaded(&other, 1, 11, 1).is_err());
+    assert!(progress.confirm_loaded(&d, 1, 12, 1).is_err());
+    assert!(progress.confirm_loaded(&d, 2, 11, 1).is_err());
     assert_eq!(progress, saved);
     let mut legacy = serde_json::to_value(&progress)?;
     legacy["visit"].as_object_mut().unwrap().remove("origin");
     let mut legacy: Progress = serde_json::from_value(legacy)?;
     let legacy_before = legacy.clone();
     assert_eq!(legacy.origin(), None);
-    assert!(legacy.resume(&d, 1, 1).is_err());
-    assert!(legacy.confirm_loaded().is_err());
+    assert!(legacy.resume(&d, 1, 11, 1).is_err());
+    assert!(legacy.confirm_loaded(&d, 1, 11, 1).is_err());
     assert_eq!(legacy, legacy_before);
-    progress.resume(&d, 1, 1)?;
+    progress.resume(&d, 1, 11, 1)?;
+    assert!(progress.confirm_loaded(&d, 1, 11, 2)?);
+    assert_eq!(progress.run().unwrap().checkpoint_at, 2);
+    assert!(!progress.confirm_loaded(&d, 1, 11, 3)?);
+    assert_eq!(progress.run().unwrap().checkpoint_at, 2);
+    progress.walk(&d, 1, 11, [1, 0], 4)?;
+    assert_eq!(progress.run().unwrap().checkpoint_at, 4);
+    progress.resume(&d, 1, 11, 10)?;
+    assert_eq!((progress.run().unwrap().started, progress.run().unwrap().checkpoint_at), (7, 10));
     assert_eq!(fatigue, 23);
     assert_eq!(progress.value(), 99);
     assert_eq!(bag.items[0].quantity, 72);
@@ -232,50 +244,86 @@ fn v50_arbitrator_all_pillars_require_leader_and_advance_once_on_clear() -> Resu
             assert!(bag.items.is_empty());
         }
         assert_eq!(fatigue, 0);
-        progress.confirm_loaded()?;
-        progress.walk(&d, 1, [1, 0])?;
-        progress.confirm_loaded()?;
+        progress.confirm_loaded(&d, 1, 11, 0)?;
+        let saved = progress.clone();
+        assert!(progress.walk(&d, 1, 12, [1, 0], 0).is_err());
+        assert_eq!(progress, saved);
+        progress.walk(&d, 1, 11, [1, 0], 0)?;
+        progress.confirm_loaded(&d, 1, 11, 0)?;
         let keys = progress.run().unwrap().keys().to_vec();
         let [ordinary @ .., leader, target] = keys.as_slice() else {
             panic!("缺少两阶段目标")
         };
         for &key in ordinary {
-            let killed = progress.kill(&d, 1, key, 1)?.unwrap();
+            let killed = progress.kill(&d, 1, 11, key, 1)?.unwrap();
             assert!(!killed.cleared && killed.drops.is_empty() && killed.experience == 0);
         }
         let saved = progress.clone();
-        assert!(progress.kill(&d, 1, *target, 2).is_err());
+        assert!(progress.kill(&d, 1, 11, *target, 2).is_err());
+        assert!(progress.kill(&d, 1, 12, *leader, 2).is_err());
         assert_eq!(progress, saved);
-        assert!(progress.finish(&d, 1).is_err());
-        assert!(!progress.kill(&d, 1, *leader, 3)?.unwrap().cleared);
+        assert!(progress.finish(&d, 1, 11, 2).is_err());
+        assert!(!progress.kill(&d, 1, 11, *leader, 3)?.unwrap().cleared);
+        assert_eq!(progress.run().unwrap().checkpoint_at, 3);
         progress = serde_json::from_slice(&serde_json::to_vec(&progress)?)?;
+        let before_resume = progress.clone();
+        assert!(progress.resume(&d, 1, 11, 2).is_err());
+        assert!(progress.kill(&d, 1, 11, *target, 2).is_err());
+        assert_eq!(progress, before_resume);
         let wrong = load(
             &mut loader,
             &mut items,
             ((maze + 1) % 4) as u8,
             (maze % 2) as u8,
         )?;
-        assert!(progress.resume(&wrong, 1, 4).is_err());
-        progress.resume(&d, 1, 4)?;
-        progress.confirm_loaded()?;
-        assert!(progress.kill(&d, 1, *leader, 5)?.is_none());
-        let killed = progress.kill(&d, 1, *target, 6)?.unwrap();
+        assert!(progress.resume(&wrong, 1, 11, 4).is_err());
+        progress.resume(&d, 1, 11, 4)?;
+        assert_eq!((progress.run().unwrap().started, progress.run().unwrap().checkpoint_at), (1, 4));
+        progress.confirm_loaded(&d, 1, 11, 4)?;
+        assert!(progress.kill(&d, 1, 11, *leader, 5)?.is_none());
+        assert_eq!(progress.run().unwrap().checkpoint_at, 4);
+        let killed = progress.kill(&d, 1, 11, *target, 6)?.unwrap();
         assert!(killed.cleared && killed.drops.is_empty());
-        assert!(progress.kill(&d, 1, *target, 7)?.is_none());
+        assert!(progress.kill(&d, 1, 11, *target, 7)?.is_none());
+        assert_eq!((progress.run().unwrap().cleared, progress.run().unwrap().checkpoint_at), (Some(6), 6));
         assert_eq!(progress.value(), before);
-        progress.resume(&d, 1, 8)?;
-        assert!(progress.finish(&d, 1).is_err());
-        progress.confirm_loaded()?;
+        // 历史离线记录可能在最终死亡时没有维护检查点，仍可按已知清场时恢复。
+        let mut legacy = progress.clone();
+        legacy.visit.as_mut().unwrap().run.checkpoint_at = 4;
+        let legacy_before = legacy.clone();
+        assert!(legacy.resume(&d, 1, 11, 5).is_err());
+        assert_eq!(legacy, legacy_before);
+        legacy.resume(&d, 1, 11, 8)?;
+        assert_eq!((legacy.run().unwrap().cleared, legacy.run().unwrap().checkpoint_at), (Some(6), 8));
+        progress.resume(&d, 1, 11, 8)?;
+        assert!(progress.finish(&d, 1, 11, 8).is_err());
+        progress.confirm_loaded(&d, 1, 11, 8)?;
+        let saved = progress.clone();
+        assert!(progress.finish(&d, 1, 12, 9).is_err());
+        assert_eq!(progress, saved);
         assert_eq!(
-            progress.finish(&d, 1)?,
+            progress.finish(&d, 1, 11, 9)?,
             Advance {
                 before,
                 after,
                 full: before >= 100
             }
         );
-        assert!(progress.finish(&d, 1).is_err());
+        assert!(progress.finish(&d, 1, 11, 9).is_err());
         assert_eq!(progress.value(), after);
+
+        bag.grant(items.get(10345004)?, 72, serde_json::Value::Null)?;
+        let mut fatigue = 12;
+        progress.enter(12, 9, &d, &mut bag, &mut fatigue, entry())?;
+        let current = progress.clone();
+        assert!(progress.resume(&d, 1, 11, 10).is_err());
+        assert!(progress.confirm_loaded(&d, 1, 11, 10).is_err());
+        assert!(progress.walk(&d, 1, 11, [1, 0], 10).is_err());
+        assert!(progress.kill(&d, 1, 11, *target, 10).is_err());
+        assert!(progress.finish(&d, 1, 11, 10).is_err());
+        assert_eq!(progress, current);
+        assert_eq!(progress.value(), after);
+        assert!(progress.confirm_loaded(&d, 1, 12, 10)?);
     }
     Ok(())
 }

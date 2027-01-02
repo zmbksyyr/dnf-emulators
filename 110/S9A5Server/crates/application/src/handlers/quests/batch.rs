@@ -69,7 +69,7 @@ impl App {
                 role.level, &book.completed, &rows, &offers,
             )?;
             next.refresh_role(role.clone());
-            let permissions = self.solo_permissions_with_state(&next, &book.completed, &book.active, fame)?;
+            let permissions = self.solo_permissions_with_state(&next, &book.completed, &book.active, fame, Some(role.level))?;
             let mut packets = vec![wire::a(op, [1]), done, available, running, permissions];
             self.refresh_epic_fame(&mut next.epic_fame_floor, &role, &book, Some(&assets), &mut packets)?;
             next.town_quests = Some((book.completed, book.active).into());

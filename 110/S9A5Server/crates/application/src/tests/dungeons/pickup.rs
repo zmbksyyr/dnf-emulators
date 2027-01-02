@@ -153,6 +153,46 @@ fn matching_consumable_keeps_the_shortcut_and_only_updates_the_bag_stack() {
 }
 
 #[test]
+fn solo_selection_charm_discard_refreshes_fame_without_changing_run() {
+    with_drop(101, 4, |config| {
+        let mut app = App::fixture_from_config(config).unwrap();
+        app.resources.items.append_debug_items(br#"[{"template":91,"name":"Charm","max_stack":1,
+            "charm":true,"fame":325,"client_equipment":{"template":51,"durability":100}}]"#).unwrap();
+        // 测试名望变化时使用无满级名望保底的角色，仍通过实际穿戴和丢弃计算。
+        app.db.change(2, |role| {
+            role.level = 109;
+            Ok(())
+        }).unwrap();
+        app.db.edit_assets(2, 0, |assets, _| {
+            assets.grant(app.resources.items.get(91)?, 1, Value::Null)
+        }).unwrap();
+        let (mut session, _) = login(&app, 11, 1);
+        app.dispatch(&mut session, 19, &shortcut_move(9, 51, 1), 1).unwrap();
+        let before = app.db.assets(2).unwrap();
+        let role = app.db.get(2).unwrap();
+        assert_eq!(at(&before, Position::shortcut(0).unwrap()).template, 91);
+        assert_eq!(role.fame_floor(&app.resources.catalog), 0);
+        let previous = role.fame(&app.resources.catalog, &app.resources.items, before.fame_equipment());
+        app.dispatch(&mut session, 15, &[0; 4], 2).unwrap();
+        assert_eq!(session.scene, Scene::SoloSelection);
+        let mut recent = crate::replay::RecentRequests::default();
+        let body = [10, 0, 0, 0, 26, 8, 8, 1, 16, 3, 24, 51, 32, 1, 0];
+        let applied = recent.dispatch(&app, &mut session, 18, 1, &body, 3).unwrap();
+        let after = app.db.assets(2).unwrap();
+        let fame = role.fame(&app.resources.catalog, &app.resources.items, after.fame_equipment());
+        assert_eq!(previous - fame, 325);
+        assert!(applied.contains(&wire::character::fame(2, fame.max(session.epic_fame_floor))));
+        assert!(!applied.iter().any(|p| p.kind == 0 && p.id == 2));
+        assert!(after.items.iter().all(|item| item.template != 91));
+        assert_eq!(session.scene, Scene::SoloSelection);
+        assert!(session.solo.is_none());
+        let retry = recent.dispatch(&app, &mut session, 18, 1, &body, 4).unwrap();
+        assert_eq!(retry[1..], applied[1..]);
+        assert_eq!(app.db.assets(2).unwrap(), after);
+    });
+}
+
+#[test]
 fn solo_growth_drop_keeps_one_instance_through_reopen_retry_and_equip() {
     with_drop(202, 1, |config| {
         let app = App::fixture_from_config(config).unwrap();
@@ -352,6 +392,155 @@ fn ordinary_solo_inventory_preserves_run_and_replays_current_assets() {
 }
 
 #[test]
+fn special_solo_inventory_moves_preserve_typed_slots_and_run() {
+    with_drop(101, 5, |config| {
+        let mut app = App::fixture_from_config(config).unwrap();
+        app.resources.items.append_debug_items(br#"[
+            {"template":81,"name":"Avatar","max_stack":1,"equipment_slot":3,"wear_job":16,
+             "client_equipment":{"template":812081,"avatar_ability":24}},
+            {"template":601,"name":"Pet","max_stack":1,"equipment_slot":26,
+             "client_equipment":{"template":812601,"creature":true}},
+            {"template":561,"name":"Talisman","max_stack":1,"equipment_slot":34,
+             "client_equipment":{"template":100400000}},
+            {"template":571,"name":"Rune","max_stack":1,"rune_color":3,"client_material":10355244},
+            {"template":680,"name":"Medal","max_stack":1,"equipment_slot":32,
+             "client_equipment":{"template":100380000}}
+        ]"#).unwrap();
+        app.db.edit_assets(2, 0, |assets, _| {
+            for template in [81, 601, 561, 571, 680] {
+                assets.grant(app.resources.items.get(template)?, 1, Value::Null)?;
+            }
+            assets.items.iter_mut().find(|item| item.template == 81).unwrap().trade_lock_until = Some(0);
+            Ok(())
+        }).unwrap();
+        let (mut s, _) = login(&app, 11, 1);
+        app.dispatch(&mut s, 15, &[0; 4], 1).unwrap();
+        let mut entry = [0; 25];
+        entry[..4].copy_from_slice(&990u32.to_le_bytes());
+        app.dispatch(&mut s, 16, &entry, 2).unwrap();
+        assert!(s.solo.as_ref().is_some_and(|run| !run.loaded));
+        let request = |from_list, from, template, to_list, to: u16| {
+            let mut body = shortcut_move(from, template, 1);
+            body[0] = from_list;
+            body[11] = to_list;
+            body[12..14].copy_from_slice(&to.to_le_bytes());
+            body
+        };
+        let initial = app.db.assets(2).unwrap();
+        let mut recent = crate::replay::RecentRequests::default();
+        assert!(recent.dispatch(&app, &mut s, 19, 1, &request(1, 0, 812081, 3, 4), 2).is_err());
+        assert_eq!(app.db.assets(2).unwrap(), initial);
+        for (index, (from_list, from, template, to_list, to)) in [
+            (1, 0, 812081, 3, 3), (7, 0, 812601, 3, 26),
+            (38, 0, 100380000, 3, 32), (46, 0, 100400000, 3, 34),
+            (46, 80, 10355244, 46, 81),
+        ].into_iter().enumerate() {
+            if index == 2 {
+                app.dispatch(&mut s, 37, &[], 3).unwrap();
+                app.dispatch(&mut s, 40, &[], 3).unwrap();
+                assert!(s.solo.as_ref().is_some_and(|run| run.dead));
+            }
+            let run = s.solo.clone();
+            let before = app.db.assets(2).unwrap();
+            let source = wire::inventory::position(from_list, from).unwrap();
+            let target = wire::inventory::position(to_list, to).unwrap();
+            assert_eq!(wire::inventory::client_id(&app.resources.items, at(&before, source)), Some(template));
+            let body = request(from_list, from, template, to_list, to);
+            let seq = 2 + index as u16;
+            let packets = recent.dispatch(&app, &mut s, 19, seq, &body, 3).unwrap();
+            assert_eq!(packets[0], wire::inventory::BagMove::parse(&body).unwrap().ack(1));
+            let saved = app.db.assets(2).unwrap();
+            assert_eq!(at(&saved, target), &Item {position: target, ..at(&before, source).clone()});
+            let retry = recent.dispatch(&app, &mut s, 19, seq, &body, 3).unwrap();
+            assert_eq!(retry[0], wire::rejected(19, &body)[0]);
+            if from_list == 1 || from_list == 7 {
+                assert!(packets.iter().any(|p| p.kind == 0 && p.id == 2));
+                assert!(retry.iter().any(|p| p.kind == 0 && p.id == 2));
+            } else {
+                assert!(packets.iter().any(|p| p.kind == 0 && p.id == 14));
+                assert!(retry.iter().any(|p| p.kind == 0 && p.id == 14));
+            }
+            assert_eq!(app.db.assets(2).unwrap(), saved);
+            assert_eq!(s.solo, run);
+            assert_eq!(app.db.solo_run(2, 990).unwrap(), run);
+        }
+        let saved = app.db.assets(2).unwrap();
+        assert!(recent.dispatch(&app, &mut s, 19, 8, &request(3, 3, 812081, 2, 0), 4).unwrap().is_empty());
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+        app.dispatch(&mut s, 42, &[], 5).unwrap();
+        let (_, entered) = login(&app, 11, 1);
+        assert!(entered.iter().any(|p| p.kind == 0 && p.id == 2));
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+    });
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，使用原生辟邪玉验证副本内专用分页"]
+fn v50_solo_jade_movement_preserves_native_options_and_run() {
+    // 辟邪玉词条定义依赖原生资源，普通调试物品目录不加载该字段。
+    with_drop(3033, 5, |config| {
+        config.pvf = Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").unwrap().into(),
+        });
+        config.items = None;
+        let app = App::fixture_from_config(config).unwrap();
+        let template = 400410171u32;
+        let catalog = &app.resources.items;
+        let definition = catalog.get(template).unwrap();
+        let jade = definition.jade.as_ref().unwrap();
+        assert!(jade.accepts_slot(200) && !jade.accepts_slot(201));
+        let character = 4;
+        app.db.edit_assets(character, 0, |assets, _| {
+            assets.grant(definition, 1, Value::Null)
+        }).unwrap();
+        let source = Position::jade(0).unwrap();
+        let target = Position::jade(200).unwrap();
+        let initial = app.db.assets(character).unwrap();
+        let item = at(&initial, source).clone();
+        assert_eq!(item.template, template);
+        let options = item.jade_options(catalog).unwrap();
+        let (mut s, _) = login(&app, 11, 3);
+        enter(&app, &mut s);
+        app.dispatch(&mut s, 40, &[], 4).unwrap();
+        let run = s.solo.clone();
+        assert!(run.as_ref().is_some_and(|run| run.dead));
+        let request = |from: u16, to: u16| {
+            let mut body = shortcut_move(from, template, 1);
+            body[0] = 47;
+            body[11] = 47;
+            body[12..14].copy_from_slice(&to.to_le_bytes());
+            body
+        };
+        let mut recent = crate::replay::RecentRequests::default();
+        let body = request(0, 200);
+        let applied = recent.dispatch(&app, &mut s, 19, 1, &body, 5).unwrap();
+        assert_eq!(applied[0], wire::inventory::BagMove::parse(&body).unwrap().ack(1));
+        let update = applied.iter().find(|p| p.kind == 0 && p.id == 14).unwrap();
+        assert_eq!(&update.body[..3], &[47, 2, 0]);
+        assert_eq!(u16at(&update.body, 3).unwrap(), 0);
+        assert_eq!(u32at(&update.body, 5).unwrap(), u32::MAX);
+        assert_eq!(u16at(&update.body, 206).unwrap(), 200);
+        assert_eq!(u32at(&update.body, 208).unwrap(), template);
+        assert_eq!(&update.body[206 + 0x80..206 + 0x90], &options);
+        let saved = app.db.assets(character).unwrap();
+        assert_eq!(at(&saved, target), &Item { position: target, ..item });
+        assert_eq!(at(&saved, target).jade_options(catalog).unwrap(), options);
+        assert!(!saved.items.iter().any(|item| item.position == source));
+        let retry = recent.dispatch(&app, &mut s, 19, 1, &body, 5).unwrap();
+        assert_eq!(retry[0], wire::rejected(19, &body)[0]);
+        assert!(retry.contains(update));
+        assert!(recent.dispatch(&app, &mut s, 19, 2, &request(200, 201), 6).is_err());
+        assert_eq!(app.db.assets(character).unwrap(), saved);
+        assert_eq!(s.solo, run);
+        assert_eq!(app.db.solo_run(character, 990).unwrap(), run);
+        app.dispatch(&mut s, 42, &[], 7).unwrap();
+        let (_, entered) = login(&app, 11, 3);
+        assert!(entered.iter().any(|p| p.kind == 0 && p.id == 13 && p.body[0] == 47));
+        assert_eq!(app.db.assets(character).unwrap(), saved);
+    });
+}
+
+#[test]
 #[ignore = "需要 S9A5_PVF_INPUT，核对剧情末房结算前后的换装与重发"]
 fn v50_story_result_wear_and_retry_restore_only_the_current_slots() -> anyhow::Result<()> {
     let mut app = App::fixture_from_config(&Config {
@@ -504,6 +693,80 @@ fn solo_multistack_consumable_is_one_drop_and_only_uses_its_page() {
             wire::inventory::visible_bag_quantity(&saved, &app.resources.items, 101),
             21
         );
+    });
+}
+
+#[test]
+fn settled_ground_pickup_retries_without_reopening_card_settlement() {
+    with_drop(3033, 4, |config| {
+        config.shared_materials = false;
+        let app = App::fixture_from_config(config).unwrap();
+        let catalog = &app.resources.items;
+        let crystal = catalog.get(3033).unwrap();
+        let (mut session, _) = login(&app, 11, 1);
+        let (request, ground) = drop_request(&app, &mut session, 4);
+        app.dispatch(&mut session, 46, &[], 5).unwrap();
+        let checkpoint = session.solo.clone();
+        assert!(checkpoint.as_ref().unwrap().can_confirm_result());
+        let experience = app.db.get(2).unwrap().experience;
+        let full = app
+            .db
+            .edit_assets(2, app.db.assets(2).unwrap().revision, |assets, _| {
+                assets.grant(
+                    crystal,
+                    BAG_MATERIAL_SLOTS.len() as u32 * crystal.max_stack,
+                    Value::Null,
+                )
+            })
+            .unwrap();
+        let db = rusqlite::Connection::open(&config.database).unwrap();
+        let receipts = || {
+            db.query_row("SELECT count(*) FROM solo_drop_receipts", [], |row| {
+                row.get::<_, u32>(0)
+            })
+            .unwrap()
+        };
+        for now in [6, 8] {
+            let error = app.dispatch(&mut session, 43, &request, now).unwrap_err();
+            assert!(format!("{error:#}").contains("背包空间不足"));
+            assert_eq!(app.db.assets(2).unwrap(), full);
+            assert_eq!(app.db.solo_run(2, 990).unwrap(), checkpoint);
+            assert_eq!(session.solo, checkpoint);
+            assert_eq!(receipts(), 0);
+            assert_eq!(
+                app.dispatch(&mut session, 71, &[0, 0], now + 1).unwrap(),
+                [wire::solo_result::card_ack(71, true)]
+            );
+        }
+
+        let (mut resumed, _) = login(&app, 11, 1);
+        assert!(enter(&app, &mut resumed).contains(&ground));
+        assert_eq!(resumed.solo.as_ref().unwrap().id, checkpoint.as_ref().unwrap().id);
+        assert_eq!(app.db.assets(2).unwrap(), full);
+        let free = Position::bag(BAG_MATERIAL_SLOTS.start).unwrap();
+        let before = app
+            .db
+            .edit_assets(2, full.revision, |assets, _| {
+                assets.transfer(catalog, free, Position::warehouse(0)?, 0)
+            })
+            .unwrap();
+        let packets = app.dispatch(&mut resumed, 43, &request, 10).unwrap();
+        let slot = BAG_MATERIAL_SLOTS.start + 1;
+        assert_pickup(&packets, &request, (2, slot), &[(slot, 3033, 4)]);
+        let saved = app.db.assets(2).unwrap();
+        assert_eq!(saved.revision, before.revision + 1);
+        assert_eq!(receipts(), 1);
+        let settled = app.db.solo_run(2, 990).unwrap();
+        assert!(settled.as_ref().unwrap().can_confirm_result());
+        assert!(app.dispatch(&mut resumed, 43, &request, 11).is_err());
+        assert_eq!(
+            app.dispatch(&mut resumed, 71, &[0, 0], 12).unwrap(),
+            [wire::solo_result::card_ack(71, true)]
+        );
+        assert_eq!(app.db.solo_run(2, 990).unwrap(), settled);
+        assert_eq!(app.db.get(2).unwrap().experience, experience);
+        assert_eq!(app.db.assets(2).unwrap(), saved);
+        assert_eq!(receipts(), 1);
     });
 }
 

@@ -8,9 +8,11 @@ use serde_json::Value;
 
 mod auction;
 mod consumables;
+mod gift_boxes;
 mod escrow;
 mod exchange;
 mod mail;
+mod magic_seal;
 mod shared_materials;
 mod trade_locks;
 
@@ -20,6 +22,7 @@ use crate::{
     pets::{self, PET_CAPACITY},
 };
 pub use exchange::{StackOffer, exchange_stacks, transferable_stack};
+pub use magic_seal::MagicSealOption;
 pub use trade_locks::{TradeLockAction, TradeLockState};
 
 pub const BAG_EQUIPMENT_PAGE: u16 = 56;
@@ -275,21 +278,29 @@ impl Item {
         self.metadata.is_null()
             || self.metadata.as_object().is_some_and(|fields| {
                 !fields.is_empty()
-                    && fields.iter().all(|(key, value)| match key.as_str() {
-                        "bound" | "force_trade_attach" => value.as_bool() == Some(true),
-                        "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
-                        "forging" => self.forging() > 0,
-                        "dimensional" => self.dimensional_attribute() > 0,
-                        "enchant_card" => self.enchant_card() > 0,
-                        "inherited" => value.as_bool() == Some(true),
-                        "sockets" => sockets::saved_sockets(&self.metadata).is_some(),
-                        "fusion" => fusion::saved_fusion(value).is_some(),
-                        _ => false,
-                    })
+                    && fields.iter().all(|(key, value)| self.plain_equipment_field(key, value))
             })
     }
 
+    fn plain_equipment_field(&self, key: &str, value: &Value) -> bool {
+        match key {
+            "bound" | "force_trade_attach" => value.as_bool() == Some(true),
+            "reinforcement" => value.as_u64().is_some_and(|level| level <= 31),
+            "forging" => self.forging() > 0,
+            "dimensional" => self.dimensional_attribute() > 0,
+            "enchant_card" => self.enchant_card() > 0,
+            "inherited" => value.as_bool() == Some(true),
+            "sockets" => sockets::saved_sockets(&self.metadata).is_some(),
+            "fusion" => fusion::saved_fusion(value).is_some(),
+            "quality_seed" => crate::equipment::quality::valid_quality_seed(value),
+            _ => false,
+        }
+    }
+
     pub(crate) fn plain_or_fixed_growth(&self, definition: &ItemDefinition) -> bool {
+        if self.has_magic_seal_state() || !self.valid_quality_metadata(definition) {
+            return false;
+        }
         (definition.custom_options.is_none() && self.plain_equipment_metadata())
             || (self.quantity == 1
                 && self
@@ -316,6 +327,9 @@ impl Item {
     }
 
     pub fn medal_metadata(&self) -> bool {
+        if self.metadata.get("quality_seed").is_some() {
+            return false;
+        }
         self.plain_equipment_metadata()
             || self.metadata.as_object().is_some_and(|fields| {
                 fields.contains_key("guardian_gems")
@@ -383,6 +397,7 @@ fn fixed_growth(metadata: &Value) -> Option<[u16; 4]> {
             "inherited" => value.as_bool() == Some(true),
             "sockets" => sockets::saved_sockets(metadata).is_some(),
             "fusion" => fusion::saved_fusion(value).is_some(),
+            "quality_seed" => crate::equipment::quality::valid_quality_seed(value),
             _ => false,
         })
     })?;
@@ -532,6 +547,12 @@ impl Assets {
         to: Position,
         quantity: u32,
     ) -> Result<()> {
+        if [from, to].into_iter().filter_map(|position| self.index(position))
+            .any(|index| self.items[index].has_magic_seal_state())
+        {
+            ensure!([from, to].iter().all(|position| position.container == Container::Bag
+                && position.slot < BAG_EQUIPMENT_PAGE), "带解封状态的装备目前仅支持主装备包内移动");
+        }
         if [from, to]
             .iter()
             .any(|position| position.container == Container::SharedMaterial)
@@ -1062,6 +1083,9 @@ impl Assets {
     ) -> Result<()> {
         let source = self.index(from).context("背包槽为空")?;
         let item = &self.items[source];
+        ensure!(!item.has_magic_seal_state()
+            && self.index(target).is_none_or(|index| !self.items[index].has_magic_seal_state()),
+            "带解封状态的装备目前不支持穿戴交换");
         let definition = catalog.get(item.template)?;
         if definition.avatar_requires_source {
             let appearance = item
@@ -1106,6 +1130,7 @@ impl Assets {
             "卸下的源槽或目标槽无效"
         );
         let index = self.index(from).context("装备槽为空")?;
+        ensure!(!self.items[index].has_magic_seal_state(), "带解封状态的装备目前仅支持主装备包内移动");
         let (storage, slots) = storage(catalog.get(self.items[index].template)?);
         ensure!(
             to.container == storage && slots.contains(&to.slot),

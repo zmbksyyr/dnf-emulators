@@ -3,6 +3,7 @@ use super::*;
 fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     let database = std::env::temp_dir().join(format!("s9a5-discard-{}.sqlite", std::process::id()));
     let items = database.with_extension("json");
+    let dungeon = database.with_extension("dungeon.json");
     std::fs::write(
         &items,
         br#"[
@@ -10,9 +11,12 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
           {"template":12,"name":"Protected","max_stack":20,"client_material":5002,"discard_blocked":true}
         ]"#,
     ).unwrap();
+    std::fs::write(&dungeon, br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+        "monsters":[{"ordinal":1,"template":993,"level":12,"boss":true}]}]}"#).unwrap();
     let config = crate::Config {
         database: database.clone(),
         items: Some(items.clone()),
+        solo_dungeon: Some(crate::SoloConfig::File(dungeon.clone())),
         ..Default::default()
     };
     let app = App::fixture_from_config(&config).unwrap();
@@ -76,6 +80,10 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     }
     let valid = make_body(10, 137, 5);
     let mut recent = crate::replay::RecentRequests::default();
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    assert_eq!(session.scene, crate::session::Scene::SoloSelection);
+    assert!(app.dispatch(&mut session, 18, &make_body(11, 138, 1), 1).is_err());
+    assert_eq!(app.db.assets(2).unwrap(), before);
     let sql = rusqlite::Connection::open(&database).unwrap();
     sql.execute_batch(
         "CREATE TRIGGER fail_discard AFTER UPDATE ON character_assets
@@ -123,15 +131,36 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     assert_eq!(remaining.quantity, 17);
     assert_eq!(saved.gold, before.gold);
     assert_eq!(saved.next_item_id, before.next_item_id);
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&990u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 2).unwrap();
+    app.dispatch(&mut session, 37, &[], 3).unwrap();
+    app.dispatch(&mut session, 40, &[], 4).unwrap();
+    let dead = session.solo.clone();
+    assert!(dead.as_ref().is_some_and(|run| run.dead));
     let mut replay = valid.clone();
     *replay.last_mut().unwrap() = 1;
     let repeated = recent
-        .dispatch(&app, &mut session, 18, 23, &replay, 0)
+        .dispatch(&app, &mut session, 18, 23, &replay, 4)
         .unwrap();
     assert_eq!(repeated.len(), 2);
     assert_eq!(repeated[0].body[0], 0);
     assert_eq!(repeated[1], replies[1]);
     assert_eq!(app.db.assets(2).unwrap(), saved);
+    // 倒地后的普通删除仍走本人实物事务，晶块消耗的战斗判定不参与这次删除。
+    let payload = [26, 9, 8, 1, 16, 9, 24, 137, 39, 32, 1];
+    let mut single = (payload.len() as u32).to_le_bytes().to_vec();
+    single.extend(payload);
+    let deleted = recent.dispatch(&app, &mut session, 18, 25, &single, 5).unwrap();
+    assert_eq!(deleted[0], wire::discard::DiscardRequest::parse(&single).unwrap().ack());
+    let after = app.db.assets(2).unwrap();
+    assert_eq!(after.items.iter().find(|item| item.id == original.id).unwrap().quantity, 16);
+    assert_eq!(after.revision, saved.revision + 1);
+    assert_eq!(session.solo, dead);
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), dead);
+    assert_eq!(recent.dispatch(&app, &mut session, 18, 25, &single, 5).unwrap()[1..], deleted[1..]);
+    assert_eq!(app.db.assets(2).unwrap(), after);
+    app.dispatch(&mut session, 42, &[], 6).unwrap();
 
     recent.dispatch(&app, &mut session, 7, 24, &[], 0).unwrap();
     let (mut second, _) = crate::tests::login(&app, 11, 2);
@@ -151,10 +180,11 @@ fn ordinary_discard_commits_the_requested_quantity_and_deduplicates_replay() {
     drop(sql);
     drop(app);
     let app = App::fixture_from_config(&config).unwrap();
-    assert_eq!(app.db.assets(2).unwrap(), saved);
+    assert_eq!(app.db.assets(2).unwrap(), after);
     drop(app);
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
+    std::fs::remove_file(dungeon).unwrap();
 }
 
 #[test]

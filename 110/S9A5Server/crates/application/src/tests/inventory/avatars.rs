@@ -276,3 +276,209 @@ fn empty_first_slot_moves_avatar_within_its_bag() -> anyhow::Result<()> {
     assert_eq!(app.db.assets(2)?, expected);
     Ok(())
 }
+
+#[test]
+fn unique_avatar_action_rejects_eight_non_native_parts_and_legacy_projection() -> anyhow::Result<()> {
+    use game::inventory::{Container, Position};
+    use wire::character::CHANGE_UNIQUE_AVATAR;
+
+    let mut app = crate::tests::app();
+    let templates = [417550025, 417560023, 417570023, 417500023,
+        417510023, 417540023, 417520023, 417530022];
+    let definitions: Vec<_> = templates.into_iter().enumerate().map(|(slot, template)| {
+        json!({"template":template,"name":"Test Avatar","max_stack":1,"equipment_slot":slot,
+            "client_equipment":{"template":template,"avatar_ability":0},
+            "unique_avatar_set":{"type_id":42,"part_set":1045}})
+    }).collect();
+    app.resources.items.append_debug_items(&serde_json::to_vec(&definitions)?)?;
+    let items = &app.resources.items;
+    app.db.edit_assets(2, app.db.asset_revision(2)?, |assets, role| {
+        for (slot, template) in templates.into_iter().enumerate() {
+            let definition = items.get(template)?;
+            assert!(definition.unique_avatar_set().is_none());
+            assets.grant(definition, 1, Value::Null)?;
+            let source = assets.items.iter().find(|item| item.template == template
+                && item.position.container == Container::Avatar).unwrap().position;
+            assets.equip(items, role, source, Position::worn(16 + slot as u16)?)?;
+        }
+        Ok(())
+    })?;
+    let packet = app.wire.characters[1].town.iter_mut().find(|packet| {
+        (packet.kind, packet.id, packet.body.first()) == (0, 2, Some(&0))
+    }).unwrap();
+    packet.body[138..140].copy_from_slice(&[3, 42]);
+    let (mut session, entered) = crate::tests::login(&app, 11, 1);
+    let actor = entered.iter().find(|packet| {
+        (packet.kind, packet.id, packet.body.first()) == (0, 2, Some(&0))
+    }).unwrap();
+    assert_eq!(&actor.body[138..140], &[0, 0]);
+    let original = app.db.assets(2)?;
+    let mut body = [0; 20];
+    body[16..].copy_from_slice(&2u32.to_le_bytes());
+    let (result, writes) = store::observe_writes(|| app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, &body, 1));
+    assert!(result.is_err());
+    assert_eq!(writes.commits, 0);
+    assert_eq!(app.db.assets(2)?, original);
+    assert!(session.unique_avatar_action.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要 S9A5_PVF_INPUT，本版原生神器装扮八件套及选图复位"]
+fn v50_unique_avatar_action_checks_worn_native_set_and_resets_at_gate() -> anyhow::Result<()> {
+    use anyhow::Context;
+    use game::inventory::{Container, Position};
+    use resources::items::UniqueAvatarSet;
+    use wire::{Packet, character::CHANGE_UNIQUE_AVATAR};
+
+    const SET: [u32; 8] = [417550025, 417560023, 417570023, 417500023,
+        417510023, 417540023, 417520023, 417530022];
+    const ORDINARY: u32 = 417540080;
+    let native = UniqueAvatarSet { type_id: 42, part_set: 1045 };
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        pvf: Some(crate::PvfConfig {
+            path: std::env::var_os("S9A5_PVF_INPUT").context("缺少 PVF")?.into(),
+        }),
+        ..Default::default()
+    })?;
+    let role = app.db.role_at_slot(1)?;
+    assert_eq!((role.job, role.grow, role.stage, role.level), (16, 1, 3, 110));
+    let id = role.id;
+    let items = &app.resources.items;
+    for (slot, template) in SET.into_iter().enumerate() {
+        let definition = items.get(template)?;
+        assert_eq!(definition.equipment_slot, Some(slot as u8));
+        assert_eq!(definition.unique_avatar_set(), Some(native));
+    }
+    assert_eq!(items.get(ORDINARY)?.unique_avatar_set(), None);
+    app.db.edit_assets(id, app.db.asset_revision(id)?, |assets, role| {
+        for (slot, template) in SET.into_iter().enumerate() {
+            let worn = if slot == 5 { ORDINARY } else { template };
+            assets.grant(items.get(worn)?, 1, Value::Null)?;
+            let source = assets.items.iter().find(|item| item.template == worn
+                && item.position.container == Container::Avatar).context("缺少原生装扮实例")?.position;
+            assets.equip(items, role, source, Position::worn(16 + slot as u16)?)?;
+        }
+        assets.grant(items.get(SET[5])?, 1, Value::Null)
+    })?;
+
+    fn mode_zero(packets: &[Packet]) -> &Packet {
+        packets.iter().find(|packet| {
+            (packet.kind, packet.id, packet.body.first()) == (0, 2, Some(&0))
+        }).expect("缺少角色外观")
+    }
+    fn action(value: u32) -> [u8; 20] {
+        let mut body = [0; 20];
+        body[16..].copy_from_slice(&value.to_le_bytes());
+        body
+    }
+    let request = app.db.assets(id)?;
+    let shoe_slot = request.items.iter().find(|item| item.template == SET[5]).unwrap().position.slot;
+    let mut wear = charm_move(u8::try_from(shoe_slot)?, SET[5], 3, 5, ORDINARY);
+    wear[0] = 1;
+    wear[7] = 1;
+    let mut remove = wear;
+    remove[3..7].copy_from_slice(&ORDINARY.to_le_bytes());
+    remove[14..18].copy_from_slice(&SET[5].to_le_bytes());
+
+    // 沿用真实普通入口测试所需的已完成任务，之后只打开选图。
+    let completed = app.wire.characters[1].town.iter_mut().find(|p| p.id == 342).unwrap();
+    let count = wire::u32at(&completed.body, 0)? + 4;
+    completed.body[..4].copy_from_slice(&count.to_le_bytes());
+    for quest in [3514u32, 12122, 13488, 13595] {
+        completed.body.extend(quest.to_le_bytes());
+    }
+    let (mut session, entered) = crate::tests::login(&app, 11, 1);
+    assert_eq!(&mode_zero(&entered).body[138..140], &[0, 0]);
+    assert!(app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, &action(2), 1).is_err());
+    assert_eq!(app.db.assets(id)?, request);
+
+    let equipped = app.dispatch(&mut session, 19, &wear, 2)?;
+    let default = mode_zero(&equipped).clone();
+    assert_eq!(&default.body[138..140], &[1, 42]);
+    let actual = app.db.assets(id)?;
+    assert_eq!(actual.unique_avatar_set(&app.resources.items, &role), Some(native));
+    let mut bad = actual.clone();
+    let shoe = bad.items.iter_mut().find(|item| item.template == SET[5]).unwrap();
+    shoe.quantity = 2;
+    assert_eq!(bad.unique_avatar_set(&app.resources.items, &role), None);
+    let mut wrong_role = role.clone();
+    wrong_role.job = 0;
+    assert_eq!(actual.unique_avatar_set(&app.resources.items, &wrong_role), None);
+    let mut other_role = role.clone();
+    other_role.id += 1;
+    assert_eq!(actual.unique_avatar_set(&app.resources.items, &other_role), None);
+    let alternate = app.resources.items.definitions().find(|item| {
+        item.equipment_slot == Some(5) && item.unique_avatar_set().is_some_and(|set| set != native)
+            && !item.avatar_requires_source && item.can_wear(role.level, role.job, role.grow, |skill| {
+                role.skills.iter().any(|row| row.id == skill && row.level > 0)
+            })
+    }).context("缺少其他原生鞋部位套装对照")?;
+    let mut mixed = actual.clone();
+    mixed.items.iter_mut().find(|item| item.template == SET[5]).unwrap().template = alternate.template;
+    assert_eq!(mixed.unique_avatar_set(&app.resources.items, &role), None);
+
+    let saved_role = serde_json::to_value(app.db.get(id)?)?;
+    let mut recent = crate::replay::RecentRequests::default();
+    for (value, seq) in [(2, 3), (2, 3), (3, 4)] {
+        let (reply, writes) = store::observe_writes(|| recent.dispatch(
+            &app, &mut session, CHANGE_UNIQUE_AVATAR, seq, &action(value), 3,
+        ));
+        let mut expected = default.clone();
+        expected.body[138] = value as u8;
+        assert_eq!(reply?, vec![wire::a(CHANGE_UNIQUE_AVATAR, [1]), expected]);
+        assert_eq!(writes.commits, 0);
+    }
+    assert_eq!(app.db.assets(id)?, actual);
+    assert_eq!(serde_json::to_value(app.db.get(id)?)?, saved_role);
+    for body in [&action(4)[..], &action(2)[..19]] {
+        assert!(app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, body, 4).is_err());
+        assert_eq!(session.unique_avatar_action, Some((native, 3)));
+    }
+    let broken = app.dispatch(&mut session, 19, &remove, 5)?;
+    assert_eq!(&mode_zero(&broken).body[138..140], &[0, 0]);
+    assert!(session.unique_avatar_action.is_none());
+    assert!(app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, &action(3), 6).is_err());
+    let restored = app.dispatch(&mut session, 19, &wear, 7)?;
+    assert_eq!(&mode_zero(&restored).body[138..140], &[1, 42]);
+    app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, &action(3), 8)?;
+
+    let mut region = [0; 13];
+    region[..4].copy_from_slice(&162u32.to_le_bytes());
+    region[4..8].copy_from_slice(&1u32.to_le_bytes());
+    region[8] = 1;
+    region[10] = 1;
+    app.dispatch(&mut session, 36, &region, 9)?;
+    assert_eq!(session.unique_avatar_action, Some((native, 3)));
+    let choices = session.solo_choices().to_vec();
+    let before_gate = app.db.assets(id)?;
+    if let Ok(packets) = app.dispatch(&mut session, 15, &u32::MAX.to_le_bytes(), 10) {
+        assert!(!packets.iter().any(|packet| {
+            (packet.kind, packet.id) == (1, 15) && packet.body.first() == Some(&1)
+        }));
+        assert!(!packets.iter().any(|packet| (packet.kind, packet.id) == (0, 2)));
+    }
+    assert_eq!(session.scene, crate::session::Scene::Town);
+    assert_eq!(session.town_region(), Some((162, 1)));
+    assert_eq!(session.solo_choices(), choices.as_slice());
+    assert_eq!(session.unique_avatar_action, Some((native, 3)));
+    assert_eq!(app.db.assets(id)?, before_gate);
+    let opened = app.dispatch(&mut session, 15, &[0; 4], 11)?;
+    assert_eq!((opened[0].kind, opened[0].id), (0, 2));
+    assert_eq!(&opened[0].body[138..140], &[1, 42]);
+    assert_eq!(opened[1], wire::a(15, [1]));
+    assert_eq!(session.scene, crate::session::Scene::SoloSelection);
+    assert!(session.solo_choices().contains(&100003221));
+    assert!(session.unique_avatar_action.is_none());
+    assert!(app.dispatch(&mut session, CHANGE_UNIQUE_AVATAR, &action(2), 12).is_err());
+    app.dispatch(&mut session, 132, &[], 13)?;
+    let reopened = app.dispatch(&mut session, 15, &[0; 4], 14)?;
+    assert_eq!(reopened[0], wire::a(15, [1]));
+    assert_eq!(session.scene, crate::session::Scene::SoloSelection);
+    assert!(!reopened.iter().any(|packet| (packet.kind, packet.id) == (0, 2)));
+    assert_eq!(app.db.assets(id)?, before_gate);
+    let (_, reentered) = crate::tests::login(&app, 11, 1);
+    assert_eq!(&mode_zero(&reentered).body[138..140], &[1, 42]);
+    Ok(())
+}

@@ -62,7 +62,7 @@ impl Cache {
         Self {
             index: entry("paths1", false),
             base: entry("careers4", true),
-            gear: entry("items13", true),
+            gear: entry("items22", true),
         }
     }
 
@@ -239,6 +239,52 @@ mod equivalence;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_avatar_cache_ignores_existing_items13_snapshot() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("s9-items13-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let digest = blake3::hash(b"unique-avatar-items");
+        let open = || {
+            let mut cache = Cache::open(Some(dir.clone()), Some(digest));
+            cache.gear.rebuild = false;
+            cache
+        };
+        let read = |input: &mut dyn Read| -> Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            input.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        let mut old = open();
+        old.gear.path = Some(dir.join(format!("v4-{digest}-items13.bin")));
+        assert!(old.gear.load(read).is_none());
+        old.publish(&ItemCatalog::parse(br#"[{"template":901,"name":"Ore","max_stack":10,
+            "bag_page":"materials","client_material":901}]"#)?);
+        let previous = old.gear.load(read).unwrap();
+
+        let mut cold = open();
+        assert_ne!(cold.gear.path, old.gear.path);
+        assert!(old.gear.path.as_ref().unwrap().is_file());
+        assert!(cold.gear.load(read).is_none());
+        assert_eq!(cold.status("equipment"), "miss");
+        let items = ItemCatalog::parse(br#"[{"template":902,"name":"Avatar","max_stack":1,
+            "equipment_slot":0,"client_equipment":{"template":902,"avatar_ability":0}}]"#)?;
+        cold.publish(&items);
+        let mut expected = Vec::new();
+        items.write_snapshot(&mut expected)?;
+        assert_ne!(previous, expected);
+        let mut hot = open();
+        assert_eq!(hot.gear.load(read), Some(expected));
+        assert_eq!(hot.status("equipment"), "hit");
+        assert_eq!(old.gear.load(read), Some(previous));
+        for entry in [old.gear, hot.gear] {
+            let path = entry.path.unwrap();
+            fs::remove_file(path.with_extension("lock"))?;
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
 
     #[test]
     fn transferable_stack_rebuilds_the_old_item_cache() -> Result<()> {

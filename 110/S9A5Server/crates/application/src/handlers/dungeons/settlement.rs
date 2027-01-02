@@ -1,6 +1,6 @@
 use crate::{
     App,
-    session::{Session, SoloRetry},
+    session::{Scene, Session, SoloRetry},
 };
 use anyhow::{Context, Result, ensure};
 use game::{Repository, dungeons::Run};
@@ -26,7 +26,7 @@ impl App {
         definition: &SoloDungeon,
     ) -> Result<Option<Vec<Packet>>> {
         let run = next.solo.as_mut().context("缺少当前副本")?;
-        if matches!(op, 46 | 69..=71) {
+        if matches!(op, 46 | 69..=71 | 1426) {
             // 武斗大会同样由 C46 结算，但不接受普通翻牌命令。
             ensure!(
                 definition.tutorial.is_none()
@@ -68,6 +68,16 @@ impl App {
                 }
                 crate::diagnostics::route("fixed_reply");
                 vec![solo_result::card_ack(op, true)]
+            }
+            1426 => {
+                wire::checked(body, 0)?;
+                ensure!(
+                    next.scene == Scene::Solo && run.can_confirm_result(),
+                    "当前没有可确认的结算"
+                );
+                // 跳过界面是单向报告，领取仍由原结算流程独立处理。
+                crate::diagnostics::route("card_skip");
+                vec![]
             }
             72 => {
                 ensure!(run.can_confirm_result(), "结果请求无效");

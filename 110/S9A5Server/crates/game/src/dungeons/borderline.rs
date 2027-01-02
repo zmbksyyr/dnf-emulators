@@ -159,12 +159,41 @@ fn v50_borderline_revival_rechecks_route_before_charging() -> Result<()> {
     let harder = loader.borderline(1, 1, &mut items)?;
     let mut dead = Run::start(1, 100, &d, 0)?;
     dead.confirm_loaded();
+    for key in dead.keys().to_vec() {
+        dead.kill(&d, key, 101, true, false)?;
+    }
+    dead.walk(&d, d.rooms[1].cell)?;
+    dead.confirm_loaded();
+    dead.mark_checkpoint(102);
     dead.die()?;
+    let (room, key) = dead.visited.iter().find_map(|(&index, saved)| {
+        let (actors, offset) = d.rooms[index].actors(saved.map)?;
+        Run::room_keys(dead.id, index, actors.len(), offset)
+            .zip(actors)
+            .find(|(key, actor)| {
+                !actor.nonblocking && actor.deferred_parent.is_none() && saved.killed.contains(key)
+            })
+            .map(|(key, _)| (index, key))
+    }).context("异面边界缺少前序必杀对象")?;
+    let mut damaged = dead.clone();
+    assert!(damaged.visited.get_mut(&room).unwrap().killed.remove(&key));
+    let before = damaged.clone();
+    assert!(damaged.resume(&d, 103).is_err());
+    assert!(damaged.revive(&d, 103, Some(110)).is_err());
+    assert_eq!(damaged, before);
+
+    // 原局从持久化状态恢复后仍能再次加载并复活。
+    dead = serde_json::from_slice(&serde_json::to_vec(&dead)?)?;
+    dead.resume(&d, 103)?;
+    assert!(dead.confirm_loaded());
+    let deadline = dead.revival_deadline(&d, 103).context("缺少复活倒计时")?;
     let mut revived = dead.clone();
-    assert!(revived.revive(&other, 101, Some(110)).is_err());
-    assert!(revived.revive(&harder, 101, Some(110)).is_err());
+    assert!(revived.revive(&other, 104, Some(deadline)).is_err());
+    assert!(revived.revive(&harder, 104, Some(deadline)).is_err());
+    assert!(revived.revive(&d, deadline, Some(deadline)).is_err());
     assert_eq!(dead, revived);
-    revived.revive(&d, 101, Some(110))?;
+    revived.revive(&d, 104, Some(deadline))?;
+    revived.mark_checkpoint(104);
     let mut assets = crate::inventory::Assets {
         revision: 0,
         gold: 0,
@@ -180,14 +209,26 @@ fn v50_borderline_revival_rechecks_route_before_charging() -> Result<()> {
         character: 1,
         next_item_id: 1,
     };
+    let wallet = assets.clone();
     let mut mismatched = revived.clone();
     mismatched.borderline_route = Some(2);
     assert!(dead.charge_revival(&mismatched, &mut assets).is_err());
     mismatched = revived.clone();
     mismatched.difficulty = 1;
     assert!(dead.charge_revival(&mismatched, &mut assets).is_err());
-    assert_eq!(assets.revival_coins, 1);
+    mismatched = revived.clone();
+    assert!(mismatched.visited.get_mut(&room).unwrap().killed.remove(&key));
+    assert!(dead.charge_revival(&mismatched, &mut assets).is_err());
+    mismatched = revived.clone();
+    mismatched.experience.clear += 1;
+    assert!(dead.charge_revival(&mismatched, &mut assets).is_err());
+    mismatched = revived.clone();
+    mismatched.checkpoint_at = dead.checkpoint_at - 1;
+    assert!(dead.charge_revival(&mismatched, &mut assets).is_err());
+    assert_eq!(assets, wallet);
     dead.charge_revival(&revived, &mut assets)?;
+    assert_eq!(assets.revival_coins, 0);
+    assert!(dead.charge_revival(&revived, &mut assets).is_err());
     assert_eq!(assets.revival_coins, 0);
     Ok(())
 }

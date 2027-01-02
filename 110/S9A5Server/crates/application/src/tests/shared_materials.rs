@@ -480,3 +480,110 @@ fn shared_materials_grant_store_and_deduct_across_characters() {
     std::fs::remove_file(database).unwrap();
     std::fs::remove_file(items).unwrap();
 }
+
+#[test]
+fn shared_material_bag_moves_and_retries_preserve_solo_run() -> anyhow::Result<()> {
+    use crate::session::Scene;
+    use game::inventory::{Assets, Position};
+
+    let items = std::env::temp_dir().join(format!(
+        "s9a5-shared-solo-move-{}.json",
+        std::process::id()
+    ));
+    let dungeon = items.with_extension("dungeon.json");
+    std::fs::write(&items, br#"[{"template":3033,"name":"Crystal","client_material":3033,"max_stack":10,"bag_page":"materials"}]"#)?;
+    std::fs::write(
+        &dungeon,
+        br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+        "monsters":[{"ordinal":1,"template":993,"level":12,"boss":true}]}]}"#,
+    )?;
+    let app = App::fixture_from_config(&Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        solo_dungeon: Some(crate::SoloConfig::File(dungeon.clone())),
+        shared_materials: true,
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    std::fs::remove_file(dungeon)?;
+    let crystal = app.resources.items.get(3033)?;
+    app.db.edit_assets(2, 0, |assets, _| assets.grant(crystal, 10, Value::Null))?;
+    let shared = Position::shared_material(363)?;
+    let private = Position::bag(120)?;
+    let quantity = |assets: &Assets, position| {
+        assets.items.iter()
+            .find(|item| item.position == position)
+            .map_or(0, |item| item.quantity)
+    };
+    let request = |from: u16, to: u16, count: u32, target: u32| {
+        let mut body = [0; 28];
+        body[1..3].copy_from_slice(&from.to_le_bytes());
+        body[3..7].copy_from_slice(&3033u32.to_le_bytes());
+        body[7..11].copy_from_slice(&count.to_le_bytes());
+        body[12..14].copy_from_slice(&to.to_le_bytes());
+        body[14..18].copy_from_slice(&target.to_le_bytes());
+        body[22..26].fill(255);
+        body
+    };
+    let (mut session, _) = login(&app, 11, 1);
+    let (mut other, _) = login(&app, 11, 2);
+    let mut recent = RecentRequests::default();
+    app.dispatch(&mut session, 15, &[0; 4], 1)?;
+    assert_eq!(session.scene, Scene::SoloSelection);
+    let withdraw = request(363, 121, 3, 0);
+    let moved = recent.dispatch(&app, &mut session, 19, 1, &withdraw, 2)?;
+    assert_eq!(moved[0], wire::inventory::BagMove::parse(&withdraw)?.ack(3));
+    assert_eq!((moved[1].id, moved[2].id), (14, 14));
+    assert_eq!((u32at(&moved[1].body, 9)?, u32at(&moved[2].body, 9)?), (7, 3));
+    assert_eq!(session.scene, Scene::SoloSelection);
+    assert!(session.solo.is_none());
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&990u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 3)?;
+    app.dispatch(&mut session, 37, &[], 3)?;
+    let run = session.solo.clone();
+    let before = app.db.assets(2)?;
+    for invalid in [request(363, 121, 8, 3033), request(363, 9, 1, 0)] {
+        assert!(recent.dispatch(&app, &mut session, 19, 2, &invalid, 4).is_err());
+        assert_eq!(app.db.assets(2)?, before);
+    }
+    let deposit = request(121, 363, 2, 3033);
+    let moved = recent.dispatch(&app, &mut session, 19, 2, &deposit, 4)?;
+    assert_eq!(moved[0], wire::inventory::BagMove::parse(&deposit)?.ack(2));
+    assert_eq!((u32at(&moved[1].body, 9)?, u32at(&moved[2].body, 9)?), (1, 9));
+    assert_eq!(session.solo, run);
+    assert_eq!(app.db.solo_run(2, 990)?, run);
+    app.dispatch(&mut session, 40, &[], 5)?;
+    let dead = session.solo.clone();
+    assert!(dead.as_ref().is_some_and(|run| run.dead));
+    app.dispatch(&mut other, 19, &request(363, 121, 2, 0), 5)?;
+    let current = app.db.assets(2)?;
+    let other_current = app.db.assets(3)?;
+    assert_eq!((quantity(&current, shared), quantity(&current, private)), (7, 1));
+    assert_eq!((quantity(&other_current, shared), quantity(&other_current, private)), (7, 2));
+    let retry = recent.dispatch(&app, &mut session, 19, 1, &withdraw, 6)?;
+    assert_eq!(retry[0], wire::rejected(19, &withdraw)[0]);
+    assert_eq!((u32at(&retry[1].body, 9)?, u32at(&retry[2].body, 9)?), (7, 1));
+    assert_eq!(app.db.assets(2)?, current);
+    assert_eq!(app.db.assets(3)?, other_current);
+    let mut warehouse = withdraw;
+    warehouse[11] = 2;
+    warehouse[12..14].fill(0);
+    assert!(recent.dispatch(&app, &mut session, 19, 3, &warehouse, 6)?.is_empty());
+    let mut account_warehouse = warehouse;
+    account_warehouse[11] = 12;
+    assert!(recent.dispatch(&app, &mut session, 19, 4, &account_warehouse, 6)?.is_empty());
+    assert_eq!(app.db.assets(2)?, current);
+    assert_eq!(session.solo, dead);
+    assert_eq!(app.db.solo_run(2, 990)?, dead);
+    app.dispatch(&mut session, 42, &[], 7)?;
+    let stored = recent.dispatch(&app, &mut session, 19, 3, &warehouse, 8)?;
+    assert_eq!(stored[0].body[0], 1);
+    let saved = app.db.assets(2)?;
+    assert_eq!(quantity(&saved, shared), 4);
+    assert_eq!(quantity(&saved, Position::warehouse(0)?), 3);
+    let (_, entered) = login(&app, 11, 1);
+    assert!(entered.iter().any(|p| p.kind == 0 && p.id == 13 && p.body[0] == 0));
+    assert_eq!(app.db.assets(2)?, saved);
+    Ok(())
+}

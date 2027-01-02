@@ -214,6 +214,7 @@ impl App {
                     }
                     None
                 }
+                Objective::UseStackable(_) => None,
                 Objective::Battle(_) | Objective::Collect { .. } => definition.complete_npc,
                 Objective::ReachTown(ref range) => {
                     ensure!(

@@ -27,7 +27,7 @@ impl App {
             return Ok(None);
         }
         match admission {
-            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame),
+            Some((completed, active, fame)) => self.solo_permissions_with_state(next, completed, active, fame, next.level()),
             None => self.solo_permissions(next),
         }.map(Some)
     }
@@ -101,7 +101,8 @@ impl App {
             None => next.character_and_town_request(op, b, self, now)?,
         };
         if let Some(entry) = &entry
-            && next.scene == Scene::Town && next.channel == 11
+            && next.scene == Scene::Town
+            && (next.channel == 11 || next.mailbox_notice_character() == Some(entry.role.id))
             && let Some(alert) = self.with_mailbox_notice_read(&next, now, || self.mailbox_alarm(entry.role.id, now))? {
             packets.push(alert);
         }
@@ -255,7 +256,7 @@ impl Session {
                     return Ok(out);
                 }
                 // 已知命令的状态拒绝仍按原协议静默。只有分派链终点能判定未匹配。
-                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|132|166|439|449|450|2043..=2046|2143)
+                if matches!(op,1|4|12|13|15|16|18..=23|31..=34|37..=43|45|46|69..=72|117|132|166|439|449|450|863|1426|2043..=2046|2143)
                     || crate::diagnostics::already_rejected()
                 {
                     crate::diagnostics::reject("validate", "wrong_scene");

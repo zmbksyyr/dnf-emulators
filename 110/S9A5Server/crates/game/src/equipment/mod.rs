@@ -7,6 +7,7 @@ mod gear_upgrade;
 mod inheritance;
 pub(crate) mod jades;
 pub(crate) mod medals;
+pub(crate) mod quality;
 mod reinforcement;
 mod runes;
 pub(crate) mod sockets;
@@ -15,9 +16,10 @@ use crate::inventory::{Assets, BAG_MATERIAL_SLOTS, Container, Item};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-pub use dimensional::DimensionalInvest;
+pub use dimensional::{DimensionalInvest, DimensionalMode};
 pub use fusion::Fusion;
 pub use inheritance::Inheritance;
+pub use quality::GOLDEN_WEAPON_QUALITY_SEED;
 pub use reinforcement::EnhancementResult;
 pub use sockets::Emblem;
 

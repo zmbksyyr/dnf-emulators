@@ -1,4 +1,5 @@
 mod operations;
+mod gift_boxes;
 mod retry;
 mod warehouse;
 use crate::{
@@ -70,6 +71,7 @@ impl App {
             | sorting::UNLOCK
             | trade_locks::LOCK..=trade_locks::CANCEL_UNLOCK => AssetRoute::Inventory,
             reinforcement::USE_TICKET
+            | wire::quality_box::USE
             | wire::forging::FORGE
             | wire::dimensional::INVEST
             | wire::enchant::APPLY_BEAD
@@ -99,13 +101,23 @@ impl App {
         if bag.container == Container::Worn {
             std::mem::swap(&mut bag, &mut worn);
         }
-        // 普通背包内部移动和普通装备穿脱不依赖战局进度。其他容器仍需原入口。
-        let same_bag = [bag, worn].iter().all(|p| {
+        // 本人背包和穿戴操作由各自的槽位、资源和实物规则办理；仓库仍使用原入口。
+        let shared_bag = self.shared_materials && movement.from_list == 0 && movement.to_list == 0
+            && movement.uses_shared_materials()
+            && [bag, worn].iter().all(|p| {
+                matches!(p.container, Container::Bag | Container::SharedMaterial)
+            });
+        let same_bag = shared_bag || [bag, worn].iter().all(|p| {
             matches!(p.container, Container::Bag | Container::Shortcut)
         });
         let ordinary_wear = bag.container == Container::Bag && bag.slot < BAG_EQUIPMENT_PAGE
             && worn.container == Container::Worn && worn.slot < 16;
-        if !same_bag && !ordinary_wear {
+        let special_bag = bag.container == worn.container && matches!(bag.container,
+            Container::Avatar | Container::Pet | Container::Medal | Container::Talisman
+                | Container::Rune | Container::Jade);
+        let special_wear = worn.container == Container::Worn && matches!(bag.container,
+            Container::Avatar | Container::Pet | Container::Medal | Container::Talisman);
+        if !same_bag && !ordinary_wear && !special_bag && !special_wear {
             return Ok(None);
         }
         if let Some(run) = &s.solo {
@@ -123,6 +135,14 @@ impl App {
         Ok(vec![wire::character::fame(id, fame.max(s.epic_fame_floor))])
     }
 
+    fn bag_movement_actors(&self, s: &Session, movement: &BagMove, assets: &Assets, fame: u32) -> Result<Vec<Packet>> {
+        // 装扮和宠物的穿戴位置仍由原角色外观投影同步；其他专用栏已有独立槽位更新。
+        if matches!((movement.from_list, movement.to_list), (1 | 7, 3) | (3, 1 | 7)) {
+            return self.equipment_actors(s, assets, fame);
+        }
+        self.movement_actors(s, assets, fame)
+    }
+
     pub(crate) fn inventory_request(
         &self,
         s: &mut Session,
@@ -134,14 +154,17 @@ impl App {
             return self.account_warehouse_request(s, op, b);
         }
         if op == wire::consumables::USE {
-            let combat = s.in_active_combat();
-            ensure!(
-                s.account.is_some() && (s.scene == Scene::Town || combat),
-                "当前场景无法使用道具"
-            );
-            let id = s.selected.context("缺少道具使用角色")?;
+            let id = inventory_character(s).context("缺少当前道具使用角色")?;
             let request = crate::diagnostics::parsed(wire::consumables::UseItem::parse(b))?;
             crate::diagnostics::record(|f| f.item = Some(request.template));
+            if self.guided_consumable(request.template) {
+                return self.use_guide_consumable(s, id, request, now);
+            }
+            let combat = s.in_active_combat();
+            ensure!(
+                s.scene == Scene::Town || combat,
+                "当前场景无法使用道具"
+            );
             let revision = self.db.asset_revision(id)?;
             let (role, packets) = self.db.use_consumable(id, revision, |assets, role| {
                 let before = assets.clone();
@@ -247,17 +270,17 @@ impl App {
                     !discard.includes_private_crystals() || s.in_active_combat(),
                     "私有晶块只能在战斗中消耗"
                 );
+                let consumes_crystals = discard.rows().iter().all(|row| row.action == 2);
                 ensure!(
-                    s.account.is_some()
-                        && (s.scene == Scene::Town
+                    !consumes_crystals || (s.scene == Scene::Town
                             || s.in_active_combat()
                             || (s.scene == Scene::Training
                                 && discard.includes_shared_materials()
                                 && self.shared_materials)),
-                    "当前场景无法丢弃物品"
+                    "当前场景无法消耗晶块"
                 );
-                let id = s.selected.context("缺少丢弃角色")?;
-                if s.scene == Scene::Training && discard.rows().iter().all(|row| row.action == 2) {
+                let id = inventory_character(s).context("缺少丢弃角色")?;
+                if s.scene == Scene::Training && consumes_crystals {
                     crate::diagnostics::route("training_crystals");
                     let ack = crate::diagnostics::parsed(wire::town::crystals(b))?;
                     // 只在快照上校验共享晶块的来源与数量，练习不写回资产。
@@ -267,8 +290,7 @@ impl App {
                 }
                 let quest_items = discard.includes_quest_slots()
                     && !self.resources.quests.client_quests.is_empty();
-                let shortcut =
-                    s.scene == Scene::Town && discarded_shortcuts(&discard).next().is_some();
+                let shortcut = discarded_shortcuts(&discard).next().is_some();
                 let revision = self.db.asset_revision(id)?;
                 return self.db.with_quest(id, |tx| {
                     let role = tx.role()?;
@@ -334,7 +356,7 @@ impl App {
                     let change = prior_fame.map(|previous| (previous, fame(&assets)));
                     if let Some((previous, current)) = change {
                         if current.max(s.epic_fame_floor) != previous.max(s.epic_fame_floor) {
-                            packets.extend(self.equipment_actors(s, &assets, current)?);
+                            packets.extend(self.movement_actors(s, &assets, current)?);
                         }
                     }
                     packets.extend(crate::projection::containers::restore_after_move(
@@ -375,7 +397,7 @@ impl App {
                 f.quantity = Some(movement.quantity)
             });
             let revision = self.db.asset_revision(id)?;
-            return self.db.with_quest(id, |tx| {
+            let (packets, avatar_action) = self.db.with_quest(id, |tx| {
                 let role = tx.role()?;
                 let base = self.main_bag_template_for(&role)?;
                 let mut moved = None;
@@ -411,8 +433,11 @@ impl App {
                     &self.resources.items,
                     assets.fame_equipment(),
                 );
+                let avatar_action = s.unique_avatar_action.filter(|&(set, _)| {
+                    assets.unique_avatar_set(&self.resources.items, &role) == Some(set)
+                });
                 if movement.changes_equipment() || fame != prior_fame {
-                    packets.extend(self.movement_actors(s, &assets, fame)?);
+                    packets.extend(self.bag_movement_actors(s, &movement, &assets, fame)?);
                     packets.extend(self.equipment_quest_update(&role, prior_fame, fame, || {
                         tx.quest_progress(self.quest_progress_ids())
                     })?);
@@ -422,8 +447,10 @@ impl App {
                     &assets,
                     now,
                 ));
-                Ok(packets)
-            });
+                Ok((packets, avatar_action))
+            })?;
+            s.unique_avatar_action = avatar_action;
+            return Ok(packets);
         }
         if op == 20
             && let Some(id) = inventory_character(s)

@@ -25,6 +25,8 @@ enum Field {
     AvatarFuncFilter,
     AvatarSelectAbility,
     AvatarTypeSelect,
+    UniqueAvatarType,
+    EffectPartSetIndex,
     EmblemSocketDefault,
     CreateRandomOption,
     FixedOptionLevel,
@@ -58,6 +60,7 @@ pub(super) struct Fields<'a> {
     pub(super) growth_parent: Option<String>,
     creation_rate: Option<u32>,
     special_creation: bool,
+    random_option: Option<bool>,
     mail_equipment: bool,
 }
 
@@ -201,7 +204,12 @@ impl<'a> Fields<'a> {
                         }
                         ("[creation rate]", _) => fields.creation_rate = Some(0),
                         ("[generation type]", _) => fields.special_creation = true,
-                        ("[random option]" | "[rental type]", values) => {
+                        ("[random option]", values) => {
+                            fields.random_option = Some(fields.random_option.is_none()
+                                && matches!(values, [v] if integer(Some(v)) == Some(1)));
+                            fields.special_creation |= !matches!(values, [v] if integer(Some(v)) == Some(0));
+                        }
+                        ("[rental type]", values) => {
                             fields.special_creation |= !matches!(values, [v] if integer(Some(v)) == Some(0));
                         }
                         ("[fame value]", [value]) => fields.fame = integer(Some(value)),
@@ -275,6 +283,8 @@ impl<'a> Fields<'a> {
                 "[avatar func filter]" => AvatarFuncFilter,
                 "[avatar select ability]" => AvatarSelectAbility,
                 "[avatar type select]" => AvatarTypeSelect,
+                "[unique avatar type]" => UniqueAvatarType,
+                "[effect part set index]" => EffectPartSetIndex,
                 "[emblem socket default]" => EmblemSocketDefault,
                 "[create random option]" => CreateRandomOption,
                 "[fixed option level]" => FixedOptionLevel,
@@ -315,6 +325,10 @@ impl<'a> Fields<'a> {
                 _ => continue,
             };
             let slot = &mut fields.values[stored as usize];
+            if matches!(stored, UniqueAvatarType | EffectPartSetIndex) && slot.is_some() {
+                *slot = Some(Cow::Borrowed(&[]));
+                continue;
+            }
             if matches!(stored, UsableJob | UsableGrowtype | RequiredJobSkill | CreateRandomOption)
                 && let Some(existing) = slot
             {
@@ -346,6 +360,39 @@ fn ordinary_creation_requires_one_explicit_rate_and_preserves_special_weight() {
     assert_eq!((entry.weight, entry.plain), (375, false));
     script.extend([tag("[creation rate]"), int(375)]);
     assert!(Fields::parse(&script).creation(77).is_none());
+}
+
+#[test]
+fn magic_seal_support_requires_native_ordinary_rare_free_and_unique_marker() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let base = [
+        tag("[equipment type]"), word("[coat]"), int(16),
+        tag("[attach type]"), word("[free]"), tag("[grade]"), int(5),
+        tag("[rarity]"), int(2), tag("[minimum level]"), int(15),
+        tag("[name]"), word("Coat"), tag("[durability]"), int(60),
+    ];
+    let parse = |tokens: &[Token]| {
+        definition(
+            77, &[&Fields::parse(tokens)], &HashMap::new(), &Arc::default(),
+            &mut HashSet::new(), None, &HashMap::new(), None, None,
+            &FameTables::new(), &Default::default(),
+        ).map(|(_, item)| item.supports_magic_seal()).unwrap_or(false)
+    };
+    assert!(!parse(&base));
+    let mut valid = base.to_vec();
+    valid.extend([tag("[random option]"), int(1)]);
+    assert!(parse(&valid));
+    for extra in [
+        vec![tag("[random option]"), int(1)],
+        vec![tag("[rarity]"), int(3)],
+        vec![tag("[attach type]"), word("[trade]")],
+    ] {
+        let mut invalid = valid.clone();
+        invalid.extend(extra);
+        assert!(!parse(&invalid));
+    }
 }
 
 #[test]
@@ -465,6 +512,43 @@ fn equipment_fields_preserve_overrides_and_inheritance() {
     let chain = layers(&root, &sources).unwrap();
     assert_eq!(growth_field(&chain, &sources, Grade).unwrap(), [int(2)]);
     assert_eq!(growth_field(&chain, &sources, FixedOptionLevel).unwrap(), [int(4)]);
+}
+
+#[test]
+fn unique_avatar_native_fields_require_complete_permanent_grade_four_parts() {
+    let tag = |key: &str| Token { kind: 3, value: 0, text: Some(key.into()) };
+    let word = |key: &str| Token { kind: 6, value: 0, text: Some(key.into()) };
+    let int = |value| Token { kind: 0, value, text: None };
+    let parse = |part: &str, grade, extra: &[Token]| {
+        let mut tokens = vec![
+            tag("[equipment type]"), word(part), int(0),
+            tag("[grade]"), int(grade), tag("[minimum level]"), int(1),
+        ];
+        tokens.extend_from_slice(extra);
+        let fields = Fields::parse(&tokens);
+        let sources = HashMap::new();
+        let chain = layers(&fields, &sources)?;
+        definition(1, &chain, &sources, &Arc::default(), &mut HashSet::new(),
+            None, &HashMap::new(), None, None, &FameTables::new(), &Default::default())
+            .and_then(|(_, item)| item.unique_avatar_set())
+    };
+    let fields = [tag("[unique avatar type]"), int(42), tag("[effect part set index]"), int(1045)];
+    assert_eq!(parse("[hat avatar]", 4, &fields), Some(UniqueAvatarSet { type_id: 42, part_set: 1045 }));
+    assert_eq!(parse("[hat avatar]", 2, &fields), None);
+    assert_eq!(parse("[weapon avatar]", 4, &fields), None);
+    assert_eq!(parse("[hat avatar]", 4, &fields[..2]), None);
+    assert_eq!(parse("[hat avatar]", 4, &[]), None);
+    for bad in [0, -1, 256] {
+        let mut invalid = fields.clone();
+        invalid[1] = int(bad);
+        assert_eq!(parse("[hat avatar]", 4, &invalid), None);
+    }
+    let mut duplicate = fields.to_vec();
+    duplicate.extend([tag("[unique avatar type]"), int(43)]);
+    assert_eq!(parse("[hat avatar]", 4, &duplicate), None);
+    let mut period = fields.to_vec();
+    period.extend([tag("[usable period]"), int(30)]);
+    assert_eq!(parse("[hat avatar]", 4, &period), None);
 }
 
 #[test]
@@ -835,6 +919,19 @@ pub(super) fn definition(
         && text(field(Icon).first(), 6)
             .and_then(|icon| icon.rsplit(['/', '\\']).next())
             .is_some_and(|icon| icon.eq_ignore_ascii_case("IconClone.img"));
+    let unique_avatar_set = if category == Category::Avatar && slot <= 7
+        && let [grade] = field(Grade)
+        && integer(Some(grade)) == Some(4)
+        && let [kind] = field(UniqueAvatarType)
+        && let [set] = field(EffectPartSetIndex)
+    {
+        integer(Some(kind)).and_then(|value| u8::try_from(value).ok())
+            .zip(integer(Some(set)).and_then(|value| u32::try_from(value).ok()))
+            .filter(|&(kind, set)| kind > 0 && set > 0)
+            .map(|(type_id, part_set)| UniqueAvatarSet { type_id, part_set })
+    } else {
+        None
+    };
     let enhancement_fame_rarity = if category == Category::Ordinary
         && !chain.iter().any(|layer| layer.fame_excluded)
     {
@@ -861,6 +958,15 @@ pub(super) fn definition(
         ordinary,
         pet_level,
         fusion_part,
+        magic_seal: category == Category::Ordinary
+            && matches!(slot, 0 | 2..=9)
+            && chain.len() == 1 && !chain[0].unsupported
+            && chain[0].growth_parent.is_none()
+            && chain[0].random_option == Some(true)
+            && matches!(field(Rarity), [rarity] if integer(Some(rarity)) == Some(2))
+            && matches!(field(AttachType), [mode] if text(Some(mode), 6) == Some("[free]"))
+            && fixed_growth.is_none() && custom_options.is_none(),
+        unique_avatar_set,
     };
     let wear = if let Some(shared) = wear_rules.get(&wear) {
         shared.clone()
@@ -913,6 +1019,7 @@ pub(super) fn definition(
             personal_warehouse_blocked: chain.iter().any(|layer| layer.personal_warehouse_blocked),
             free_transfer: false,
             mail_equipment,
+            system_mail_single_gift: false,
             account_warehouse_allowed: matches!(
                 category,
                 Category::Ordinary | Category::Title | Category::Charm | Category::FusionStone
@@ -920,6 +1027,7 @@ pub(super) fn definition(
                 && !chain.iter().any(|layer| layer.account_warehouse_blocked),
             discard_blocked: chain.iter().any(|layer| layer.discard_blocked),
             warehouse_ticket: None,
+            golden_weapon_quality_box: false,
             level_up_ticket_maximum: None,
             client_equipment: Some(ClientEquipment {
                 template: id,

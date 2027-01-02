@@ -95,7 +95,7 @@ fn talismans_use_three_worn_slots_with_atomic_exchange_and_reopen() {
     assert_eq!(wire::u32at(&packets[2].body, 5).unwrap(), u32::MAX);
     let after = app.db.assets(2).unwrap();
     let retry = app
-        .restore_inventory_retry(&session, 19, &move_item, 0)
+        .restore_inventory_retry(&session, 19, &move_item, 0, &[])
         .unwrap();
     assert_eq!(retry[0].body[0], 0);
     assert_eq!(&retry[1..], &packets[1..]);
@@ -120,15 +120,19 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
     let base = std::env::temp_dir().join(format!("s9a5-runes-{}", std::process::id()));
     let items = base.with_extension("json");
     let database = base.with_extension("sqlite");
+    let dungeon = base.with_extension("dungeon.json");
     std::fs::write(&items, br#"[
         {"template":561,"name":"Talisman","max_stack":1,"equipment_slot":34,"client_equipment":{"template":100400000}},
         {"template":562,"name":"Replacement","max_stack":1,"equipment_slot":34,"client_equipment":{"template":100400002}},
         {"template":571,"name":"Rune","max_stack":1,"rune_color":3,"client_material":10355244},
         {"template":572,"name":"Other Rune","max_stack":1,"rune_color":1,"client_material":10355242}
     ]"#).unwrap();
+    std::fs::write(&dungeon, br#"{"id":990,"town":39,"area":0,"rooms":[{"cell":[0,0],"map":991,
+        "monsters":[{"ordinal":1,"template":993,"level":12,"boss":true}]}]}"#).unwrap();
     let config = crate::Config {
         database: database.clone(),
         items: Some(items.clone()),
+        solo_dungeon: Some(crate::SoloConfig::File(dungeon.clone())),
         ..Default::default()
     };
     let app = App::fixture_from_config(&config).unwrap();
@@ -219,13 +223,22 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
     app.dispatch(&mut session, wire::runes::MOUNT, &mount, 0)
         .unwrap();
 
+    app.dispatch(&mut session, 15, &[0; 4], 1).unwrap();
+    let mut entry = [0; 25];
+    entry[..4].copy_from_slice(&990u32.to_le_bytes());
+    app.dispatch(&mut session, 16, &entry, 2).unwrap();
+    app.dispatch(&mut session, 37, &[], 3).unwrap();
+    let run = session.solo.clone();
     grant(&app, 572, 240);
     let full = app.db.assets(2).unwrap();
     talisman[1] = 1;
     talisman[3..7].copy_from_slice(&100400002u32.to_le_bytes());
     talisman[14..18].copy_from_slice(&100400000u32.to_le_bytes());
-    assert!(app.dispatch(&mut session, 19, &talisman, 0).is_err());
+    let mut exchange = crate::replay::RecentRequests::default();
+    assert!(exchange.dispatch(&app, &mut session, 19, 1, &talisman, 4).is_err());
     assert_eq!(app.db.assets(2).unwrap(), full);
+    assert_eq!(session.solo, run);
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), run);
     app.db
         .edit_assets(2, full.revision, |assets, _| {
             let index = assets
@@ -236,7 +249,7 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
             assets.take(index, 1)
         })
         .unwrap();
-    let swapped = app.dispatch(&mut session, 19, &talisman, 0).unwrap();
+    let swapped = exchange.dispatch(&app, &mut session, 19, 1, &talisman, 5).unwrap();
     assert_eq!(swapped[0].body[0], 1);
     let final_assets = app.db.assets(2).unwrap();
     assert_eq!(
@@ -250,9 +263,17 @@ fn rune_mount_replay_cold_read_and_return_on_talisman_exchange() {
     );
     assert!(final_assets.items.iter().any(|item| item.template == 562
         && item.position == game::inventory::Position::worn(34).unwrap()));
+    assert!(swapped.iter().any(|p| p.kind == 0 && p.id == 13 && p.body.first() == Some(&46)));
+    let retry = exchange.dispatch(&app, &mut session, 19, 1, &talisman, 6).unwrap();
+    assert_eq!(retry[0], wire::rejected(19, &talisman)[0]);
+    assert_eq!(retry[1..], swapped[1..]);
+    assert_eq!(app.db.assets(2).unwrap(), final_assets);
+    assert_eq!(session.solo, run);
+    assert_eq!(app.db.solo_run(2, 990).unwrap(), run);
     drop(app);
     std::fs::remove_file(items).unwrap();
     std::fs::remove_file(database).unwrap();
+    std::fs::remove_file(dungeon).unwrap();
 }
 
 fn stacked_rune_app(count: u32, singles: u32) -> anyhow::Result<(App, crate::session::Session)> {

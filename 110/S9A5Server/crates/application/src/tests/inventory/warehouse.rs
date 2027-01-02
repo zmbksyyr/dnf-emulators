@@ -469,6 +469,93 @@ fn account_warehouse_open_upgrade_and_gold_are_atomic_across_roles() {
 }
 
 #[test]
+fn account_warehouse_shared_fee_retry_restores_original_slot_current_quantity() -> anyhow::Result<()> {
+    let items = std::env::temp_dir().join(format!(
+        "s9a5-warehouse-shared-fee-{}.json", std::process::id()
+    ));
+    std::fs::write(&items, br#"[
+        {"template":3033,"name":"Crystal A","client_material":3033,"max_stack":10,"bag_page":"materials"},
+        {"template":3034,"name":"Crystal B","client_material":3034,"max_stack":10,"bag_page":"materials"}
+    ]"#)?;
+    let mut app = App::fixture_from_config(&crate::Config {
+        database: ":memory:".into(),
+        items: Some(items.clone()),
+        shared_materials: true,
+        ..Default::default()
+    })?;
+    std::fs::remove_file(items)?;
+    app.resources.account_warehouse_rules = Some(resources::items::account_warehouse::Catalog::parse(
+        "[required level]\n60\n[upgrade info]\n1 150 3033 4 10 -1\n8 500 3034 3 25 -1\n16 500 3033 2 30 -1",
+        "[gold limit from level]\n110 1000",
+    )?);
+    let catalog = &app.resources.items;
+    let crystal_a = catalog.get(3033)?;
+    let crystal_b = catalog.get(3034)?;
+    app.db.edit_assets(2, 0, |assets, _| {
+        assets.credit(100)?;
+        assets.grant(crystal_a, 3, Value::Null)?;
+        assets.grant(crystal_b, 3, Value::Null)
+    })?;
+    app.db.edit_assets(3, 0, |assets, _| assets.credit(100))?;
+    let update = |packets: &[wire::Packet], slot, quantity| {
+        let rows: Vec<_> = packets.iter().filter(|p| p.kind == 0 && p.id == 14).collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(&rows[0].body[..3], &[0, 1, 0]);
+        assert_eq!(wire::u16at(&rows[0].body, 3).unwrap(), slot);
+        assert_eq!(wire::u32at(&rows[0].body, 9).unwrap(), quantity);
+    };
+    let (mut session, _) = crate::tests::login(&app, 11, 1);
+    let (mut other, _) = crate::tests::login(&app, 11, 2);
+    let mut recent = crate::replay::RecentRequests::default();
+    let before = app.db.assets(2)?;
+    let failure = recent.dispatch(&app, &mut session, 305, 1, &[], 0).unwrap_err();
+    assert!(format!("{failure:#}").contains("材料不足"));
+    assert_eq!(app.db.assets(2)?, before);
+    app.db.edit_assets(2, before.revision, |assets, _| assets.grant(crystal_a, 1, Value::Null))?;
+    let opened = recent.dispatch(&app, &mut session, 305, 1, &[], 1)?;
+    assert_eq!(opened[0], wire::a(305, [1]));
+    assert_eq!(app.db.assets(2)?.gold, 90);
+    update(&opened, 363, 0);
+    let upgraded = recent.dispatch(&app, &mut session, 306, 2, &[], 2)?;
+    assert_eq!(upgraded[0], wire::a(306, [1]));
+    assert_eq!(app.db.assets(2)?.gold, 65);
+    update(&upgraded, 364, 0);
+    let saved = app.db.assets(2)?;
+    let retry = recent.dispatch(&app, &mut session, 305, 1, &[], 3)?;
+    assert_eq!(retry[0], wire::a(305, [0, 19, 0]));
+    assert_eq!(retry[2], upgraded[2]);
+    update(&retry, 363, 0);
+    assert_eq!(app.db.assets(2)?, saved);
+
+    app.db.edit_assets(3, app.db.assets(3)?.revision, |assets, _| {
+        assets.grant(crystal_a, 5, Value::Null)?;
+        assets.grant(crystal_b, 2, Value::Null)
+    })?;
+    let later = app.dispatch(&mut other, 306, &[], 4)?;
+    assert_eq!(later[0], wire::a(306, [1]));
+    update(&later, 363, 3);
+    let current = [app.db.assets(2)?, app.db.assets(3)?];
+    assert_eq!(current[0].account_warehouse, current[1].account_warehouse);
+    assert_eq!((current[0].gold, current[1].gold), (65, 70));
+    assert_eq!(current[1].account_warehouse.capacity, 16);
+    recent.dispatch(&app, &mut session, 7, 3, &[], 4)?;
+    recent.dispatch(&app, &mut session, 8, 4, &[], 4)?;
+    recent.dispatch(&app, &mut session, 4, 5, &2u16.to_le_bytes(), 4)?;
+    let gated = recent.dispatch(&app, &mut session, 305, 1, &[], 4)?;
+    assert_eq!(gated, [wire::a(305, [0, 19, 0])]);
+    let entered = recent.dispatch(&app, &mut session, 666, 6, &[], 4)?;
+    for (op, seq, slot, quantity) in [(305, 1, 363, 3), (306, 2, 364, 2)] {
+        let replay = recent.dispatch(&app, &mut session, op, seq, &[], 5)?;
+        assert_eq!(replay[0], wire::a(op, [0, 19, 0]));
+        assert!(entered.contains(&replay[1]));
+        assert_eq!(replay[2], later[2]);
+        update(&replay, slot, quantity);
+    }
+    assert_eq!([app.db.assets(2)?, app.db.assets(3)?], current);
+    Ok(())
+}
+
+#[test]
 fn personal_warehouse_restriction_applies_to_shared_and_private_materials() {
     let database =
         std::env::temp_dir().join(format!("warehouse-material-{}.sqlite", std::process::id()));

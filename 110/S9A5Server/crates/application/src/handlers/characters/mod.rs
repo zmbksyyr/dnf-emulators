@@ -16,6 +16,31 @@ fn roster_view(roster: &[store::RosterEntry]) -> std::sync::Arc<Vec<(u16, u8)>> 
 }
 
 impl App {
+    fn change_unique_avatar(&self, s: &mut Session, body: &[u8]) -> Result<Vec<Packet>> {
+        crate::diagnostics::route("unique_avatar_action");
+        ensure!(
+            s.account.is_some() && s.scene == Scene::Town,
+            "神器装扮形态仅可在城镇切换"
+        );
+        let id = s.selected.context("缺少神器装扮角色")?;
+        ensure!(
+            s.role.as_ref().is_some_and(|role| role.id == id),
+            "神器装扮角色绑定不符"
+        );
+        let action = crate::diagnostics::parsed(character::unique_avatar_action(body))?;
+        let entry = self.town_entry(id)?;
+        let set = entry
+            .assets
+            .unique_avatar_set(&self.resources.items, &entry.role)
+            .context("神器装扮八件套不完整")?;
+        let mut next = s.clone();
+        next.role = Some(entry.role);
+        next.unique_avatar_action = Some((set, action));
+        let actor = self.unique_avatar_actor(&next, &entry.assets, entry.fame)?;
+        *s = next;
+        Ok(vec![wire::a(character::CHANGE_UNIQUE_AVATAR, [1]), actor])
+    }
+
     pub(crate) fn town_entry(&self, character: u16) -> Result<TownEntry> {
         let (role, assets, states) = self
             .db
@@ -63,6 +88,9 @@ impl App {
         op: u16,
         b: &[u8],
     ) -> Result<Option<Vec<Packet>>> {
+        if op == character::CHANGE_UNIQUE_AVATAR {
+            return self.change_unique_avatar(s, b).map(Some);
+        }
         if op == character::CHANGE_GROW_TYPE {
             return self.choose_first_job(s, b).map(Some);
         }
