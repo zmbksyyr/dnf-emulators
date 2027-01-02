@@ -51,6 +51,7 @@ internal static partial class LocalGmHostTests
             var map=catalog.OzmaNormalDungeon(id)??throw new InvalidDataException($"Missing normal Ozma dungeon {id}");
             Check.True(map is {Difficulty:4,EntryFatigueCost:0,RoomFatigueCost:0,DisableDrops:true,UsesOrdinaryRewards:false});
             Check.Equal(LocalOzmaRun.StageReward(id),map.OzmaRewards?.Dungeon==id);
+            Check.Equal(LocalOzmaRun.IsThrone(id),map.OzmaRewards?.TrophyPool?.Finals.Contains(id)==true);
             Check.True(catalog.OzmaGuideDungeon(id) is null);
             if(id==100000603||LocalOzmaRun.IsThrone(id))
             {

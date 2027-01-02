@@ -14,6 +14,7 @@ public sealed partial class LocalSideEvents
         var (activity,ports)=(request.Npc,request.Shop) switch
         {
             (400001218,400000158)=>(601,0),
+            (400001417,400000238)=>(2637,0),
             (20325,101262)=>(2365,0),
             (400001249,400000187)=>(2557,8),
             (400001262,400000188)=>(2557,7),
@@ -21,6 +22,8 @@ public sealed partial class LocalSideEvents
             _=>throw LocalUseItemRules.Refuse("该商店与所选活动商人不匹配。")
         };
         if(!LocalFestivalCalendar.Active((ushort)activity))throw LocalUseItemRules.Refuse("活动未开启。");
+        if(activity==2637&&!LocalFestivalAttendanceRules.PandaOffers.Contains(request.Template))
+            throw LocalUseItemRules.Refuse("该商品不属于熊猫商店。");
         if(activity==2365&&request.Template is not (490009181 or 490009182 or >=490009185 and <=490009188))
             throw LocalUseItemRules.Refuse("该商品不属于艾莉亚的商店。");
         // chn_dapharah*.npc additionally excludes [hide at town].

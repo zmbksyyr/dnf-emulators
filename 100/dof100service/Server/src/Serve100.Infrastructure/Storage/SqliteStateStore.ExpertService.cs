@@ -67,7 +67,8 @@ public sealed partial class SqliteStateStore : ILocalExpertServiceStore
                 if(i==0&&plan.Result.Disassembly is {} disassembly)
                 {
                     UpdateEpicPieces(db,transaction,expected,disassembly.Pieces,null);
-                    if(_playersRoot is not null)ApplyActivityFacts(db,transaction,expected,[new(4,disassembly.Count)]);
+                    if(_playersRoot is not null)ApplyActivityFacts(db,transaction,expected,
+                        LocalActivityFacts.Disassembled(disassembly.Count,disassembly.BladeCount));
                 }
                 results[i]=new(proposed,materialized);
             }

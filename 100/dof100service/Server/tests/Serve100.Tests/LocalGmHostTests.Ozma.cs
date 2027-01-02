@@ -253,6 +253,7 @@ internal static partial class LocalGmHostTests
                 &&replay.Run.RunId==accepted.Run.RunId);
         }
         raid=raid with {Timer=new(now,1,0),Guide=raid.Guide with {Cleared=[100000594,100000596,100000604,100000603,100000599,100000601]}};
+        raid=raid with {Guide=raid.Guide.AdvanceThrone(0,1,1,true)};
         var throne=catalog.OzmaNormalDungeon(100000610)!;
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,
             LocalOzmaGuide.Gate,[throne.Id],throne){RunId=Guid.NewGuid(),Room=throne.Start};

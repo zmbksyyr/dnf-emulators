@@ -54,6 +54,36 @@ internal static class ClassicRaidFieldTests
         Check.True(war.Advance(100).Enemies.Any(w=>w.Area==9));
         Check.True(!war.BaseLost(389)&&war.BaseLost(390));
         Check.True(war.Advance(130).Advance(300).Enemies.SequenceEqual(war.Advance(300).Enemies));
+        var visit=Guid.NewGuid();
+        var wave=war.Forces.Single(w=>w.Area==14) with {Visit=visit,End=220,BattleSeconds=210};
+        var held=war.Engage(wave);
+        Check.True(held.Advance(219).Forces.Contains(wave));
+        Check.True(held.Advance(130).Forces.Any(w=>w.Area==11));
+        Check.Equal(0u,held.FiendEncounter(14,150).Dungeon);
+        Check.True(ReferenceEquals(held,held.Engage(wave with {Visit=Guid.NewGuid()})));
+        Check.Throws<InvalidDataException>(()=>held.Clear(291100348,Guid.NewGuid(),120));
+        Check.True(!held.Clear(291100348,visit,120).Forces.Any(w=>w.Serial==wave.Serial));
+        Check.True(held.Retreat(Guid.NewGuid(),20).Forces.Contains(wave));
+        var moved=held.Retreat(visit,20);
+        Check.True(moved.Forces.Any(w=>w.Area==9&&w.End==120&&w.Visit==Guid.Empty));
+        Check.True(ReferenceEquals(moved,moved.Retreat(visit,20)));
+        Check.True(held.Advance(220).Forces.Any(w=>w.Area==9&&w.End==320&&w.Visit==Guid.Empty));
+        Check.True(held.Advance(220).Forces.SequenceEqual(held.Retreat(visit,220).Forces));
+        var last=war.Advance(300);
+        var baseFight=last.Forces.Single(w=>w.Area==7) with {Visit=visit,End=510,BattleSeconds=210};
+        var defending=last.Engage(baseFight);
+        Check.True(!defending.BaseLost(390)&&defending.Retreat(visit,390).LostAt==390);
+        var board=new LocalClassicProgress(false,false,1,false,3600,[],0,default,0,0,LocalClassicRaidRun.FiendMap,14,
+            Enemies:held.Enemies,Battles:[(14,220,210)],PreviousEnemies:war.Enemies);
+        var packet=LocalRaidPackets.ClassicNotices(new(100,10,291100348),new(1,"队长",0,0,100),board,new HashSet<uint>(),
+            entered:true).Single(n=>n.Opcode==1516);
+        var timer=new PacketReader(packet.Body);
+        int rows=timer.U8();
+        var clocks=new Dictionary<(byte,byte),(uint,int)>();
+        for(int i=0;i<rows;i++)clocks.Add((timer.U8(),timer.U8()),(timer.U32(),timer.I32()));
+        timer.End();
+        Check.Equal((0u,0),clocks[(14,0)]);
+        Check.Equal((320u,210),clocks[(14,12)]);
         var field=war.Clear(291100348,Guid.NewGuid(),1).Clear(291100350,Guid.NewGuid(),2)
             .Clear(291100352,Guid.NewGuid(),3).Clear(291100353,Guid.NewGuid(),4)
             .Clear(291100361,Guid.NewGuid(),5);

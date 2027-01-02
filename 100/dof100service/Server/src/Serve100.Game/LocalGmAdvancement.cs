@@ -48,7 +48,7 @@ public static class LocalGmAdvancement
         var target=LocalSkillsRules.Advance(job,level,clean,grow,skills);
         var page=LocalSkillStyles.CapturePage(target);
         var result=target with {
-            SkillStyles=before.SkillStyles is {} styles?styles with {Other=page}:null,
+            SkillStyles=before.SkillStyles is {} styles?styles with {Other=page with {SkillSwitches=styles.Other.SkillSwitches}}:null,
         };
         if(before.DuelSkills is {} duel)result=LocalSkillBuilds.InitializeDuel(job,level,result with {DuelSkills=duel with {SpBudget=0}},skills);
         LocalSkillBuilds.Validate(result);

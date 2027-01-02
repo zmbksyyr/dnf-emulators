@@ -66,7 +66,14 @@ public sealed partial class GmWebService
         }
         if(Arg("avatarAbility",0,254) is {} ability)edit=edit with {AvatarAbility=(byte)ability};
         if(Arg("enchantLevel",0,255) is {} enchantLevel)edit=edit with {EnchantLevel=(byte)enchantLevel};
-        if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete" or "unlock" or "unequip")
+        if(action=="graduate")
+        {
+            if(Arg("graduationMode",1,4) is not {} mode||rows.Count is <1 or >13||rows.Any(row=>row.List!=3)
+                ||edit.Destination!=0||edit.Slot!=null||edit.EnchantLevel!=null)
+                throw new InvalidDataException("请选择伤害类型及穿戴中的装备。");
+            edit=edit with {GraduationMode=(byte)mode};
+        }
+        if(action is not ("add" or "replace" or "update" or "move" or "copy" or "delete" or "unlock" or "unequip" or "graduate")
             ||action=="add"&&rows.Count!=0||action!="add"&&rows.Count==0
             ||(action is "add" or "replace")!=(!ids.IsEmpty)
             ||action is not ("add" or "replace" or "update")&&edit.Count!=null
@@ -172,13 +179,19 @@ public sealed partial class GmWebService
             if(await ReadJsonAsync(context,token) is not {ValueKind:JsonValueKind.Object} input)return Error("物品操作参数无效。");
             var op=ParseInventoryEdit(row.Account,(ushort)id,input);
             var edit=await PrepareInventoryProducts(op.Edit!,token);
+            if(edit.Action=="graduate")
+            {
+                if(equipmentCraft==null)return Error("当前服务端未加载附魔目录。");
+                edit=edit with {Graduation=LocalGraduationEnchant.Prepare(equipmentCraft,op.Items,edit.GraduationMode)};
+            }
             string? backup=null;
             bool shared=edit.Destination==12||op.Items.Any(x=>x.List is 12 or 45||x.List==0&&x.Slot is >=363 and <=374)
                 ||edit.Templates.Values.Any(x=>x.AccountCommonInventory||LocalSharedMaterialRules.TrySlot(x.TemplateId,out _));
-            op=op with {Edit=edit,SavePrevious=edit.Action is "add" or "copy"?null:
+            op=op with {Edit=edit,SavePrevious=edit.Action is "add" or "copy" or "graduate"?null:
                 (db,tx)=>backup=SaveItemRestorePoint((SqliteConnection)db,(SqliteTransaction)tx,id,shared)};
             var (first,read)=await operators.RunWebValueAsync(op,token);
-            if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message="物品属性未变化。"});
+            if(first.Result==LocalGmStatus.Unchanged)return JsonResult(new {success=true,message=edit.Action=="graduate"
+                ?"没有需要更换附魔的合格装备。":"物品属性未变化。"});
             if(first.Result==LocalGmStatus.PersistenceFailure)return Error("未能确认存档写入，请刷新核对。",503);
             if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))
             {
@@ -197,6 +210,7 @@ public sealed partial class GmWebService
             {
                 "add"=>$"已添加 {(long)(edit.Count??1)*edit.ItemIds.Length} 件物品。",
                 "update"=>$"已修改 {op.Items.Length} 格物品。",
+                "graduate"=>"已为符合条件的穿戴装备应用毕业附魔。锁定、过期或不支持附魔的装备已跳过。",
                 "unlock"=>$"已解除 {op.Items.Length} 格物品的装备锁及位置锁。",
                 "unequip"=>$"已卸下 {op.Items.Length} 件物品，放回对应背包。",
                 "delete"=>$"已删除 {op.Items.Length} 格物品。",

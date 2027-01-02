@@ -61,6 +61,11 @@ public sealed record LocalEquipmentEnchantDefinition(uint BeadTemplateId,uint Ca
     ImmutableArray<string> EquipmentTypes,ImmutableArray<uint> TargetTemplateIds,ImmutableArray<uint> LimitedTemplateIds,
     string ResourceHash,string CardResourceHash)
 {
+    public bool Allows(LocalEquipmentCraftEquipmentDefinition gear,int level)=>
+        gear.CanEnchant&&EquipmentTypes.Contains(gear.EquipmentType,StringComparer.OrdinalIgnoreCase)
+        &&(TargetTemplateIds.IsEmpty||TargetTemplateIds.Contains(gear.TemplateId))
+        &&(LimitedTemplateIds.IsEmpty||LimitedTemplateIds.Contains(gear.TemplateId))
+        &&level>=MinimumLevel&&level<=MaximumLevel&&gear.MinimumLevel>=MinimumItemLevel&&gear.MinimumLevel<=MaximumItemLevel;
     public int MinimumLevel {get;init;}=1;
     public int MaximumLevel {get;init;}=int.MaxValue;
     public int MinimumItemLevel {get;init;}
@@ -312,14 +317,9 @@ public static partial class LocalEquipmentCraftRules
                 || bead.Template.ResourceHash!=enchant.ResourceHash || !bead.Detail.IsEmpty
                 || bead.Attributes.EnchantUpgradeCount!=bead.Raw119[18]
                 || !LocalItemRules.OrdinaryNew(bead with {Attributes=bead.Attributes with {EnchantUpgradeCount=0},Raw119=bead.Raw119.SetItem(18,0)})
-                || !enchant.UpgradeLevels.Contains(bead.Raw119[18]) || bead.InstanceId==source.InstanceId || !definition.CanEnchant
-                || !enchant.EquipmentTypes.Contains(definition.EquipmentType,StringComparer.OrdinalIgnoreCase)
-                || !enchant.TargetTemplateIds.IsEmpty && !enchant.TargetTemplateIds.Contains(definition.TemplateId)
-                || !enchant.LimitedTemplateIds.IsEmpty && !enchant.LimitedTemplateIds.Contains(definition.TemplateId))
+                || !enchant.UpgradeLevels.Contains(bead.Raw119[18]) || bead.InstanceId==source.InstanceId
+                || !enchant.Allows(definition,account.Selected!.Level))
                 throw new InvalidDataException("Bead identity, upgrade or target equipment is not eligible");
-            if(account.Selected!.Level<enchant.MinimumLevel || account.Selected.Level>enchant.MaximumLevel
-                || definition.MinimumLevel<enchant.MinimumItemLevel || definition.MinimumLevel>enchant.MaximumItemLevel)
-                throw new InvalidDataException("Bead character level or target equipment level is not eligible");
             quote=new(0,bead.Template.TemplateId,1,0,1,0,ImmutableDictionary<uint,uint>.Empty){ResourceHash=enchant.ResourceHash};
         }
         else

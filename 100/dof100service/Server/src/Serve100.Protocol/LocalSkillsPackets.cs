@@ -18,7 +18,7 @@ public static class LocalSkillsPackets
     // 本版 03F95974 / 03432EA0，五组 U16 技能号、U8 开关和 U8 保留位。
     public static ImmutableDictionary<ushort,bool> ReadSwitches(ReadOnlySpan<byte> body)
     {
-        if(body.Length is not (20 or 24 or 32)||body[20..].IndexOfAnyExcept((byte)0)>=0)
+        if(body.Length is <20 or >32||body[20..].IndexOfAnyExcept((byte)0)>=0)
             throw new ProtocolException("Invalid skill switches length");
         var rows=ImmutableDictionary.CreateBuilder<ushort,bool>();
         for(int at=0;at<20;at+=4)

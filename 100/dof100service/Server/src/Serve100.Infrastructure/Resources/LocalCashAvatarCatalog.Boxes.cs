@@ -73,12 +73,15 @@ public sealed partial class LocalCashAvatarCatalog
             string content=block.Groups[1].Value;
             var header=Regex.Match(content,@"^\s*(\d+)\s+(\d+)\s+");
             if(!header.Success || !byte.TryParse(header.Groups[1].Value,out byte index)
-                || !byte.TryParse(header.Groups[2].Value,out byte color)
-                || categories.Any(c=>c.Index==index && c.Color==color))
+                || !byte.TryParse(header.Groups[2].Value,out byte color))
                 throw new InvalidDataException("Avatar box category identity is invalid");
             string remainder=content[header.Length..];
             var avatar=Regex.Match(remainder,@"\A\s*\[avatar\]\s*(.*?)\[/avatar\]\s*\z",RegexOptions.Singleline);
             if(!avatar.Success)throw new InvalidDataException("Avatar box contains unsupported reward kinds");
+            // 与通用礼盒目录一致，空的职业栏不占用后面同坐标的有效款式。
+            if(string.IsNullOrWhiteSpace(avatar.Groups[1].Value))continue;
+            if(categories.Any(c=>c.Index==index&&c.Color==color))
+                throw new InvalidDataException("Avatar box category identity is invalid");
             var values=avatar.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
                 .Select(value=>uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint n)?n:throw new InvalidDataException("Avatar box reward row is invalid")).ToArray();
             if(values.Length is <4 or >1020 || values.Length%4!=0)

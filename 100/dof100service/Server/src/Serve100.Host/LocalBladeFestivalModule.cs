@@ -34,7 +34,7 @@ public static class LocalBladeFestivalModule
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
     {
         foreach(var route in routes)
-            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 5 or 6 or 8 or 120 or 46}
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:4 or 5 or 6 or 8 or 120 or 46 or 26 or 235}
                 ?new(route.Key,new Refresh(route.Value)):route;
     }
     private sealed class Refresh(IFrameHandler inner):IFrameHandler,IBodyProbe
@@ -52,8 +52,10 @@ public static class LocalBladeFestivalModule
                 await SendRoster(context,owner,new(),packet.Sequence,token);
                 return result;
             }
+            bool dismantled=packet.Opcode is 26 or 235&&result.Outcome is "LocalCommerceDisassembled" or "LocalExpertJobApplied" or "LocalExpertServiceApplied"
+                &&context.Session.Snapshot.Get<LocalBladeRegistration>()?.Active(owner)==true;
             if(!roster&&(owner.Selected is not {} actor||!LocalBladeStory.IsBlade(actor)
-                ||result.Outcome is not ("LocalEntryTownReady" or "LocalDungeonSettlementCompleted")))return result;
+                ||!dismantled&&result.Outcome is not ("LocalEntryTownReady" or "LocalDungeonSettlementCompleted")))return result;
             var effect=await context.Session.SubmitAsync(new LocalBladeFestivalCommand(roster?LocalBladeFestivalAction.Roster:LocalBladeFestivalAction.Visit),token);
             if(effect.Outcome is LocalBladeFestivalOutcome {Book:{} book})
             {

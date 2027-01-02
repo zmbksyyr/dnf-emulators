@@ -95,6 +95,8 @@ public sealed class LocalWeiyangRules(LocalWeiyangData data,Func<LocalWeiyangTic
     public static uint Villain(byte option)=>option switch {146=>407000676,147=>407000677,148=>407000678,149=>407000683,_=>0};
     public static bool IsVillain(uint code)=>code is 407000676 or 407000677 or 407000678 or 407000683;
     public static int CoinLimit(ulong options)=>LocalWeiyangCompassCore.Lines(options).Select(id=>id switch {143=>2,144=>4,_=>100}).DefaultIfEmpty(100).Min();
+    public static bool ConsumablesDisabled(LocalDungeonState? run)=>run is {Gate:Gate,Phase:not LocalDungeonPhase.Idle,Definition:{} dungeon}
+        &&IsEntrance(dungeon.Id)&&LocalWeiyangCompassCore.Lines(dungeon.WeiyangOptions).Contains((byte)145);
 
     // Use the same shuffled round-robin allocation as PvfAdventureBuilder.
     public LocalDungeonDefinition Freeze(uint seed,LocalWeiyangCompass ticket)
@@ -127,14 +129,19 @@ public sealed class LocalWeiyangRules(LocalWeiyangData data,Func<LocalWeiyangTic
                 else if(i<beasts.Length+follower)Add(altars[i],route.Follower[random.Next(route.Follower.Length)],2,0);
             }
         }
-        return dungeon with {Rooms=rooms.ToImmutable(),WeiyangOptions=options};
+        return dungeon with {Rooms=rooms.ToImmutable(),WeiyangOptions=options,PartyLimit=info.Party?(byte)4:(byte)1};
     }
 }
 
 /// <summary>入场后挂在会话上的提示：离开副本时据此处理退票或碎片，真正的依据是入场收据。</summary>
 public sealed record LocalWeiyangAdmission(Guid RunId):IModuleState;
 public sealed record LocalWeiyangSettled(Guid RunId):IModuleState;
-public sealed record LocalWeiyangCommand(byte Mode,ushort Slot):SessionCommand;
+public sealed record LocalWeiyangCommand(byte Mode,ushort Slot):SessionCommand
+{
+    // 仅由世界服根据实际小队设置，C1782 包体不能提供人数或凭据。
+    public byte PartySize {get;init;}=1;
+}
+public sealed record LocalWeiyangFollowCommand(LocalWeiyangCompass Ticket,LocalPartyEntry? Party):SessionCommand;
 public sealed record LocalWeiyangInventoryCommand:SessionCommand;
 public sealed record LocalWeiyangLobbyCommand(LocalGmSelection Target):SessionCommand;
 public sealed record LocalWeiyangSelection(Guid Owner,long Epoch,ushort Character,long Generation,ushort Town,ushort Area,
@@ -159,7 +166,7 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalWeiyangCommand or LocalWeiyangInventoryCommand or LocalWeiyangLobbyCommand))
+        if(command is not (LocalWeiyangCommand or LocalWeiyangInventoryCommand or LocalWeiyangLobbyCommand or LocalWeiyangFollowCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Reject(string reason,byte error=0)=>new("LocalWeiyang",new LocalWeiyangOutcome(account,reason){Error=error});
@@ -202,7 +209,8 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
                 ||character is not {Level:100,Gameplay.Initialized:true}||character.Gameplay.Progression.Hp==0
                 ||character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)8721)==0
                 ||channel is not null&&channel.Kind!=LocalChannelKind.Town
-                ||context.Snapshot.Get<LocalOrdinaryPartyState>()?.Current(account,channel)==true
+                ||command is not (LocalWeiyangCommand {PartySize:>=2 and <=4} or LocalWeiyangFollowCommand)
+                    &&context.Snapshot.Get<LocalOrdinaryPartyState>()?.Current(account,channel)==true
                 ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true)
                 return Reject("Scene");
             var active=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
@@ -231,13 +239,14 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
                 var move=await entries.PrepareSaveAsync(account,destination,false,token);
                 return new("LocalEntry",Prepared:new LobbyMove(move,Reject("Commit")));
             }
-            var request=(LocalWeiyangCommand)command;
+            var follower=command as LocalWeiyangFollowCommand;
+            var request=follower==null?(LocalWeiyangCommand)command:new LocalWeiyangCommand(2,follower.Ticket.Slot);
             if(request is {Mode:>2} or {Slot:>=100}||character is not {Town:126,Area:2})
                 return Reject("Scene");
             var empty=new LocalWeiyangSelection(account.OwnerGuid,account.Epoch,character.Id,
                 channel?.SelectionGeneration??0,character.Town,character.Area,null);
             var selected=context.Snapshot.Get<LocalWeiyangSelection>();
-            if(request.Mode!=0)
+            if(request.Mode!=0&&follower==null)
             {
                 if(selected?.Ticket is not {} prior||prior.Slot!=request.Slot
                     ||(selected with {Ticket=null,PreselectedRun=null})!=empty)
@@ -249,11 +258,13 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
                     return Reject("StaleSelection");
             }
             if(request.Mode==1)return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Removed",empty));
+            if(request.PartySize is <1 or >4)return Reject("Party");
             var (owned,before,_)=await store.ReadWeiyangAsync(account,request.Mode==2,token);
-            if(owned.SingleOrDefault(t=>t.Slot==request.Slot) is not {Usable:true} ticket)return Reject("Ticket");
+            if((follower?.Ticket??owned.SingleOrDefault(t=>t.Slot==request.Slot)) is not {Usable:true} ticket)return Reject("Ticket");
+            if((follower!=null||request.PartySize>1)&&!ticket.Info.Party)return Reject("PartyTicket");
             if(request.Mode==0)return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Selected",
                 empty with {Ticket=ticket,PreselectedRun=inDungeon?active.RunId:null},ticket));
-            if(before is null||!ticket.Matches(selected!.Ticket!))return Reject("Replaced");
+            if(before is null||follower==null&&!ticket.Matches(selected!.Ticket!))return Reject("Replaced");
             if(ticket.Info.RequiredPower>0)
             {
                 // compassdata.etc [odd power require]：身上玉荣的魔化值合计要够。
@@ -264,22 +275,33 @@ public sealed class LocalWeiyangExecutor(ILocalWeiyangStore store,LocalWeiyangRu
             var now=DateTimeOffset.UtcNow;
             var progress=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
             if(progress.Fatigue==0&&LocalPlayPolicy.Current.Fatigue!=0)return Reject("Fatigue",8);
-            uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-            var definition=rules.Freeze(seed,ticket);
+            if(follower is {Party:null})return new("LocalWeiyang",new LocalWeiyangOutcome(account,"Ready"));
+            var party=follower?.Party;
+            if(party!=null&&(party.Count is <2 or >4||party.Actors.Count!=party.Count||!party.Actors.Contains(character.Id)
+                ||party.Leader is not {Phase:LocalDungeonPhase.Loading,Gate:LocalWeiyangRules.Gate,Definition:{} lead}
+                ||party.Leader.RunId==Guid.Empty||party.Leader.CharacterId==character.Id||!party.Actors.Contains(party.Leader.CharacterId)
+                ||lead.Id!=ticket.Info.Dungeon||lead.WeiyangOptions!=LocalWeiyangCompassCore.Options(ticket.Core.AsSpan())))
+                return Reject("Party");
+            uint seed=party?.Leader.Seed??BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
+            var definition=party?.Leader.Definition??rules.Freeze(seed,ticket);
             var actors=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);
             var run=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Loading,
                 LocalWeiyangRules.Gate,[],definition,seed)
             {
-                RunId=Guid.NewGuid(),RequestedDungeon=definition.Id,Room=definition.Start,ActorFirst=actors.First,
+                RunId=party?.Leader.RunId??Guid.NewGuid(),RequestedDungeon=definition.Id,Room=definition.Start,ActorFirst=actors.First,
                 RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),
                 Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y))
             };
+            if(party!=null)run=party.Share(run);
             progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost);
             var after=character with {Gameplay=character.Gameplay with {Progression=progress}};
             string input=JsonSerializer.Serialize(new {Source=LocalWeiyangReturn.Source,Character=character.Id,run.RunId,definition.ResourceHash,
-                definition.MazeIndex,seed,ticket.Slot,ticket.Template,ticket.Identity,Core=Convert.ToHexString(ticket.Core.AsSpan())});
+                definition.MazeIndex,seed,ticket.Slot,ticket.Template,ticket.Identity,Core=Convert.ToHexString(ticket.Core.AsSpan()),Follower=party!=null});
+            if(before.Receipts.ContainsKey($"weiyang-entry:{run.RunId:N}"))return Reject("Replay");
             var next=LocalAssetMutations.PlanChange(account,before,[],[],new(),new($"weiyang-entry:{run.RunId:N}",input,"admitted"),after);
-            var write=await store.PrepareWeiyangEntryAsync(account,before,after,next,ticket,token);
+            // 组队仅队长消费司南。队员仍需独立校验玉荣、扣疲劳并持有本局收据。
+            var write=party==null?await store.PrepareWeiyangEntryAsync(account,before,after,next,ticket,token):
+                await ((ILocalAssetsStore)store).PrepareGameplayChangeAsync(account,before,after,next,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,before,after,next);

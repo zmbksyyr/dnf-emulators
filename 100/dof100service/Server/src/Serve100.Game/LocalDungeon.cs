@@ -70,6 +70,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public LocalDungeonStoryExperience? StoryExperience {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<uint>? NamedMonsterCodes {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<uint> BladeEquipment {get;init;}
     // PVF dungeon basis, separate from admission, player and generated monster
     // levels. Zero retains compatibility for definitions without this source.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -282,6 +284,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public Guid SirocoGuardianRun {get;init;}
     [JsonIgnore] public Guid WeddingTrialRun {get;init;}
     public LocalFiendPlanet? FiendPlanet {get;init;}
+    [JsonIgnore] public LocalClassicRaidRun.Wave? FiendWave {get;init;}
     [JsonIgnore] public LocalBlackCrowEliteTeam? TraceTeam {get;init;}
     [JsonIgnore] public LocalCompanionTeam? Companions {get;init;}
     [JsonIgnore] public (byte X,byte Y)? OzmaEgoOrigin {get;init;}
@@ -449,7 +452,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
-    public LocalRaidState? PreyAdmission { get; init; }
+    public LocalRaidState? ClassicAdmission { get; init; }
     public LocalOculusEntryCounts? OculusEntryCounts { get; init; }
     public string Status => Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
@@ -460,7 +463,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
             ImmutableArray<IModuleState> changes=Assets is null?[Run]:[Account,Assets,Run];
             if(ActorSpace is not null)changes=changes.Add(ActorSpace);
             if(Oculus is not null)changes=changes.Add(Oculus);
-            if(PreyAdmission is not null)changes=changes.Add(PreyAdmission);
+            if(ClassicAdmission is not null)changes=changes.Add(ClassicAdmission);
             // Starting a new run ends the previous exit/retry qualification in
             // the same publication as the committed entry and actor range.
             if(Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed)
@@ -1219,6 +1222,16 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(LocalFestivalCalendar.Active(2585)&&selectedDungeon is LocalWisdomRules.Dungeon or LocalWisdomRules.Watcher&&assetsStore is ILocalWiseDnfLifeStore exploration)
                     try{buff=LocalWiseDnfLifeRules.EntryBuff(await exploration.ReadWiseDnfLifeAsync(account,token),character.Job);}
                     catch(InvalidDataException){/* 活动存档不可用时按没有增益进图。 */}
+                LocalClassicRaidRun.Wave? enemy=null;
+                if(classic is {Prey:false,Single:false})
+                {
+                    int elapsed=team!.Timer!.Elapsed(TimeProvider.System);
+                    classic=classic.Advance(elapsed);
+                    enemy=classic.Forces.FirstOrDefault(w=>w.Area==LocalClassicRaidRun.FiendArea(selectedDungeon));
+                    if(enemy!=null&&enemy.Visit!=Guid.Empty||arrivalMaze!=null&&enemy==null)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Fiend War encounter has changed");
+                    if(enemy!=null)arrivalMaze=(uint)(enemy.Kind-1);
+                }
                 try{definition=soloArena??enter.AeternaEntry??enter.CoupleEntry??(guide?RaidMap(selectedDungeon,arrivalMaze??seed):catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage,doubleEpic,buff,pursuit));}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
@@ -1405,17 +1418,26 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         }
                         catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
-                    LocalRaidState? preyAdmission=null;
+                    LocalRaidState? classicAdmission=null;
                     if(classic is {Prey:true}&&classic.Cleared.Contains(definition.Id))
                     {
-                        preyAdmission=LocalPreyTowers.Enter(team!,character.Id,enter.PartySize,definition.Id,started.RunId,
+                        classicAdmission=LocalPreyTowers.Enter(team!,character.Id,enter.PartySize,definition.Id,started.RunId,
                             team!.Timer!.Elapsed(TimeProvider.System));
-                        if(preyAdmission is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No pending Prey reinforcement");
+                        if(classicAdmission is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No pending Prey reinforcement");
+                    }
+                    if(enemy!=null)
+                    {
+                        int elapsed=team!.Timer!.Elapsed(TimeProvider.System);
+                        if(elapsed>=enemy.End||definition.ClassicReward?.FieldSeconds.GetValueOrDefault(definition.Id) is not (>0 and var seconds))
+                            return Result(LocalDungeonStatus.Rejected,run,reason:"Fiend War wave moved or has no battle limit");
+                        var battle=enemy with {Visit=started.RunId,End=elapsed+seconds,BattleSeconds=seconds};
+                        started=started with {FiendWave=battle};
+                        classicAdmission=team with {Classic=classic!.Engage(battle)};
                     }
                     if(team is not null)next=LocalTitleDungeon.EnterRaid(next,team,started);
                     if(started.SoloLesson is null)next=LocalDungeonEntryQuests.Apply(next,quests,definition.Id,definition.Difficulty,started.Seed,DateTimeOffset.UtcNow);
                     var write=await assetsStore.PrepareDungeonTransitionAsync(account,assets,next,nextAssets,token);
-                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next,preyAdmission));}catch{write.Dispose();throw;}
+                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,sourceRun,allocation.Next,classicAdmission));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
             case LocalDungeonPartyRosterCommand roster:
@@ -1465,7 +1487,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     // 团本小队共用副本编号，攻坚队按它只记一次通关；普通组队各自结算。
                     RunId=guide?lead.RunId:Guid.NewGuid(),RequestedDungeon=lead.RequestedDungeon,ActorFirst=lead.ActorFirst,RewardLevel=character.Level,
-                    RaidSquad=lead.RaidSquad,
+                    RaidSquad=lead.RaidSquad,FiendWave=lead.FiendWave,
                     PartyMemberCount=follow.PartyMemberCount,PartyActors=follow.PartyActors,PcRoomExpPercent=LocalPcRoomRules.ExpPercent,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=followDefinition.Start,
                     Visited=ImmutableHashSet.Create((followDefinition.Start.X,followDefinition.Start.Y))
                 };
@@ -1511,11 +1533,19 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     }
                     if(team is not null)followNext=LocalTitleDungeon.EnterRaid(followNext,team,followed);
                     followNext=LocalDungeonEntryQuests.Apply(followNext,quests,followDefinition.Id,followDefinition.Difficulty,followed.Seed,DateTimeOffset.UtcNow);
+                    LocalRaidState? followAdmission=null;
+                    if(lead.FiendWave is {} wave)
+                    {
+                        var field=classic!.Engage(wave);
+                        if(!field.Forces.Contains(wave)||wave.End<=team!.Timer!.Elapsed(TimeProvider.System))
+                            return Result(LocalDungeonStatus.Rejected,run,reason:"Fiend War party arrived after the encounter");
+                        followAdmission=team with {Classic=field};
+                    }
                     var followWrite=await assetsStore.PrepareDungeonTransitionAsync(account,followAssets,followNext,paid,token);
                     try
                     {
                         LocalPreparedGameplayProof.Validate(followWrite,account,followAssets,followNext,paid);
-                        return new("LocalDungeon",Prepared:new EntryPrepared(followWrite,followed,LocalDungeonStatus.EntryStarted,account,followAssets,run));
+                        return new("LocalDungeon",Prepared:new EntryPrepared(followWrite,followed,LocalDungeonStatus.EntryStarted,account,followAssets,run,classicAdmission:followAdmission));
                     }
                     catch{followWrite.Dispose();throw;}
                 }
@@ -1734,10 +1764,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
     }
     private sealed class EntryPrepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalDungeonStatus result,
         LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,LocalDungeonActorSpace? actorSpace=null,
-        LocalRaidState? preyAdmission=null) : IPreparedCommandEffect
+        LocalRaidState? classicAdmission=null) : IPreparedCommandEffect
     {
         public CommandEffect Success { get; }=new("LocalDungeon",new LocalDungeonOutcome(result,write.ProposedAccount,run,true)
-            {Assets=write.ProposedAssets,ActorSpace=actorSpace,PreyAdmission=preyAdmission,
+            {Assets=write.ProposedAssets,ActorSpace=actorSpace,ClassicAdmission=classicAdmission,
                 PrepareSelector=result==LocalDungeonStatus.EntryStarted&&oldRun is {Gate:LocalOzmaGuide.Gate,Phase:LocalDungeonPhase.Ready,
                     Definition.Id:100000592 or 100000597 or 100000602}&&!oldRun.Permissions.Contains(run.Definition!.Id),
                 RaidDeathRecovered=result==LocalDungeonStatus.EntryStarted&&oldRun.Gate==LocalOzmaGuide.Gate&&oldRun.Death is not null});

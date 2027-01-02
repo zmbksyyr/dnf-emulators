@@ -9,12 +9,13 @@ namespace Serve100.Host;
 public static class LocalInquiryModule
 {
     private const int TitleCategories=5;
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalPartyWorld? world,Func<GameSession,LocalCharacter,int,byte[]> titles)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(LocalPartyWorld? world,Func<GameSession,LocalCharacter,int,byte[]> titles,
+        ILocalDuelRecordStore records)
     {
         foreach(var (opcode,length) in new (ushort,int)[]{(375,0),(415,2),(745,17),(863,4),(1361,0)})
         {
             if(length>0)BodyProbes.Register(opcode,new ParseBodyProbe(body=>{if(body.Length!=length)throw new ProtocolException("Inquiry body size is invalid");}));
-            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(length,world,titles));
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(length,world,titles,records));
         }
     }
 
@@ -22,10 +23,17 @@ public static class LocalInquiryModule
     public static byte[] Sequence(uint gate)=>new PacketWriter().U32(gate).U8(0).U32(0).U32(1).U32(0).Bytes();
 
     // 1/375：角色 U16、页签 U8、是否本人 U8、段位、胜场和连胜，本人再加负场与最近战绩。
-    public static byte[] Duel(ushort character,byte view,bool self)=>new PacketWriter()
-        .U8(1).U16(character).U8(view).U8((byte)(self?1:0)).Raw(new byte[self?58:29]).Bytes();
+    public static byte[] Duel(ushort character,byte view,bool self,LocalDuelRecord score)
+    {
+        static uint Count(long value)=>(uint)Math.Clamp(value,0,999999999);
+        var result=new PacketWriter().U8(1).U16(character).U8(view).U8((byte)(self?1:0))
+            .U16(0).U32(Count(score.Wins)).Raw(new byte[23]);
+        if(self)result.U32(Count(score.Losses)).Raw(new byte[25]);
+        return result.Bytes();
+    }
 
-    private sealed class Handler(int length,LocalPartyWorld? world,Func<GameSession,LocalCharacter,int,byte[]> titles):IFrameHandler,IBodyProbe
+    private sealed class Handler(int length,LocalPartyWorld? world,Func<GameSession,LocalCharacter,int,byte[]> titles,
+        ILocalDuelRecordStore records):IFrameHandler,IBodyProbe
     {
         public bool Accepts(WirePacket packet)=>length==0||packet.Body.Length==length;
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -50,7 +58,10 @@ public static class LocalInquiryModule
                     break;
                 case 375 when character is not null:
                     bool self=packet.Body.Length<3||packet.Body[2]!=0||Target() is 0||Target()==character.Id;
-                    await Send(1,375,Duel(self?checked((ushort)character.Id):Target(),packet.Body.Length>=4?packet.Body[3]:(byte)0,self));
+                    ushort actor=self?character.Id:Target();
+                    if(world is not null)await world.FlushDuelRecordsAsync(token);
+                    var score=await records.ReadDuelRecordAsync(actor,token);
+                    await Send(1,375,score is {} value?Duel(actor,packet.Body.Length>=4?packet.Body[3]:(byte)0,self,value):[0]);
                     break;
                 case 415 when world is not null:
                     var peer=(await world.OnlinePeersAsync(token)).FirstOrDefault(p=>p.Actor==Target());

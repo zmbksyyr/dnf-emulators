@@ -186,6 +186,11 @@ public static class LocalRaid
                 return Expired();
             }
             var next=raid with {Timer=update,Classic=field};
+            if(field is {Prey:false,Single:false}&&context.Snapshot.Get<LocalDungeonState>() is
+                {Gate:LocalClassicRaidRun.FiendGate,FiendWave:{} wave,DungeonCleared:false} fight
+                &&fight.Current(account)&&raid.LastRun!=fight.RunId
+                &&(clock.Elapsed(guide.Time)>=wave.End||!field.Forces.Contains(wave)))
+                return Result(new("ReturnExpired",character,raid.Key,next,channel));
             if(raid.Siroco is {} doorsRun&&context.Snapshot.Get<LocalDungeonState>() is
                 {Gate:LocalSirocoRun.Gate,Phase:LocalDungeonPhase.Ready,DungeonCleared:false,Definition:{} gateMap} visit
                 &&doorsRun.SoloGate(gateMap.Id)&&visit.Current(account)&&LocalSirocoRun.GateExpired(visit,guide.Time))

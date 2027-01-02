@@ -14,6 +14,9 @@ public sealed record LocalBoxEvent(string Kind,uint Template,int Count,string Re
     {
         switch((command,outcome))
         {
+            case (LocalSewingCommand,LocalSewingOutcome {Status:"Opened",Assets:not null} sewing):
+                return Create("Sewing",LocalSewingRules.Machine,1,
+                    [new(sewing.Avatar?.Template.TemplateId??sewing.Box!.Template.TemplateId,1)]);
             case (LocalRandomBoxOpenCommand request,LocalRandomBoxOutcome
                 {Result:LocalRandomBoxStatus.Opened,Assets:not null,Replay:{} replay,Rewards.IsDefaultOrEmpty:false} opened) when replay.Request==request:
                 // Rewards 是本次新增量，合并前已有的堆叠数量不属于本次开箱。

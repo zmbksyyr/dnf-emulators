@@ -165,7 +165,9 @@ public static class NativeEventListTemplate
             w.U8(2).U8(4).Block(title).Block(title).Block([]).U32(row.Start).U32(row.End)
                 .Block(encoding.GetBytes(row.Image)).Block(encoding.GetBytes(row.Description)).U8(row.Image.Length==0?(byte)0:(byte)1);
         }
-        w.U8(checked((byte)(extras+(battle?1:0)+(privilege?1:0)))).Raw(tail);
+        bool flower=rows.Any(r=>r.Id==2370);
+        w.U8(checked((byte)(extras+(battle?1:0)+(privilege?1:0)+(flower?1:0)))).Raw(tail);
+        if(flower)w.U16(2370).U32(2).U32(8).U32(16).U32(24).U32(32).Raw(new byte[28]);
         // 037D9DDF / 0141EA10 保存第一项，00F76ADB 先读该值再判定租赁资格。
         if(privilege)w.U16(2484).U32(1).Raw(new byte[44]);
         if(battle)w.U16(2532).U32(0).U32(50).U32(1800).Raw(new byte[36]);

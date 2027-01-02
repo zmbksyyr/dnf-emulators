@@ -33,7 +33,9 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
             using var db=await OpenLocal(token,writer:save,readOnly:!save);
             using var tx=save?await db.BeginWriteAsync(token):db.BeginTransaction(deferred:true);
             var current=await ReadLocalSnapshot(db,tx,token);
-            FenceAssets(current,account);
+            // 选角界面的两条查询只读同账号名单和次数，不借用任何角色的资产身份。
+            if(command.RosterRead(account))Fence(current,account);
+            else FenceAssets(current,account);
             if(command.Opcode is 4 or 783)
             {
                 var sql=new Db(db,tx);long uid=AdventureUid(sql,current.Account);
@@ -49,7 +51,7 @@ public sealed partial class SqliteStateStore:ILocalWeeklyPanelStore
                 if(config.IsDefault||!LocalWeeklyPanel.Valid(config))return new("Rejected");
                 return new("Restored",Selection:config);
             }
-            LocalWeeklyCharacter Member(LocalCharacter c,ImmutableArray<LocalWeeklyColumn> columns)=>new(c,c.Id==current.Selected!.Id,columns);
+            LocalWeeklyCharacter Member(LocalCharacter c,ImmutableArray<LocalWeeklyColumn> columns)=>new(c,c.Id==current.Selected?.Id,columns);
             if(command.Opcode==781)
                 return new("Roster",[..current.Characters.OrderBy(c=>c.StorageSlot).Select(c=>Member(c,[]))]);
             if(command.Opcode!=782||command.Names.Length is <1 or >14||command.Names.Distinct(StringComparer.Ordinal).Count()!=command.Names.Length)

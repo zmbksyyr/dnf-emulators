@@ -9,6 +9,13 @@ public sealed record LocalBladeBook(ushort Character=0,byte InitialLevel=0,int L
     public bool Member(LocalCharacter? actor)=>actor!=null&&actor.Id==Character&&LocalBladeStory.IsBlade(actor);
 }
 
+// 只缓存报名身份。击杀期间不查玩家库，进度始终由提交事务中的最新账本决定。
+public sealed record LocalBladeRegistration(Guid Owner,long Epoch,ushort Character):IModuleState
+{
+    public bool Active(LocalAccountSnapshot account)=>account.OwnerGuid==Owner&&account.Epoch==Epoch&&
+        account.Selected is {} actor&&actor.Id==Character&&LocalBladeStory.IsBlade(actor)&&LocalFestivalCalendar.Active(368);
+}
+
 public static partial class LocalBladeFestivalRules
 {
     private enum Kind { Login,Level,Clear,Elite,Normal,Hunt,Acquire,Disassemble,Group }
@@ -17,7 +24,16 @@ public static partial class LocalBladeFestivalRules
         public int Goal=>Tiers[^4];
         public bool Open(LocalBladeBook book)=>Category!=4||book.InitialLevel<100;
     }
-    public static IEnumerable<uint> RewardTemplates=>Table.SelectMany(row=>row.Tiers.Chunk(4).Select(tier=>(uint)tier[2])).Distinct();
+    public static IEnumerable<uint> RewardTemplates=>Table.SelectMany(row=>row.Tiers.Chunk(4).Select(tier=>(uint)tier[2]))
+        .Concat(Milestones.Select(p=>p.Item)).Distinct();
+
+    // 一次领奖同时写入任务档位、经验和跨过的所有里程碑。跨过同一经验值的两个奖品各有独立邮件键。
+    public static IEnumerable<LocalFestivalPrize> ExperiencePrizes(int before,int after)
+    {
+        foreach(var (experience,item,count) in Milestones)
+            if(before<experience&&experience<=after)
+                yield return new($"event:851:exp:{experience}:{item}",item,count);
+    }
 
     public static LocalBladeBook Register(LocalBladeBook book,LocalCharacter actor)
     {
@@ -46,11 +62,13 @@ public static partial class LocalBladeFestivalRules
     }
 
     public static bool Area(uint dungeon)=>dungeon is >=400001401 and <=400001550;
+    internal static bool Named(uint code)=>Table.Any(m=>m.Type==Kind.Hunt&&m.Conditions.Contains((int)code));
+    public static bool Counts(LocalActivityFact fact)=>Area(fact.Dungeon)||fact.Type==LocalActivityFacts.BladeDisassembly;
     public static LocalBladeBook Apply(LocalBladeBook book,IEnumerable<LocalActivityFact> facts)
     {
         foreach(var fact in facts)
         {
-            if(!Area(fact.Dungeon))continue;
+            if(!Counts(fact))continue;
             foreach(var row in Table)
             {
                 bool count=row.Type switch
@@ -61,9 +79,10 @@ public static partial class LocalBladeFestivalRules
                         &&Table.Any(m=>m.Type==Kind.Hunt&&m.Conditions.Contains(fact.Amount)),
                     Kind.Normal=>fact.Type==LocalActivityFacts.BladeNormal,
                     Kind.Acquire=>fact.Type==LocalActivityFacts.BladeGear,
+                    Kind.Disassemble=>fact.Type==LocalActivityFacts.BladeDisassembly,
                     _=>false
                 };
-                if(count)book=Set(book,row,book.Progress.GetValueOrDefault(row.Id)+1);
+                if(count)book=Set(book,row,book.Progress.GetValueOrDefault(row.Id)+(row.Type==Kind.Disassemble?fact.Amount:1));
             }
         }
         return book;
@@ -88,7 +107,9 @@ public sealed record LocalBladeFestivalCommand(LocalBladeFestivalAction Action,i
 public sealed record LocalBladeFestivalOutcome(string Status,LocalAccountSnapshot Account,LocalBladeBook? Book=null,
     LocalAssetsSnapshot? Assets=null,string? Reason=null):IModuleOutcome
 {
-    public ImmutableArray<IModuleState> StateChanges=>Assets is {} assets?[Account,assets]:[];
+    public ImmutableArray<IModuleState> StateChanges=>Book is null?[]:
+        Assets is {} assets?[Account,assets,new LocalBladeRegistration(Account.OwnerGuid,Account.Epoch,Book.Character)]:
+        [new LocalBladeRegistration(Account.OwnerGuid,Account.Epoch,Book.Character)];
 }
 public interface ILocalBladeFestivalStore:ILocalAssetsStore
 {
@@ -151,14 +172,19 @@ public sealed class LocalBladeFestivalExecutor(ILocalBladeFestivalStore store,IL
                 return new("LocalBladeFestival",new LocalBladeFestivalOutcome(book==old?"Unchanged":"Changed",account,book));
             }
             var (updated,prize)=LocalBladeFestivalRules.Claim(book,request.Value);
-            if(items.Get(prize.Item) is not {} item||item.TemplateId!=prize.Item)return Invalid("Missing Blade reward "+prize.Item);
+            var prizes=LocalBladeFestivalRules.ExperiencePrizes(book.Experience,updated.Experience).Prepend(prize).ToArray();
             var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
             if(assets is null||!assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
-            var mailbox=LocalMailboxRules.DeliverAttendance(actor!.Id,actor.Gameplay.Mailbox,prize.Key,"刃影之歌",
-                LocalGiftBoxRules.Grant(item,prize.Count,now),now);
+            var mailbox=actor!.Gameplay.Mailbox;
+            foreach(var reward in prizes)
+            {
+                if(items.Get(reward.Item) is not {} item||item.TemplateId!=reward.Item)return Invalid("Missing Blade reward "+reward.Item);
+                mailbox=LocalMailboxRules.DeliverAttendance(actor.Id,mailbox,reward.Key,"刃影之歌",
+                    LocalGiftBoxRules.Grant(item,reward.Count,now),now);
+            }
             var next=actor with {Gameplay=actor.Gameplay with {Mailbox=mailbox}};
             var after=LocalAssetsRules.PlanChange(account,assets,[],[],new(),
-                new(prize.Key,$"character={actor.Id}",$"{prize.Item}:{prize.Count}"),next);
+                new(prize.Key,$"character={actor.Id}",string.Join(',',prizes.Select(p=>$"{p.Item}:{p.Count}"))),next);
             var write=await store.PrepareBladeBookAsync(account,assets,next,after,previous,updated,token);
             try
             {

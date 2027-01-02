@@ -215,7 +215,12 @@ public static class LocalRevivalModule
             // condition byte, so publishing a death penalty only after the
             // revive notice keeps the weakened state instead of clearing it.
             if(outcome.WeaknessCondition is byte condition)await Notice(33,LocalRevivalPackets.Weakness(condition));
-            if(outcome.DeathReviveNotice&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true,Options.Raid:2 or 3 or 6 or 7})
+            if(outcome.Raid is {ValidClassic:true,Classic:{Prey:false,Single:false}})
+            {
+                await LocalRaidModule.PositionsAsync(context);
+                await LocalRaidModule.BoardAsync(context,sequence,token,changed:true);
+            }
+            else if(outcome.DeathReviveNotice&&context.Session.Snapshot.Get<LocalRaidState>() is {Timer.Running:true,Options.Raid:2 or 3 or 6 or 7})
                 await LocalRaidModule.BoardAsync(context,sequence,token);
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);

@@ -29,6 +29,7 @@ public sealed partial class LocalPartyWorld
         public IEnumerable<DuelSeat> Fighters=>Members.Where(s=>s.Fighter);
         public IEnumerable<Peer> Players=>Members.Select(s=>s.Player!);
         public byte Owner,Mode=2,Winner=255;
+        public (byte Slot,byte Team,LocalAccountSnapshot Account)[] Starters=[];
         public ushort Map=request.Map==ushort.MaxValue?(ushort)0:request.Map;
         public DuelPhase Phase;
         public long Deadline;
@@ -36,6 +37,9 @@ public sealed partial class LocalPartyWorld
             Phase==DuelPhase.Waiting?(byte)1:(byte)2,Owner,Mode,Seats.Select(s=>s.Wire()).ToArray());
     }
     private readonly Dictionary<ushort,DuelRoom> _duelRooms=[];
+    public ILocalDuelRecordStore? DuelRecords {get;init;}
+    private Task _duelWrites=Task.CompletedTask;
+    public Task FlushDuelRecordsAsync(CancellationToken token)=>Volatile.Read(ref _duelWrites).WaitAsync(token);
     private ushort _nextDuelRoom=1000;
     private static bool DuelChannel(int id)=>id is LocalChannelCatalog.FreeDuelId or LocalChannelCatalog.RankedDuelId;
     private static bool DuelViewer(Peer peer)=>peer.ChannelId==LocalChannelCatalog.FreeDuelId
@@ -49,6 +53,11 @@ public sealed partial class LocalPartyWorld
         await Task.WhenAll(peers.Select(p=>SendFramesAsync(p,0,frames,token).AsTask()));
     }
     private ValueTask PublishDuel(ushort op,byte[] body,CancellationToken token)=>DuelNotice(DuelViewers(),op,body,token);
+    private async ValueTask SendDuelSkills(Peer peer,ushort sequence,CancellationToken token)
+    {
+        if(peer.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected is {Gameplay.DuelSkills:not null} actor&&actor.Id==peer.Actor)
+            await SendFramesAsync(peer,sequence,[(0,19,LocalSkillsModule.SkillsBody(LocalSkillBuilds.Display(actor,true)))],token);
+    }
     private async ValueTask DuelList(Peer peer,CancellationToken token,ushort sequence=0)
     {
         var rooms=DuelViewer(peer)?_duelRooms.Values.Select(r=>r.Wire()).ToArray():[];
@@ -110,6 +119,7 @@ public sealed partial class LocalPartyWorld
                 room.Seats[0].Player=peer;room.Seats[0].Team=1;
                 RetireDuelInvitations(peer);
                 _duelRooms.Add(room.Id,room);peer.Duel=room;
+                await SendDuelSkills(peer,sequence,token);
                 await ReplyAsync(peer,50,sequence,LocalArcadePackets.Created(),token);
                 await PublishDuel(41,LocalFreeDuelPackets.Rooms([room.Wire()]),token);
                 await ShowDuelArea(peer,true,token);
@@ -185,6 +195,7 @@ public sealed partial class LocalPartyWorld
                     RetireDuelInvitations(room);
                     room.Phase=DuelPhase.Fighting;room.Deadline=Environment.TickCount64+300000;
                     room.Winner=255;seat.Ready=true;
+                    room.Starters=room.Fighters.Select(s=>(s.Slot,s.Team,s.Player!.Session.Snapshot.Get<LocalAccountSnapshot>()!)).ToArray();
                     foreach(var s in room.Members){s.Alive=s.Fighter;s.Reported=false;s.Kills=0;}
                     await SendDuelRoutes(room,token);
                     await DuelNotice(room.Players,44,[seat.Slot,1],token);
@@ -241,6 +252,7 @@ public sealed partial class LocalPartyWorld
         empty.Team=room.Mode==1?(byte)0:room.Members.Count(s=>s.Team==1)>room.Members.Count(s=>s.Team==2)?(byte)2:(byte)1;
         RetireDuelInvitations(peer);
         empty.Player=peer;peer.Duel=room;
+        await SendDuelSkills(peer,sequence,token);
         if(!room.Seats.Any(s=>s.Team==255))RetireDuelInvitations(room);
         foreach(var other in members.Where(p=>p!=peer))
         {
@@ -295,6 +307,25 @@ public sealed partial class LocalPartyWorld
         await NextDuelPhase(room,token);
     }
 
+    // 只在 Fighting → Reports 判胜一次。按开局座位/阵营统计，旁观者和无胜者的超时局不计。
+    private void RecordDuel(DuelRoom room)
+    {
+        var starters=room.Starters;
+        room.Starters=[];
+        if(DuelRecords is not {} store||room.Winner==255)return;
+        byte team=room.Seats[room.Winner].Team;
+        var results=starters.Select(s=>new LocalDuelResult(s.Account,
+            room.Mode==1?s.Slot==room.Winner:s.Team==team)).ToArray();
+        // 世界锁只保护入队。落库与网络会话解耦，C375 和关服等待已入队的结算。
+        var previous=_duelWrites;
+        Volatile.Write(ref _duelWrites,Task.Run(async()=>
+        {
+            await previous;
+            try{await store.RecordDuelAsync(results,CancellationToken.None);}
+            catch(Exception e){_log.LogError(e,"Free duel record write failed for room {Room}",room.Id);}
+        }));
+    }
+
     private async ValueTask NextDuelPhase(DuelRoom room,CancellationToken token)
     {
         foreach(var s in room.Members)s.Reported=false;
@@ -302,6 +333,7 @@ public sealed partial class LocalPartyWorld
         {
             case DuelPhase.Fighting:
                 room.Phase=DuelPhase.Reports;room.Deadline=Environment.TickCount64+5000;
+                RecordDuel(room);
                 await DuelNotice(room.Players,49,[],token);
                 break;
             case DuelPhase.Reports:
@@ -332,6 +364,7 @@ public sealed partial class LocalPartyWorld
             if(room.Phase!=DuelPhase.Waiting)
                 await SendFramesAsync(peer,0,[(0,42,LocalFreeDuelPackets.Changed(room.Wire() with {State=1}))],token);
             await ShowDuelArea(peer,false,token);
+            await SendDuelSkills(peer,0,token);
         }
         if(fighting&&seat.Alive&&remaining.Length>0)await DuelNotice(remaining,46,[seat.Slot,255],token);
         room.Seats[seat.Slot]=new(seat.Slot);

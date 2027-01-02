@@ -18,7 +18,12 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     public int ShieldUntil {get;init;}
     public int ShieldStart {get;init;}
     public uint[]? AssignedStops {get;init;}
-    public sealed record Wave(int Area,int End,int Serial,int Kind);
+    // 行军时 End 是到达时间，交战时为本局副本时限。两者都用同一攻坚时钟。
+    public sealed record Wave(int Area,int End,int Serial,int Kind)
+    {
+        public Guid Visit {get;init;}
+        public int BattleSeconds {get;init;}
+    }
     public Wave[] Forces {get;init;}=[new(14,100,101,1),new(16,130,102,1),new(18,100,103,1)];
     public int[] Restores {get;init;}=[0,0,0];
     public int[] Reinforce {get;init;}=[300,300,300];
@@ -27,7 +32,7 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     public bool BaseAlert {get;init;}
     public LocalPreyTowers? Towers {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
-    public (int Area,int End,int Serial,int Kind)[] Enemies=>Forces.Select(f=>(f.Area,f.End,f.Serial,f.Kind)).ToArray();
+    public (int Area,int End,int Serial,int Kind)[] Enemies=>Forces.Select(f=>(f.Area,f.Visit==Guid.Empty?f.End:0,f.Serial,f.Kind)).ToArray();
 
     public LocalClassicRaidRun Allocate(Guid instance)
     {
@@ -68,6 +73,26 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
     private static int Travel(int area)=>area is 16 or 11 or 7?130:100;
     public bool BaseLost(int elapsed)=>!Prey&&!Single&&Advance(elapsed).LostAt!=0;
 
+    // 只有实际入图的敌军会被冻结。同一波入图后不能被另一局接管。
+    public LocalClassicRaidRun Engage(Wave battle)
+    {
+        int slot=Array.FindIndex(Forces,w=>w.Area==battle.Area&&w.Serial==battle.Serial);
+        if(Prey||Single||battle.Visit==Guid.Empty||slot<0||Forces[slot].Visit!=Guid.Empty)
+            return this;
+        var units=Forces.ToArray();
+        units[slot]=battle;
+        return this with {Forces=units};
+    }
+
+    public LocalClassicRaidRun Retreat(Guid visit,int elapsed)
+    {
+        var field=Advance(elapsed);
+        if(visit==Guid.Empty||field.LostAt!=0||!field.Forces.Any(w=>w.Visit==visit))return field;
+        // 撤退与超时都只推进原来那一波一次。其余小队、其他线路的计时不变。
+        var due=field.Forces.Select(w=>w.Visit==visit?w with {End=elapsed}:w).ToArray();
+        return (field with {Forces=due}).Advance(elapsed);
+    }
+
     // All deadlines are elapsed seconds on the same raid clock, independent of
     // heartbeat cadence. An event at the exact deadline precedes a new clear.
     public LocalClassicRaidRun Advance(int elapsed)
@@ -81,12 +106,12 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
         var state=this;
         while(true)
         {
-            int due=state.Forces.Select(f=>f.End).Concat(state.Restores).Concat(state.Reinforce)
-                .Where(t=>t>0).DefaultIfEmpty(int.MaxValue).Min();
+            int due=state.Forces.Select(f=>f.End).Concat(state.Restores.Concat(state.Reinforce).Where(t=>t>0))
+                .DefaultIfEmpty(int.MaxValue).Min();
             // FreshRoot CosmoFiendWarRun.CheckBase。最后一格离基地还剩五秒即触发，
             // 击退敌军不能撤销已经发生的警报。只累计到本次事件，不能预判后续波次。
             int until=Math.Min(elapsed,due);
-            if(!state.BaseAlert&&state.Forces.Any(w=>w.Area is 6 or 7 or 8&&w.End-5<=until))
+            if(!state.BaseAlert&&state.Forces.Any(w=>w.Visit==Guid.Empty&&w.Area is 6 or 7 or 8&&w.End-5<=until))
                 state=state with {BaseAlert=true};
             if(due>elapsed||due>=Limit)return state;
             var units=state.Forces.ToList();
@@ -98,7 +123,12 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
                 int area=Destination(unit.Area);
                 if(area<=5)return state with {LostAt=due};
                 units.Remove(unit);
-                units.Add(unit with {Area=area,End=due+Travel(area)});
+                if(units.Any(w=>w.Area==area))
+                {
+                    units.Add(unit with {End=due+5,Visit=Guid.Empty,BattleSeconds=0});
+                    continue;
+                }
+                units.Add(unit with {Area=area,End=due+Travel(area),Visit=Guid.Empty,BattleSeconds=0});
                 done.Remove(FiendMap(area));
             }
             for(int lane=0;lane<3;lane++)
@@ -111,6 +141,7 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
                     done.Remove(FiendMap(27+lane));
                 }
                 int area=restored||done.Contains(FiendMap(19+lane*2))?24+lane:14+lane*2;
+                if(units.Any(w=>w.Area==area)){spawns[lane]=due+5;continue;}
                 int serial=200+due*3+lane;
                 units.Add(new(area,due+Travel(area),serial,EnemyKind(WaveSeed,serial)));
                 done.Remove(FiendMap(area));
@@ -162,6 +193,7 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
         if(Prey||id==0)return default;
         var field=Advance(elapsed);
         var wave=field.Forces.FirstOrDefault(w=>w.Area==area);
+        if(wave!=null&&wave.Visit!=Guid.Empty)return default;
         if(!Single&&wave==null&&area is not (15 or 17 or 19 or 21 or 23 or >=27 and <=31))return default;
         if(!field.Available(elapsed).Contains(id))return default;
         // 移动敌军种类 1..4 对应同一 DGN 内的迷宫 0..3，战斗随机种子独立。
@@ -279,6 +311,8 @@ public sealed record LocalClassicRaidRun(bool Prey,bool Single)
         if(runId==Guid.Empty||runId==LastRun||!Available(elapsed).Contains(id))
             throw new InvalidDataException("Classic raid dungeon is not open for this clear");
         var field=Advance(elapsed);
+        if(!Prey&&!Single&&field.Forces.Any(w=>w.Area==FiendArea(id)&&w.Visit!=Guid.Empty&&w.Visit!=runId))
+            throw new InvalidDataException("Another party is fighting this Fiend War wave");
         var next=field with {Cleared=[..field.Cleared,id],LastRun=runId};
         // 同秒先派兵，再延后被击破的那座魔塔。另一座塔和已经排队的援军不变。
         if(Prey&&!Single&&field.Towers is {} clock&&id is 4993 or 4994)

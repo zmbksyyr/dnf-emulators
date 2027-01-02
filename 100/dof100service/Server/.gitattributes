@@ -6,3 +6,5 @@ Data/channel_info.etc -text -diff -merge -filter
 Data/Pvf/Script.pvf -text -diff -merge -filter
 Data/Pvf/sk.dat -text -diff -merge -filter
 Data/Pvf/Client100Profile.json -text -diff -merge -filter
+Data/Pvf/CompanionMaps.json -text -diff -merge -filter
+Data/Pvf/CompanionMaps.json.sha256 -text -diff -merge -filter

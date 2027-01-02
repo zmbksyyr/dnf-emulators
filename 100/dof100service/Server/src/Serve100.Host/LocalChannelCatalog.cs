@@ -22,13 +22,16 @@ public sealed class LocalChannelCatalog
     public const ushort SirocoId=67,SirocoGuideId=68,OzmaGroupId=76,OzmaId=78;
     public const ushort CapitalId=8,CentralParkId=24,HarlemId=150;
     public const ushort WulingId=55,EvildomWarId=62,WeiyangId=69,ExileId=71,BlackCrowId=73;
+    // 1.7 为 38.9.12 活动，未验证的 37.9.13 客户端保留原目录，成套资源联调时显式打开。
+    public static bool RoadChannels {get;}=Environment.GetEnvironmentVariable("SERVE100_ROAD_CHANNELS")=="1";
     // Published byte-sized local identities from the full channel catalog. Their
     // default endpoints remain distinct even though the native server used one
     // port for every address: each client connection is identified by IP+port.
     public static readonly ushort[] NativeCatalogIds=
     [
         1,3,4,5,6,7,8,9,10,11,15,20,24,28,19,30,31,32,33,34,35,39,40,41,42,43,
-        251,252,45,49,150,52,50,55,57,62,64,NativeOculusId,69,167,67,68,71,72,73,76,78,80,180,181
+        251,252,45,49,150,52,50,55,57,62,64,NativeOculusId,69,167,67,68,71,72,73,76,78,80,180,181,
+        ..(RoadChannels?new ushort[]{LocalRoad.NormalChannel,LocalRoad.TrialChannel}:Array.Empty<ushort>())
     ];
     public static int DefaultPort(ushort id)=>id==FreeDuelId?10501:10000+id;
     private static readonly LocalChannelCatalogEntry[] Required=
@@ -159,6 +162,12 @@ public sealed class LocalChannelCatalog
             if(name.Length==0||category.Length==0||!Regex.IsMatch(tail,@"^(?:\s+-?\d+(?:\.\d+)?){11}\s+``\s*$"))
                 throw new InvalidDataException("Malformed local channel row "+id);
             rows.Add((id,name,type,category,tail.TrimEnd()));
+        }
+        if(RoadChannels)
+        {
+            const string limits=" 0 0 0 0 0 100 100 0 0 0 0 ``";
+            if(ids.Add(LocalRoad.NormalChannel))rows.Add((LocalRoad.NormalChannel,"强者之路",55,"[dpl_pve]",limits));
+            if(ids.Add(LocalRoad.TrialChannel))rows.Add((LocalRoad.TrialChannel,"强者之路试炼",77,"[dpl_pve_control]",limits));
         }
         if(rows.Count is <1 or >64)throw new InvalidDataException("Invalid local channel count");
         foreach(var required in Required)

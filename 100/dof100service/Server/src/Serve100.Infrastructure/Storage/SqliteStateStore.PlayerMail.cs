@@ -96,8 +96,8 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore,ILocalPlaye
             pending=PendingMail(new Db(db,tx),actor.Id);
         if(pending.Count==0)return null;
         var box=actor.Gameplay.Mailbox;
-        int free=100-box.Mails.Count(m=>!m.Deleted);
-        int rows=255-box.Mails.Where(m=>!m.Deleted).Sum(m=>Math.Max(1,m.Attachments.Count(a=>!a.Claimed)));
+        int free=100-LocalMailboxRules.ActiveCount(box);
+        int rows=255-LocalMailboxRules.ActiveRows(box);
         var received=new List<LocalMail>();
         foreach(var mail in pending)
         {

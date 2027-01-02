@@ -5,6 +5,9 @@ namespace Serve100.Game;
 
 public sealed record LocalSkillBuild(ImmutableArray<LocalLearnedSkill> Skills,ushort Sp,ushort Tp)
 {
+    // 普通技能页的 C1904 开关。旧档当前页仍从 Gameplay.SkillSwitches 读取。
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<ushort,bool>? SkillSwitches {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableArray<byte>? CommandLocks {get;init;}
     // 决斗场独立预算。0 表示这页还是从普通技能复制来的旧存档，下次进决斗频道时重置。
@@ -79,7 +82,8 @@ public static class LocalSkillBuilds
         else if(profile.Initialized)throw new InvalidDataException("Initialized gameplay profile is missing progression");
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
         LocalSkillCommands.Validate(profile.SkillCommands);
-        if(profile.SkillSwitches is {} toggles&&(toggles.Count>5||toggles.ContainsKey(0)))
+        static bool Invalid(ImmutableDictionary<ushort,bool>? switches)=>switches!=null&&(switches.Count>5||switches.ContainsKey(0));
+        if(Invalid(profile.SkillSwitches)||Invalid(profile.SkillStyles?.Other.SkillSwitches))
             throw new InvalidDataException("Invalid skill switches");
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}
     }

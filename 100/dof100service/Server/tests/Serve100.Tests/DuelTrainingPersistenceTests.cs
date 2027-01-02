@@ -84,7 +84,7 @@ internal static partial class DuelTrainingPersistenceTests
             LocalSkillResetCommand or LocalSkillTrainCommand or LocalSkillSlotCommand=>new LocalDuelTrainingSkillsExecutor(F.Store,Skills,Catalog,
                 new LocalSkillsExecutor(F.Store,Skills,new Progression(),new FoundationExecutor(),quests:Catalog,delegatedCombat:Delegated),Delegated),
             LocalDuelTrainingManualCommand=>new LocalDuelTrainingManualExecutor(F.Store,Catalog,id=>id==Manual.TemplateId?Manual:null,new FoundationExecutor(),Delegated),
-            LocalArcadeCreateCommand or LocalArcadeRoundCommand or LocalArcadeLeaveCommand=>new LocalArcadeExecutor(F.Store,new Arcade(),new FoundationExecutor(),Delegated,Catalog),
+            LocalArcadeCreateCommand or LocalArcadeRoundCommand or LocalArcadeLeaveCommand or LocalArcadeReadyCommand=>new LocalArcadeExecutor(F.Store,new Arcade(),new FoundationExecutor(),Delegated,Catalog),
             _=>new LocalQuestsExecutor(F.Store,Catalog,new Progression(),id=>id==Manual.TemplateId?Manual:null,new FoundationExecutor(),skills:Skills,delegatedCombat:Delegated)
         };
         public async Task<LocalGameplayOutcome> Apply(SessionCommand command,LocalGameplayStatus expected)

@@ -121,7 +121,23 @@ public sealed partial class SqliteStateStore
                 foreach(string key in fields)progress[key]=native["Progression"]![key]?.DeepClone();
             }
             if(Has("native_quests"))Pull("Quests");
-            if(Has("native_skills")||Has("native_character_doc"))Pull("Skills","CommandLocks","SkillCommands","SkillStyles");
+            if(Has("native_skills")||Has("native_character_doc"))
+            {
+                // 原生表没有本服 C1904 偏好。外部改页后仍按物理页保留，不能让旧当前页覆盖新当前页。
+                int oldPage=stored["SkillStyles"]?["Active"]?.GetValue<int>()??0;
+                var activeSwitches=stored["SkillSwitches"];
+                var otherSwitches=stored["SkillStyles"]?["Other"]?["SkillSwitches"];
+                Pull("Skills","CommandLocks","SkillCommands","SkillStyles");
+                if(oldPage!=(stored["SkillStyles"]?["Active"]?.GetValue<int>()??0))
+                    (activeSwitches,otherSwitches)=(otherSwitches,activeSwitches);
+                if(activeSwitches is null)stored.Remove("SkillSwitches");
+                else stored["SkillSwitches"]=activeSwitches.DeepClone();
+                if(stored["SkillStyles"]?["Other"] is JsonObject other)
+                {
+                    if(otherSwitches is null)other.Remove("SkillSwitches");
+                    else other["SkillSwitches"]=otherSwitches.DeepClone();
+                }
+            }
             if(Has("native_character_doc"))Pull("ExpertJob");
             if(Has("native_progress")||Has("native_advancement")||Has("native_skills")||Has("native_character_doc"))
                 Progress("Sp","Tp");

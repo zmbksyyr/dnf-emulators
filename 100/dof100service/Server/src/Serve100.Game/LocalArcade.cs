@@ -5,9 +5,10 @@ namespace Serve100.Game;
 public sealed record LocalArcadeCreateCommand(byte Difficulty,bool Supported,ImmutableArray<byte> Body) : SessionCommand
 {public byte Kind {get;init;}=3;}
 public sealed record LocalArcadeLeaveCommand(byte Seat,byte State) : SessionCommand;
+public sealed record LocalArcadeReadyCommand : SessionCommand;
 public sealed record LocalArcadeRoundCommand(byte Phase,uint Opponent,byte TotalRounds,byte Round,uint Elapsed,
     byte Opaque,bool Won,ushort AttackMetric,uint Metric) : SessionCommand;
-public enum LocalArcadeStatus { Created,CreateReplay,RoundStarted,RoundFinished,Completed,ReportReplay,Left,LeaveReplay,Rejected }
+public enum LocalArcadeStatus { Created,CreateReplay,RoundStarted,RoundFinished,Completed,ReportReplay,Left,LeaveReplay,Rejected,SceneReady }
 public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,ushort RoomId,ushort Map,
     LocalArcadeDefinition Definition,ImmutableArray<byte> CreateBody,int CompletedRounds=0,
     LocalArcadeRoundCommand? Start=null,LocalArcadeRoundCommand? LastCompletion=null,bool Closed=false) : IModuleState
@@ -16,6 +17,7 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
     // The request kind and room mode are different native enums.
     public const byte ArcadeMode=10,PracticeMode=6;
     public byte Mode {get;init;}=ArcadeMode;
+    public bool SkillsPending {get;init;}
     public byte PracticeIndex {get;init;}
     public ushort TrainingQuestId {get;init;}
     public string TrainingObjectiveHash {get;init;}=string.Empty;
@@ -54,7 +56,7 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalArcadeCreateCommand or LocalArcadeLeaveCommand or LocalArcadeRoundCommand))
+        if(command is not (LocalArcadeCreateCommand or LocalArcadeLeaveCommand or LocalArcadeRoundCommand or LocalArcadeReadyCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalArcadeState>();
@@ -146,12 +148,15 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                         // N41 installs the native WAIT room; its combination UI
                         // supplies the explicit C33 callback under delegation.
                         // This flag admits that callback, not a fabricated combo win.
-                        TrainingQualified=create.Kind==1&&trainingQuest!=0},
+                        TrainingQualified=create.Kind==1&&trainingQuest!=0,SkillsPending=character.Gameplay.DuelSkills!=null},
                     true,replaced:ownsRun && !run!.Closed?run:null);
+            case LocalArcadeReadyCommand:
+                if(!ownsRun||run is not {Closed:false,SkillsPending:true})return Reject("No pending duel room skill page");
+                return Result(LocalArcadeStatus.SceneReady,run with {SkillsPending=false},true);
             case LocalArcadeLeaveCommand leave:
                 if(!ownsRun || leave.Seat!=0 || leave.State!=254)return Reject("Invalid Arcade leave seat or state");
                 if(run!.Closed)return Result(LocalArcadeStatus.LeaveReplay);
-                return Result(LocalArcadeStatus.Left,run with {Closed=true,Start=null},true);
+                return Result(LocalArcadeStatus.Left,run with {Closed=true,Start=null,SkillsPending=false},true);
             case LocalArcadeRoundCommand report:
                 if(!ownsRun || run!.Closed || run.Mode!=LocalArcadeState.ArcadeMode)return Reject("No active Arcade battle room");
                 if(report.Phase>1 || report.Round==0 || report.TotalRounds!=run.Definition.Rounds

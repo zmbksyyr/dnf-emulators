@@ -143,6 +143,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             LocalChannelCatalog.NormalFiendwarId when row is {Type:51}=>(LocalChannelKind.Town,(byte)51),
             LocalChannelCatalog.DarkDimensionId when row is {Type:71}=>(LocalChannelKind.Town,(byte)71),
             LocalChannelCatalog.AeternaId when row is {Type:75}=>(LocalChannelKind.Town,(byte)75),
+            LocalRoad.NormalChannel when row is {Type:55}=>(LocalChannelKind.Town,(byte)55),
+            LocalRoad.TrialChannel when row is {Type:77}=>(LocalChannelKind.Town,(byte)77),
             LocalChannelCatalog.FreeDuelId when row is {Type:13}=>(LocalChannelKind.FreeDuel,(byte)13),
             LocalChannelCatalog.RankedDuelId when row is {Type:8}=>(LocalChannelKind.RankedDuel,(byte)8),
             LocalChannelCatalog.FiendwarId when row is {Type:45}=>(LocalChannelKind.Fiendwar,(byte)45),
@@ -229,7 +231,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             // 原生客户端先发 1554 密钥交换和 1/1 登录请求，服务端不能抢先推登录结果。
             if(!NativeCodecProbe)
             await SendOrDefer(context,PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
-                LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type,routingKey)),token);
+                LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type,routingKey,LocalRoad.Channel(context.ChannelId))),token);
             // 首登模式登录后不发 0/173，它在 1/8 之后夹在 0/1767 和 0/108 之间（NativeFinishedModule.AfterList）。
             // 两处都发 = 首登/再登混用，客户端会报 "Different from server's notipacket count"。
             if(Serve100.Protocol.Native.NativeGameCodec.Enabled ? !NativeFinishedModule.FirstLoginMode : !outcome.State.GameOptions.IsDefaultOrEmpty)

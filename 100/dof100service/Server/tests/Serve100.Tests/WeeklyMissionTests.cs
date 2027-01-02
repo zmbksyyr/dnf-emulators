@@ -410,6 +410,17 @@ internal static class WeeklyMissionTests
             var mail=f.Account.Selected.Gameplay.Mailbox.Mails.Single();
             Check.Equal(("赛丽亚","每周任务",490023457u,1u),(mail.Sender,mail.Title,mail.Attachments.Single().Asset.Template.TemplateId,mail.Attachments[0].Asset.Count));
             Check.True(mail.Attachments[0].Asset.InstanceId!=Guid.Empty);
+            var deadline=DateTimeOffset.FromUnixTimeSeconds(mail.Created).AddDays(15);
+            Check.Equal(deadline.ToUnixTimeSeconds(),mail.ExpiresAt!.Value);
+            var mailbox=f.Account.Selected.Gameplay.Mailbox;
+            var claim=mail.Attachments[0].ClaimId;
+            Check.Equal(1,LocalMailboxRules.Claim(mailbox,[claim],deadline.AddSeconds(-1)).Grants.Length);
+            Check.Throws<InvalidDataException>(()=>LocalMailboxRules.Claim(mailbox,[claim],deadline));
+            var expired=LocalMailboxRules.Project(mailbox,deadline);
+            Check.True(expired.Mails.IsEmpty&&expired.Unread==0&&expired.ClaimToMail.IsEmpty);
+            var archive=mailbox with {Mails=[mail with {ExpiresAt=1}]};
+            Check.True(LocalMailboxRules.ActiveCount(archive)==0&&LocalMailboxRules.ActiveRows(archive)==0);
+            Check.Throws<InvalidDataException>(()=>LocalMailboxRules.Claim(archive,[claim]));
             // 重复领取被拒，奖励只有一份。重新读库后仍然如此。
             await f.Reseed(f.Account);await Claim(0,1917,2110);
             Check.Equal(1,f.Account.Selected!.Gameplay.Mailbox.Mails.Length);

@@ -64,7 +64,7 @@ public sealed partial class LocalCommerceCatalog
     }
 
     // 只读取价格、兑换材料、限购次数和购买等级，其他字段不影响能否购买。
-    private LocalNpcOffer ReadNpcPurchase(uint item,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
+    internal LocalNpcOffer ReadNpcPurchase(uint item,ConcurrentDictionary<(uint Item,bool Product),LocalItemTemplate> templates)
     {
         string? path=_resources.TryResolve("equipment",item);bool equipment=path is not null;
         path??=_resources.Resolve("stackable",item);

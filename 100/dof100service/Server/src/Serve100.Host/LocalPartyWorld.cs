@@ -42,7 +42,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     private readonly HashSet<int> _townChannels=[TownChannelId];
     internal bool OrdinaryTown(int channelId)=>_townChannels.Contains(channelId);
     /// <summary>能组队的频道：普通城镇、四个半团本频道，以及按攻坚队分队的普通团本频道。</summary>
-    public bool PartyChannel(int channelId)=>OrdinaryTown(channelId)||channelId is LocalChannelCatalog.EvildomWarId
+    public bool PartyChannel(int channelId)=>OrdinaryTown(channelId)||channelId is LocalChannelCatalog.EvildomWarId or LocalChannelCatalog.WeiyangId
         or LocalChannelCatalog.OculusId or LocalChannelCatalog.NativeOculusId or LocalChannelCatalog.ExileId or LocalChannelCatalog.BlackCrowId or LocalChannelCatalog.NormalFiendwarId||RaidChannel(channelId);
     /// <summary>团本频道的四人小队由攻坚队名册决定，不能自行邀请、踢人或转让。</summary>
     public static bool RaidChannel(int channelId)=>channelId is 45 or 50 or 67 or 76;
@@ -50,7 +50,7 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
     internal static bool CompanionRaidChannel(int channelId)=>RaidChannel(channelId)
         ||channelId is LocalChannelCatalog.SirocoGuideId or LocalChannelCatalog.OzmaId;
     internal bool CompanionChannel(int channelId)=>PartyChannel(channelId)||CompanionRaidChannel(channelId)
-        ||channelId is LocalChannelCatalog.EmpireArenaId or LocalChannelCatalog.WulingId or LocalChannelCatalog.WeiyangId
+        ||channelId is LocalChannelCatalog.EmpireArenaId or LocalChannelCatalog.WulingId
             or 72 or LocalChannelCatalog.DarkDimensionId or LocalChannelCatalog.AeternaId;
     private bool PrivateCompanionChannel(int channelId)=>!PartyChannel(channelId)&&CompanionChannel(channelId);
     private sealed class Peer(GameSession session,Func<byte[],CancellationToken,ValueTask> send,ILogger log)
@@ -1695,6 +1695,6 @@ public sealed partial class LocalPartyWorld : IAsyncDisposable
         _probe?.Dispose();
         _relay?.Dispose();
         _gate.Dispose();
-        return ValueTask.CompletedTask;
+        return new(FlushDuelRecordsAsync(CancellationToken.None));
     }
 }

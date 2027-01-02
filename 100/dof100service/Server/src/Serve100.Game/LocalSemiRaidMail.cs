@@ -5,8 +5,7 @@ namespace Serve100.Game;
 public static partial class LocalMailboxRules
 {
     internal static bool CanDeliverSemiRaid(LocalMailboxState box,int count)
-        =>count is >0 and <=100&&box.Mails.Count(m=>!m.Deleted)<100
-            &&box.Mails.Sum(m=>m.Deleted?0:Math.Max(1,m.Attachments.Count(a=>!a.Claimed)))+count<=255;
+        =>count is >0 and <=100&&ActiveCount(box)<100&&ActiveRows(box)+count<=255;
     private static LocalSystemMailDraft ClearRewardDraft(string title,ImmutableArray<LocalAssetGrant> grants)
         =>new("冒险家公会",title,"通关时背包空间不足，奖励已随信寄出。请腾出空间再领取。",0,grants);
     internal static LocalMailDeliveryReceipt SemiRaidDelivery(ushort recipient,string key,string title,ImmutableArray<LocalAssetGrant> grants)

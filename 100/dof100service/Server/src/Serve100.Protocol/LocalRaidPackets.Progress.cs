@@ -6,6 +6,22 @@ namespace Serve100.Protocol;
 public sealed record LocalOzmaProgress(byte Phase,IReadOnlySet<uint> Cleared,int AuxiliaryReset=0,uint Sanity=100,bool Alternate=false,uint SanityLimit=100)
 {
     public static LocalOzmaProgress Initial {get;}=new(0,ImmutableHashSet<uint>.Empty);
+    public ImmutableArray<uint> ThroneDamage {get;init;}=[0,0,0];
+    public int InitialHp {get;init;}=10000;
+    public int PatternHp=>Math.Max(1,InitialHp-(int)(ThroneDamage[0]+ThroneDamage[1]+ThroneDamage[2]));
+    public int GardenOpens {get;init;}
+    public int GardenUntil {get;init;}
+    public bool Started {get;init;}
+    public int Parties {get;init;}
+    public byte Rooms {get;init;}
+    public byte Timer {get;init;}
+    public int Due {get;init;}
+    public int Pattern {get;init;}
+    public int Result {get;init;}
+    public int Remaining {get;init;}
+    public byte Emblems {get;init;}
+    public byte EmblemSquad {get;init;}
+    public bool Deathless=>!Cleared.Contains(100000608)&&PatternHp<=5000;
 }
 
 public static partial class LocalRaidPackets
@@ -27,13 +43,23 @@ public static partial class LocalRaidPackets
             notices.Add((583,new PacketWriter(13).U8(open.Contains(100000607)?(byte)2:(byte)1).U32(100000607)
                 .U32(clock.StartedAt+(uint)next).I32(Math.Max(0,next-clock.ElapsedSeconds)).Bytes()));
         }
+        else if(!finished)
+        {
+            if(progress.GardenOpens>clock.ElapsedSeconds)
+                notices.Add((583,OzmaTimer(clock,1,100000609,progress.GardenOpens)));
+            if(progress.GardenUntil>clock.ElapsedSeconds)
+                notices.Add((583,OzmaTimer(clock,3,100000609,progress.GardenUntil)));
+            if(progress.Timer!=0&&progress.Due>clock.ElapsedSeconds)
+                notices.Add((583,OzmaTimer(clock,progress.Timer,100000610,progress.Due)));
+        }
         if((opening||changed||status)&&!finished)
-            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normalCleared:progress.Cleared)));
+            notices.Add((570,OzmaSymbols(progress.Phase,progress.Cleared.Contains(100000596),second,normal:progress)));
         int first=second?100000608:100000592,count=second?5:16;
         var board=new PacketWriter(6+5*count).U8(progress.Phase).U8((byte)count);
         for(uint id=(uint)first;id<first+count;id++)
         {
-            byte state=open.Contains(id)?BoardOpen:progress.Cleared.Contains(id)?BoardCleared:BoardHidden;
+            byte state=open.Contains(id)?BoardOpen:id==100000609&&progress.GardenOpens>clock.ElapsedSeconds
+                ?BoardClosed:progress.Cleared.Contains(id)?BoardCleared:BoardHidden;
             board.U32(id).U8(state);
         }
         notices.Add((572,board.U32(current).Bytes()));
@@ -51,6 +77,10 @@ public static partial class LocalRaidPackets
         if(opening||status)notices.Add((1330,GuideStatus(actor)));
         return notices;
     }
+
+    public static byte[] OzmaTimer(LocalRaidClock clock,byte timer,uint map,int due)=>
+        new PacketWriter(13).U8(timer).U32(map).U32(due==0?0:clock.StartedAt+(uint)due)
+            .I32(Math.Max(0,due-clock.ElapsedSeconds)).Bytes();
     private const uint GuideTerror=400001552,AlternateEntrance=400001553,GuideThrone=400001555;
     private const byte BoardOpen=0,BoardClosed=1,BoardHidden=2,BoardCleared=3;
 
@@ -141,10 +171,27 @@ public static partial class LocalRaidPackets
         return board.U32(current).Bytes();
     }
 
-    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool alternate=false,IReadOnlySet<uint>? normalCleared=null)
+    public static (uint Symbol,uint Damage) ReadRaidDamage(ReadOnlySpan<byte> body)
+    {
+        if(body.Length==9&&body[8]==0)
+        {
+            var reader=new PacketReader(body);
+            uint key=reader.U32(),value=reader.U32();
+            if(key is >=234 and <=236&&value<=10000)return (key,value);
+            if(key is >=250 and <=252 or 257&&value==1)return (key,value);
+        }
+        return ReadSirocoDamage(body);
+    }
+
+    public static byte[] OzmaThroneSymbols(LocalOzmaProgress p)
+        =>new PacketWriter(49).U8(6).U32(234).U32(p.ThroneDamage[0]).U32(235).U32(p.ThroneDamage[1])
+            .U32(236).U32(p.ThroneDamage[2]).U32(240).U32(p.Cleared.Contains(100000608)?1u:0u)
+            .U32(242).U32(p.Deathless?1u:0u).U32(302).I32(p.PatternHp).Bytes();
+
+    private static byte[] OzmaSymbols(byte phase,bool fork,bool terror,bool alternate=false,LocalOzmaProgress? normal=null)
     {
         // 本版 ozma.etc.symbol 的 100 个符号。107、129 是开场初始化和路线类型。
-        bool normal=normalCleared!=null;
+        var normalCleared=normal?.Cleared;
         bool hard1=normalCleared?.Contains(100000595)==true;
         bool hard2=normalCleared?.Contains(100000600)==true;
         bool hard3=normalCleared?.Contains(100000606)==true;
@@ -159,16 +206,34 @@ public static partial class LocalRaidPackets
                 symbols.I32(id).I32(id switch
                 {
                     107=>1,
-                    129 when !normal&&!alternate=>1,
-                    201 when normal=>(hard1?1:0)+(hard2?1:0)+(hard3?1:0),
+                    129 when normal==null&&!alternate=>1,
+                    201 when normal!=null=>(hard1?1:0)+(hard2?1:0)+(hard3?1:0),
                     207 or 215 when khazanLocked=>1,
-                    208 when normal&&phase==0=>100,
+                    208 when normal!=null&&phase==0=>100,
                     211 or 221 when hard1=>1,
                     212 or 222 when hard2=>1,
                     213 or 223 when hard3=>1,
                     214 when sanityBuff=>1,
-                    216 when normal&&phase==1=>1,
-                    305 when normal=>sanityBuff?130:100,
+                    216 when normal!=null&&phase==1=>normal.Pattern==0?1:0,
+                    227 when normal?.Timer==11=>1,
+                    228 when normal is {GardenUntil:>0}=>1,
+                    229 when normal!=null=>normal.Parties,
+                    230 when normal?.Started==true=>1,
+                    >=231 and <=233 when normal!=null=>(normal.Rooms>>(id-231))&1,
+                    >=234 and <=236 when normal!=null&&phase==1=>(int)normal.ThroneDamage[id-234],
+                    237 or 303 when normal!=null&&phase==1=>normal.InitialHp,
+                    240 when normalCleared?.Contains(100000608)==true=>1,
+                    242 when normal?.Deathless==true=>1,
+                    >=246 and <=248 or 255 when normal?.Pattern==id=>1,
+                    249 when normal?.Pattern==249=>normal.EmblemSquad,
+                    >=250 and <=252 when normal!=null=>(normal.Emblems>>(id-250))&1,
+                    253 or 254 or 258 or 259 when normal?.Result==id=>1,
+                    256 when normal?.Timer==26=>normal.Remaining,
+                    300 when normal!=null=>normal.Pattern,
+                    301 when normal?.Timer==25=>normal.Remaining,
+                    302 when normal!=null&&phase==1=>normal.PatternHp,
+                    304 when normal is {Timer:>21}=>normal.Timer,
+                    305 when normal!=null=>sanityBuff?130:100,
                     51 when fork&&!alternate=>1, // 100000596 DGN HP
                     53 when fork&&alternate=>1, // 100000603 DGN HP
                     105 when terror=>1, // 1PHASE SUCCESS

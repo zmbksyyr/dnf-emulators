@@ -3,7 +3,7 @@
 window.GmItemManager = (() => {
     if(window.GmCopy?.active)return;
     const {textEl:node,button}=window.GmUI;
-    const labels={add:"添加物品",update:"修改",copy:"复制",move:"移动",unequip:"卸下",unlock:"解锁",replace:"替换",delete:"删除"};
+    const labels={add:"添加物品",update:"修改",graduate:"一键毕业附魔",copy:"复制",move:"移动",unequip:"卸下",unlock:"解锁",replace:"替换",delete:"删除"};
     const spaces={0:"背包",2:"个人仓库",12:"账号金库"};
     const rarities=["普通","高级","稀有","神器","史诗","勇者","传说","神话","太初"];
     const isSpecial=row=>["Avatar","Pet","PetArtifact"].includes(row.kind);
@@ -156,6 +156,7 @@ window.GmItemManager = (() => {
             move:"移动整格物品。转移部分数量请用仓库页的数量框。",
             unequip:"从穿戴栏卸下并放入对应背包空格，保留原物品属性。",
             unlock:"解除选中物品的装备锁和位置锁。只修改属性可直接双击，无需解锁。",
+            graduate:"将覆盖上方合格装备的原附魔，保留强化、锻造和增幅。伤害类型只影响上衣、下装。不会消耗背包宝珠。",
             delete:"删除所选整格物品，包括该格全部数量。",
             update:current.rows.some(row=>row.locked)?"只修改已填写的属性，不解除物品锁。":"未改动的属性会保留。多选时仅写入共同修改的字段。",
             replace:"在原格按新模板建立物品，原物品属性不保留。"
@@ -196,6 +197,11 @@ window.GmItemManager = (() => {
             preview.append(name," · 账号共享 · 格 "+material.slot);
         }
         if (action==="update") editFields(rows);
+        if (action==="graduate") {
+            const mode=field("graduationMode","伤害类型","",null,null,{1:"物理百分比",2:"魔法百分比",3:"物理固伤",4:"魔法固伤"});
+            mode.options[0].textContent="请选择伤害类型";
+            mode.required=true;
+        }
         if (material) field("slot","专用格",material.slot,0,32767).readOnly=true;
         else if (["add","copy","move"].includes(action)) destination(rows,target);
         submit.textContent="确认"+labels[action];
@@ -273,7 +279,7 @@ window.GmItemManager = (() => {
         const check=node("label"),counter=node("span","全选");
         check.append(selectAll,counter);
         bar.append(check);
-        const actions=Object.keys(labels).map(action=>{
+        const actions=Object.keys(labels).filter(action=>!isCargo || action!=="graduate").map(action=>{
             const b=button(labels[action],()=>start(action),action==="delete"?"inventory-remove":action==="add"?"":"secondary");
             b.dataset.itemAction=action;
             return b;
@@ -302,6 +308,12 @@ window.GmItemManager = (() => {
             const worn=!isCargo && !!wallet()?.wornManagement && picks.size>0 && [...picks].every(k=>rows.get(k)?.listType===3);
             for (const b of actions) {
                 const action=b.dataset.itemAction;
+                if (action==="graduate") {
+                    b.hidden=!wallet()?.wornManagement;
+                    b.disabled=off || !graduationItems().length;
+                    b.title="按所选伤害类型附魔全部符合条件的穿戴装备，跳过锁定和过期物品";
+                    continue;
+                }
                 if (action==="unequip") b.hidden=!worn;
                 if (action==="move") b.hidden=worn;
                 if (action==="unlock") b.hidden=![...picks].some(k=>rows.get(k)?.unlockable);
@@ -412,9 +424,13 @@ window.GmItemManager = (() => {
             for (const entry of menu.querySelectorAll("button")) entry.setAttribute("role","menuitem");
             GmUI.openMenu(event,menu);
         }
+        function graduationItems() {
+            return inventoryView.rows.filter(row=>row.listType===3 && (row.slot>=12 && row.slot<=23 || row.slot===25)
+                && (row.kind==="Weapon" || row.kind==="Equipment") && row.manageable && !row.locked && !row.expired);
+        }
         async function start(action,addSpace) {
             if (reading() || owner!==selected?.id || !snapshot) return;
-            const entries=action==="add"?[]:[...picks].map(key=>rows.get(key));
+            const entries=action==="add"?[]:action==="graduate"?graduationItems():[...picks].map(key=>rows.get(key));
             if (action!=="add" && !entries.length) return;
             const warn=text=>message(text,"warning");
             if (entries.length>500) return warn("一次最多选择 500 格，请先按分区或名称筛选。");

@@ -135,7 +135,7 @@ public static partial class LocalMailboxRules
     // 奖励箱在 PVF 里带封装或删除时间，附件须和直接入包时一致。
     internal static (LocalMailboxState Next,long MailId,bool Created) DeliverWeeklyMission(ushort recipient,LocalMailboxState mailbox,
         string key,LocalAssetGrant grant,DateTimeOffset now)
-        =>DeliverCore(recipient,mailbox,key,new("赛丽亚","每周任务","每周任务",0,[grant]),checked((uint)now.ToUnixTimeSeconds()),false,true);
+        =>DeliverCore(recipient,mailbox,key,new("赛丽亚","每周任务","每周任务",0,[grant]),checked((uint)now.ToUnixTimeSeconds()),false,true,lifetimeDays:15);
 }
 
 public sealed class LocalWeeklyMissionExecutor(ILocalWeeklyMissionStore store,ILocalAssetsStore inventory,ILocalItemTemplates templates,

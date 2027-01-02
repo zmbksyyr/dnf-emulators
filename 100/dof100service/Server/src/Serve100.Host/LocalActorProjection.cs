@@ -57,6 +57,7 @@ public static class LocalActorProjection
         // Native Mode1 serializes all supplied rows even when full is false.
         character=duelLoading?character with {Weapon=null,Worn=[],Pet=null,PetSkin=null,NameTag=null,CloneTitle=0,
             Talismans=[],SocketedRunes=[],Jades=[]}:LocalWeiyangModule.Decorate(context,LocalTalismanModule.Decorate(context,character));
+        if(!duelLoading)character=LocalElfJewelProjection.Combat(context,character);
         return LocalEntryPackets.Mode1(Bind(context,character),full);
     }
     // 背包和称号簿穿脱共用城镇外观路径。先发实物摘要，再发包含替换动画的装备详情。

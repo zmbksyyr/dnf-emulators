@@ -19,7 +19,7 @@ public sealed partial class LocalDungeonCatalog
         throw new InvalidDataException("Watcher maze weights are inconsistent");
     }
     internal static ImmutableArray<(uint Weight,LocalDungeonDefinition Dungeon)> BuildWatcher(uint id,string world,string dungeon,
-        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,string detectionStones,string gauge)
+        Func<uint,string> readMap,Func<uint,bool> knownMonster,string equipmentHash,string freePasses,GuidanceMaterials materials,string gauge)
     {
         var cap=checked((int)Scalar(gauge,"watcher gauge max",0));
         var values=Numbers(Section(gauge,"watcher gauge earning value"));
@@ -40,7 +40,8 @@ public sealed partial class LocalDungeonCatalog
         // 每行为 副本、通行证、是否进图不消失；无限通行证排在前面，先用它。
         var passes=Numbers(Section(freePasses,"watcher of crack freepass item")).Chunk(3).Where(row=>row[0]==id)
             .OrderByDescending(row=>row[2]).Select(row=>new LocalWisdomPass(checked((uint)row[1]),row[2]==1?0U:1U)).ToImmutableArray();
-        var stones=GuidanceStones(detectionStones,passes);
+        var stones=end?materials.EndGuide:materials.Watcher;
+        if(passes.Any(p=>stones.Contains(p.Item)))throw new InvalidDataException("Watcher stone is also listed as a pass");
         var mazes=Regex.Split(dungeon,@"(?im)^\[maze info\]\s*$").Skip(1).ToArray();
         var result=ImmutableArray.CreateBuilder<(uint,LocalDungeonDefinition)>();
         for(int maze=0;maze<mazes.Length;maze++)
@@ -53,7 +54,7 @@ public sealed partial class LocalDungeonCatalog
             var boss=rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);
             if(boss.Monsters.Count(monster=>LocalWisdomRules.IsWatcherBoss(definition,monster))!=1||end!=epicMaps.Contains((long)boss.MapId))
                 throw new InvalidDataException("Watcher maze lacks its single boss");
-            string source=definition.ResourceHash+"\n"+equipmentHash+"\n"+freePasses+"\n"+detectionStones+"\n"+gauge;
+            string source=definition.ResourceHash+"\n"+equipmentHash+"\n"+materials.Hash+"\n"+gauge;
             result.Add((checked((uint)Scalar(mazes[maze],"maze chance rate",0)),definition with {Rooms=rooms,
                 WatcherPoints=end?ImmutableDictionary<uint,int>.Empty:points,WatcherCap=cap,WatcherGaugeCost=charge,
                 Start=rooms.Single(room=>room.X==definition.Start.X&&room.Y==definition.Start.Y),

@@ -13,6 +13,7 @@ internal static class LocalSkillStyleStateTests
         yield return("SkillStyle821 all actor notifications agree on durable unlock state",ActorOwnership);
         yield return("SkillStyle821 native actor unlock and active page preserve two independent trees and variable pet name",NativeActorPages);
         yield return("SkillStyle821 synthetic existing pages preserve independent builds",Pages);
+        yield return("SkillStyle821 C1904 switches survive page swaps and reload independently of PK",Switches);
         yield return("SkillStyle821 existing pages receive independent growth advancement and replacement",SharedGrowth);
         yield return("SkillStyle821 quest discounts and maximum refunds use every page paid ranks",QuestRefunds);
         yield return("SkillStyle821 ordinary command locks remain shared across page switches and duel independent",CommandLocks);
@@ -56,6 +57,22 @@ internal static class LocalSkillStyleStateTests
         Check.Bytes(Convert.FromHexString("1E0000000813120C080110021A060800100A1801120C080310041A06080110141802"),
             LocalSkillsPackets.Skills(1,2,[new(0,10,1)],3,4,[new(1,20,2)]));
         Check.Throws<ProtocolException>(()=>LocalSkillsPackets.Skills(1,2,[new(0,10,1)],3,4,[new(1,20,2),new(1,30,1)]));
+        return Task.CompletedTask;
+    }
+    private static Task Switches()
+    {
+        var legacy=Profile() with {SkillSwitches=ImmutableDictionary<ushort,bool>.Empty.Add(10,true)};
+        var pages=TwoPages(legacy);
+        var other=LocalSkillStyles.Switch(pages,0);
+        Check.True(other.SkillSwitches==null);
+        var disabled=LocalSkillsPackets.ReadSwitches([10,0,0,0,..new byte[19]]);
+        other=other with {SkillSwitches=disabled};
+        var loaded=JsonSerializer.Deserialize<LocalGameplayProfile>(JsonSerializer.Serialize(other))!;
+        LocalSkillBuilds.Validate(loaded);
+        var original=LocalSkillStyles.Switch(loaded,1);
+        Check.True(original.SkillSwitches![10]);
+        Check.True(!LocalSkillStyles.Switch(original,0).SkillSwitches![10]);
+        Check.True(LocalSkillBuilds.ForDuel(original).SkillSwitches==null);
         return Task.CompletedTask;
     }
     private static Task Pages()

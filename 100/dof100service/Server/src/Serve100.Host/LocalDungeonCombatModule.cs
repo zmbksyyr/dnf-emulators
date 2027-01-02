@@ -76,7 +76,7 @@ public static class LocalDungeonCombatModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog quests)
     {
-        BodyProbes.Register(LocalRaidPackets.SirocoDamageOpcode,new ParseBodyProbe(body=>LocalRaidPackets.ReadSirocoDamage(body)));
+        BodyProbes.Register(LocalRaidPackets.SirocoDamageOpcode,new ParseBodyProbe(body=>LocalRaidPackets.ReadRaidDamage(body)));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalRaidPackets.SirocoDamageOpcode),new DamageHandler(quests));
         bool found=false;
         foreach(var route in inner)
@@ -227,8 +227,11 @@ public static class LocalDungeonCombatModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             (uint symbol,uint damage) report;
-            try{report=LocalRaidPackets.ReadSirocoDamage(packet.Body);}
+            try{report=LocalRaidPackets.ReadRaidDamage(packet.Body);}
             catch(ProtocolException){return new("SirocoDamageMalformed");}
+            if(report.symbol is >=234 and <=236 or >=250 and <=252 or 257)
+                return new(await LocalRaidModule.ReportThroneAsync(context,report.symbol,report.damage,token)
+                    ?"OzmaDamageAccepted":"OzmaDamageRejected");
             var result=await context.Session.SubmitAsync(new LocalSirocoDamageCommand(report.symbol,report.damage),token);
             if(LocalRaidPackets.SirocoGuardian(report.symbol))
             {
@@ -395,7 +398,7 @@ public static class LocalDungeonCombatModule
                 if(outcome.DungeonClearCommitted&&outcome.DarkBoard is {} dark)
                 {
                     await LocalSemiRaidLobbyModule.SendDarkBoard(context,sequence,dark,token);
-                    if(outcome.DarkMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
+                    if(outcome.DarkMailId!=0||outcome.FestivalMailId!=0)await LocalCommerceModule.ProjectMailAlarmAsync(context,sequence,outcome.Account,token);
                 }
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
                     await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);

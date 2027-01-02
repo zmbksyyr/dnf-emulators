@@ -79,6 +79,8 @@ public sealed class LocalGuild
         if(PointHistory.Count>100)PointHistory.RemoveRange(100,PointHistory.Count-100);
     }
     public uint PublicFunds { get; set; }
+    // 与余额一同保存的累计已入账捐款，设施消费不会减少这个数。
+    public long DonationsApplied { get; set; }
     // 仅由本服公会管理配置，默认关闭。PVF 未说明 [guild public funds percentage] 的基数。
     public uint AttendanceFunds { get; set; }
     public uint GuildCrystal { get; set; }
