@@ -652,7 +652,7 @@ public sealed record LocalMaterialEntryCost(
 }
 
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl, LayerDeferred, LayerSkipped, OperationHopeSelected }
-public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, WatcherTicketUnavailable, WatcherGaugeUnavailable, OperationHopeCountUnavailable, OperationHopeCountInvalid, Client110FameUnavailable, Client110DifficultyLocked }
+public enum LocalDungeonRejection { None, FatigueUnavailable, LevelTooLow, ChallengeFameUnavailable, WisdomTicketUnavailable, WatcherTicketUnavailable, WatcherGaugeUnavailable, OperationHopeCountUnavailable, OperationHopeCountInvalid, Client110FameUnavailable, Client110DifficultyLocked, ContentPhaseLocked }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
@@ -1094,7 +1094,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
     ILocalWatcherEquipmentCatalog? watcherEquipment=null,LocalDungeonPlanningIdentity? planningIdentity=null,
     ILocalGuildDungeonStore? guildStore=null,ILocalGuildDungeonCatalog? guildCatalog=null,ILocalCollectBoxes? collectBoxes=null,
     Func<LocalAccountSnapshot,LocalCharacter,LocalAssetsSnapshot?,uint>? client110Fame=null,
-    bool disableOrdinaryCheckpoints=false,Func<uint,LocalItemTemplate?>? itemTemplates=null) : ICommandExecutor
+    bool disableOrdinaryCheckpoints=false,Func<uint,LocalItemTemplate?>? itemTemplates=null,
+    LocalContentPhase contentPhase=LocalContentPhase.Cap110Full) : ICommandExecutor
 {
     internal bool FollowTrainingLeader {get;init;}
 
@@ -1339,7 +1340,27 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
                 if(gate==LocalGuildDungeonRules.Gate&&guildCatalog is {SupportsConquest:false,SupportsFreeEntry:false})
                     return Result(LocalDungeonStatus.Rejected,run,reason:LocalGuildDungeonRules.UnavailableConquest);
-                var permissions=catalog.AvailableForCharacter(gate.Value,character);
+                var rawPermissions=catalog.AvailableForCharacter(gate.Value,character);
+                var permissions=rawPermissions;
+                if(contentPhase<LocalContentPhase.Cap110Full&&!rawPermissions.IsDefaultOrEmpty)
+                {
+                    var filtered=ImmutableArray.CreateBuilder<uint>(rawPermissions.Length);
+                    string? firstPhaseLock=null;
+                    foreach(uint id in rawPermissions)
+                    {
+                        byte minLv=catalog.MinimumEntryLevel(gate.Value,id,character)??0;
+                        if(LocalContentPhaseRules.IsDungeonAllowed(contentPhase,gate.Value,id,minLv,out string? lockReason))
+                            filtered.Add(id);
+                        else
+                            firstPhaseLock??=lockReason;
+                    }
+                    permissions=filtered.ToImmutable();
+                    if(permissions.IsEmpty&&firstPhaseLock is not null)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:firstPhaseLock,rejection:LocalDungeonRejection.ContentPhaseLocked);
+                }
+                if(select.Target!=0&&!LocalContentPhaseRules.IsDungeonAllowed(contentPhase,gate.Value,select.Target,
+                    catalog.MinimumEntryLevel(gate.Value,select.Target,character)??0,out string? targetLockReason))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:targetLockReason,rejection:LocalDungeonRejection.ContentPhaseLocked);
                 if(gate==LocalGuildDungeonRules.Gate)
                 {
                     if(guildCatalog is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Guild dungeon persistent owner is unavailable");
@@ -1576,6 +1597,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
+                if(!LocalContentPhaseRules.IsDungeonAllowed(contentPhase,run.Gate,definition.Id,definition.MinimumLevel,out string? phaseLockReason))
+                    return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:phaseLockReason)
+                        {Rejection=LocalDungeonRejection.ContentPhaseLocked});
                 if(definition.Id==LocalOperationHopeLayout.Dungeon&&(assetsStore is null||definition.OperationHopeQuota is null||!clientDelegatedCombat))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Operation Hope requires durable admission, combat and its PVF quota");
                 if(LocalGuildDungeonRules.Supported(definition.Id)&&assetsStore is null)
